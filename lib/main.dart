@@ -1,6 +1,6 @@
 import 'package:material_ui/material_ui.dart';
-import 'package:windchime_tmp/src/rust/api/simple.dart';
-import 'package:windchime_tmp/src/rust/frb_generated.dart';
+import 'package:windchime/src/rust/api/simple.dart';
+import 'package:windchime/src/rust/frb_generated.dart';
 
 Future<void> main() async {
   await RustLib.init();

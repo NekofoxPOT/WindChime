@@ -89,13 +89,13 @@ BEGIN
     BEGIN
         BLOCK "040904e4"
         BEGIN
-            VALUE "CompanyName", "com.example" "\0"
-            VALUE "FileDescription", "windchime_tmp" "\0"
+            VALUE "CompanyName", "com.nekofox" "\0"
+            VALUE "FileDescription", "WindChime (LinMusic)" "\0"
             VALUE "FileVersion", VERSION_AS_STRING "\0"
-            VALUE "InternalName", "windchime_tmp" "\0"
-            VALUE "LegalCopyright", "Copyright (C) 2026 com.example. All rights reserved." "\0"
-            VALUE "OriginalFilename", "windchime_tmp.exe" "\0"
-            VALUE "ProductName", "windchime_tmp" "\0"
+            VALUE "InternalName", "windchime" "\0"
+            VALUE "LegalCopyright", "Copyright (C) 2026 Nekofox-POT. All rights reserved." "\0"
+            VALUE "OriginalFilename", "windchime.exe" "\0"
+            VALUE "ProductName", "WindChime" "\0"
             VALUE "ProductVersion", VERSION_AS_STRING "\0"
         END
     END

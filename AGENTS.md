@@ -45,7 +45,13 @@ description: WindChime（铃音 LinMusic）Rust + Flutter 重构项目持久记�
 - **D4 / D5（发烧后置项）**：EQ 引擎先内建在 DSP 链（默认 Flat），EQ 界面与基础 LRC 歌词后置至 R3；AutoEQ / 逐字歌词 / DST 不进 v1。
 - **D6（最小迁移面）**：只迁移 4 份不可再生数据（`like.json`、`play_list.json`、`audio_player.json`、`config.json` + `web_ui` 偏好），不迁 8 个扫描缓存 JSON（靠 rescan 重建）。
 - **D7（最小搜索进 v1）**：补齐旧版缺失的搜索（标题/歌手/专辑单字段 SQL `LIKE`）。
-- **D8 / D9（Android 现实约束）**：不承诺 bit-perfect，改为上报设备真实输出采样率；目录模型为「媒体目录（默认 `Download/铃音`）+ 导入沙盒」。
+- **D8 / D9（Android 现实约束与目录模型修订）**：
+  - D8：不承诺 bit-perfect，改为上报设备真实输出采样率。
+  - **D9（2026-12-08 用户拍板修订）**：解除原 HarmonyOS 平台限制导致的「锁定 `Download/铃音`」约束，**v1 直接支持用户自由添加/管理多个本地音乐文件夹**（SQLite Schema v1 内建 `library_roots` 表；`Download/铃音` 仅作可选快捷/迁移兼容源，同时保留外部单曲导入沙盒）；Android 侧需确保 `.dsf/.dff/.m3u/cover.jpg` 等非 MediaStore 默认索引文件可直读。
+- **D11（2026-12-08 用户拍板：包名、目标 API 与 Android 7 分支预留）**：
+  - Android `applicationId` 定为 **`com.nekofox.windchime`**，工程/桥接包名去 `_tmp`（`windchime` / `rust_lib_windchime`），应用显示名保持 `铃音`；Rust 领域 Crate 维持 `crates/lin_*`。
+  - Android 主干目标平台为 **Android 12（API 31）**；同时架构必须为**未来最低 Android 7（API 24）兼容分支**预留退路：`lin_audio` 以 `AudioSink` trait 抽象音频输出（不将仅 API 27+ 可用的 AAudio 硬耦合进领域层，预留 OpenSL ES / `AudioTrack` 回退），Android 权限与存储适配按 `SDK_INT` 分支隔离。
+  - Flutter 统一使用 **`stable`** 通道（不依赖 `master` 特性）。
 - **可读性拍板**：亮封面默认正文色采用 `rgba(0,0,0,0.55)`（可读优先），触控热区 ≥48dp，正文 ≥12sp。
 
 ### 不可逾越的工程红线
@@ -63,37 +69,30 @@ description: WindChime（铃音 LinMusic）Rust + Flutter 重构项目持久记�
 ## 三、仓库现状与环境记忆点（2026-12-08 实测）
 
 ### 代码基线
-- 当前分支：`main`，已完成 `.gitignore` 补全（含 `*.so.*` 排除）、`doc/01–08` 全套策划与实施规划、`flutter_rust_bridge 2.13.0` 脚手架、`[Archive] LinMusic/` 双端参考归档与 `AGENTS.md` 地基整合。
-- 业务代码现状：**零业务代码**（`rust/src/api/simple.rs` 仅含 `greet`/`init_app`，`lib/main.dart` 为演示页）；`cargo check --manifest-path rust/Cargo.toml` 实测通过（1.32s）。
-- **包名迁移注意**：`doc/08` §4.6 计划将 `applicationId` 改为 `com.nekofox.linmusic`（与 `[Archive] LinMusic/AppScope/app.json5` HarmonyOS 原版 `bundleName` 一致），但实测 `[Archive] LinMusic/Build_with_Android/app/build.gradle.kts` 中 Android 移植版的 `applicationId` 为 `com.example.linmusic`。如涉及 Android 覆盖安装或直接读取旧版私有目录，需先确认包名策略。
+- 当前分支：`main`，已完成地基整合（`8ee859a`）以及 **W1 工程改名与双端构建打通**（`windchime` / `rust_lib_windchime` / `com.nekofox.windchime` / `android:label="铃音"`，Flutter 3.50.2 `stable` + Android ARM64 真机验证 + Windows x64 靶场验证均通过）。
+- **包名策略（已拍板）**：Android `applicationId` 定为 `com.nekofox.windchime`（旧版 HarmonyOS 原版为 `com.nekofox.linmusic`，旧版 Android 移植版为 `com.example.linmusic`，旧数据通过迁移器只读导入，不采用覆盖安装）。
 
 ### 本机环境实测状态（2026-12-08，`D:\Project\WindChime`）
-- ✅ **仓库已迁至 NTFS 分区**：位于 `D:\Project\WindChime`（`D:` 为 `NTFS`，已消除此前 `E:` `exFAT` 分区限制）。
-- ✅ **Rust 与 FRB Codegen 就绪**：`rustc 1.100.1` / `cargo 1.100.1`，`flutter_rust_bridge_codegen 2.13.0` 已安装于 `~/.cargo/bin`，与 `pubspec.yaml`（`2.13.0`）、`rust/Cargo.toml`（`=2.13.0`）三方版本完全一致；`cargo check` 通过。
-- ⚠️ **Windows 开发者模式与插件符号链接待验证**：`windows/flutter/ephemeral/.plugin_symlinks` 目录存在但为空，需确认系统已开启 Windows 开发者模式并执行 `flutter pub get` + `flutter build windows --debug` 验证 Windows 开发靶场。
-- 🔴 **Rust Android 交叉编译目标缺失**：`rustup target list --installed` 当前仅有 `x86_64-pc-windows-msvc`，缺少 `aarch64-linux-android`（以及 debug 多架构按需的 `armv7-linux-androideabi` / `x86_64-linux-android`）。
-- 🟠 **Android SDK / NDK 版本对齐待确认**：
-  - `ANDROID_HOME`（`D:\software_development_kit\Android`）当前已装 NDK `30.0.16248370` 与 `platforms/android-31`、`android-37.0`；Flutter 默认 `flutter.ndkVersion`（`28.2.13676358`）与 `android-36` 未安装，需决定补装或显式对齐配置。
-  - 项目使用 Gradle `9.5.0` + AGP `9.3.1` + Kotlin `2.4.20`，需在 G0 实测 `rust_builder/cargokit/gradle/plugin.gradle` 兼容性（内含 `project.buildDir`、`tasks.create`、`applicationVariants` 等旧 API）。
-- 🟠 **Flutter 位于 `master` 通道（`3.51.0-1.0.pre-417` / Dart `3.15.0-dev`）**：与 `doc/08` 的 `3.50.2 stable` 不一致，需决定是否切回 `stable`。
-- 🟡 **Git 本机配置**：`D:/Project/WindChime` 目录属主为 `BUILTIN/Administrators`，当前用户触发 `dubious ownership`（需 `git config --global --add safe.directory D:/Project/WindChime`）；全局配置含无效项 `safe.directory=undefined` 且未设全局 `user.name` / `user.email`，建议一并整理。
+- ✅ **仓库位于 NTFS 分区**：`D:\Project\WindChime`（`NTFS`），Windows 插件符号链接与 `flutter build windows --debug` 实测通过（`build\windows\x64\runner\Debug\windchime.exe`）。
+- ✅ **Flutter `stable` 通道就绪**：`Flutter 3.50.2 stable` / `Dart 3.14.2`，`flutter analyze` 零警告。
+- ✅ **Rust、Android 目标与 FRB Codegen 全量就绪**：`rustc / cargo 1.100.1`，已安装 `x86_64-pc-windows-msvc` + `aarch64/armv7/i686/x86_64` 全部 4 个 Android target；`flutter_rust_bridge_codegen 2.13.0` 与 `cargo-expand` 就绪，与依赖三方一致。
+- ✅ **Android 构建链与真机打通**：Gradle `9.5.0` + AGP `9.3.1` + Kotlin `2.4.20` + NDK `30.0.16248370` + `cargokit` 全链路验证通过；`compileSdk = 36`（Flutter/AndroidX 编译期要求），`minSdk = 31`、`targetSdk = 31`（Android 12 运行时目标）；已在真机 **Redmi K20 Pro（`raphael`，Android 17 / `arm64-v8a`）** 安装并冷启通过。
+- 🟡 **Git 本机配置提示**：`D:/Project/WindChime` 目录属主为 `BUILTIN/Administrators`，普通终端建议本机执行 `git config --global --add safe.directory D:/Project/WindChime`、清理 `safe.directory=undefined` 并设置全局 `user.name` / `user.email`。
 
 ---
 
 ## 四、当前工作内容与阶段目标（按执行顺序）
 
-> `doc/08` §10 的前 3 项（`.gitignore`、参考实现归档、脚手架与文档、项目记忆地基提交）已完成。后续工作按以下队列推进：
+> `doc/08` §10 的前 4 项与 Phase 0 环境就绪、W1 原子改名已全部完成。当前聚焦 **Phase 1 · G0 骨架与桥**：
 
-### Phase 0 · 环境就绪（当前最高优先级阻塞项）
-- [x] **E1a**：仓库已迁至 NTFS 分区（`D:\Project\WindChime`）。
-- [ ] **E1b**：确认 Windows 开发者模式开启，执行 `flutter pub get` 验证插件符号链接生成，跑通 `flutter build windows --debug`。
-- [x] **E2a**：已安装 `flutter_rust_bridge_codegen@2.13.0`（三方版本一致）。
-- [ ] **E2b**：执行一次 `flutter_rust_bridge_codegen generate` 验证零漂移（`git diff --exit-code` 为空）。
-- [ ] **E3**：安装 Rust Android target（至少 `rustup target add aarch64-linux-android`），对齐 Android NDK（补装 `28.2.13676358` 或验证已装 `30.0.16248370`）与 `platforms/android-36`；本机执行 `git config --global --add safe.directory D:/Project/WindChime`、清理 `safe.directory=undefined` 并设置全局 `user.name`/`user.email`。
-- [ ] **E4**：决定 Flutter 是否切回 `stable` 通道，并连接 Android 真机（或启动 AVD）实测首次 `flutter build apk --debug --target-platform android-arm64`（验证 AGP 9.3.1 / Gradle 9.5 + cargokit 兼容性）。
+### Phase 0 · 环境就绪（已完成）
+- [x] **E1**：仓库位于 `D:\Project\WindChime`（NTFS），Windows 插件符号链接与 `flutter build windows --debug` 验证通过。
+- [x] **E2**：`flutter_rust_bridge_codegen@2.13.0` 与 `cargo-expand` 就绪，重新生成绑定通过。
+- [x] **E3**：Rust 全部 4 个 Android target 已安装，NDK `30.0.16248370` + `android-36` + API 31 运行时目标对齐。
+- [x] **E4**：Flutter 切换至 `3.50.2 stable`，首次 `flutter build apk --debug --target-platform android-arm64` 构建并在 Redmi K20 Pro 真机安装启动通过。
 
 ### Phase 1 · G0 骨架与桥（当前目标门禁）
-- [ ] **W1（原子提交）**：确认 Android `applicationId`（`com.nekofox.linmusic` vs `com.example.linmusic`），一次性完成工程改名（`windchime_tmp` → `lin_music`、`rust_lib_windchime_tmp` → `rust_lib_lin_music`）、`minSdk` 显式抬至 `26`、重跑 codegen 并全量编译通过。
+- [x] **W1（原子提交）**：一次性完成工程改名（`windchime_tmp` → `windchime`、`rust_lib_windchime_tmp` → `rust_lib_windchime`、`applicationId` → `com.nekofox.windchime`、`android:label` → `铃音`）、Android API 31 目标对齐、重跑 codegen 并双端全量编译通过。
 - [ ] **W2（G0 Spike 1）**：引入 `rusqlite`（`bundled`），跑通 `flutter build apk --split-per-abi`，真机显示由 Rust 从 SQLite 读出的 10 行数据。
 - [ ] **W3（G0 Spike 2）**：建立 10Hz `StreamSink` 长跑 30 分钟观测 Rust+Dart RSS 增长 `<5MB`。
 - [ ] **W4**：落地 Cargo Workspace（`crates/lin_{dsp,audio,metadata,visual,library,core,bridge}` 空壳）+ CI Job A（`fmt` / `clippy -D warnings` / `cargo test` / `flutter analyze` / codegen drift 守卫）。

@@ -1,20 +1,8 @@
-# WindChime
-Nekofox's Music Custom
+# WindChime（铃音 / LinMusic）
 
-# windchime_tmp
+Nekofox's Music Custom — 基于 **Rust + Flutter** 重构的本地无损 / DSD 液态玻璃随身音乐播放器。
 
-A new Flutter project.
-
-## Getting Started
-
-This project is a starting point for a Flutter application.
-
-A few resources to get you started if this is your first Flutter project:
-
-- [Learn Flutter](https://docs.flutter.dev/get-started/learn-flutter)
-- [Write your first Flutter app](https://docs.flutter.dev/get-started/codelab)
-- [Flutter learning resources](https://docs.flutter.dev/reference/learning-resources)
-
-For help getting started with Flutter development, view the
-[online documentation](https://docs.flutter.dev/), which offers tutorials,
-samples, guidance on mobile development, and a full API reference.
+- 设计与实施文档总目录：[doc/README.md](doc/README.md)
+- 最高优先级实施规划书：[doc/08_Rust与Flutter重构实施规划书.md](doc/08_Rust与Flutter重构实施规划书.md)
+- 项目记忆点与当前门禁工作台：[AGENTS.md](AGENTS.md)
+- 旧版双端参考源码归档：`[Archive] LinMusic/`（详见 [reference/README.md](reference/README.md)）

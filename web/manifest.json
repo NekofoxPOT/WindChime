@@ -1,6 +1,6 @@
 {
-    "name": "windchime_tmp",
-    "short_name": "windchime_tmp",
+    "name": "WindChime",
+    "short_name": "WindChime",
     "start_url": ".",
     "display": "standalone",
     "background_color": "#0175C2",
