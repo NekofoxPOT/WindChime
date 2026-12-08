@@ -69,8 +69,12 @@ description: WindChime（铃音 LinMusic）Rust + Flutter 重构项目持久记�
 ## 三、仓库现状与环境记忆点（2026-12-08 实测）
 
 ### 代码基线
-- 当前分支：`main`，已完成地基整合（`8ee859a`）以及 **W1 工程改名与双端构建打通**（`windchime` / `rust_lib_windchime` / `com.nekofox.windchime` / `android:label="铃音"`，Flutter 3.50.2 `stable` + Android ARM64 真机验证 + Windows x64 靶场验证均通过）。
+- 当前分支：`main`，已完成：
+  1. `8ee859a`：地基建设（归档双端参考源码至 `[Archive] LinMusic/`、补全 `.gitignore`、`AGENTS.md`）
+  2. `c5f3e2c`：W1 工程改名与双端工具链打通（`windchime` / `rust_lib_windchime` / `com.nekofox.windchime` / `android:label="铃音"`，Flutter 3.50.2 `stable` + Android ARM64 真机冷启 + Windows x64 靶场均通过）
+  3. **G0 Spike 1/2 代码已完成并打通 NDK 交叉编译**：已引入 `rusqlite 0.43 (bundled)` + `path_provider 2.1.6`，实现 `rust/src/api/g0_spike.rs`（WAL 模式 10 行 SQLite 探针 + 10Hz `StreamSink` 心跳流）与 `lib/main.dart` G0 验证台，重跑 FRB 2.13.0 codegen，Rust 单测通过（`cargo test` 1 passed），且 Android Release AOT + `libsqlite3-sys` NDK 交叉编译已验证通过；已于 `android/app/build.gradle.kts` 关闭 Google Play 专属 `ExpiredTargetSdkVersion` Lint（因本产品明确目标 `targetSdk = 31`）。
 - **包名策略（已拍板）**：Android `applicationId` 定为 `com.nekofox.windchime`（旧版 HarmonyOS 原版为 `com.nekofox.linmusic`，旧版 Android 移植版为 `com.example.linmusic`，旧数据通过迁移器只读导入，不采用覆盖安装）。
+- **Flutter 3.50+ 编码记忆点**：`package:flutter/material.dart` 在 Flutter 3.47+ 已弃用，UI 统一导入 `package:material_ui/material_ui.dart`。
 
 ### 本机环境实测状态（2026-12-08，`D:\Project\WindChime`）
 - ✅ **仓库位于 NTFS 分区**：`D:\Project\WindChime`（`NTFS`），Windows 插件符号链接与 `flutter build windows --debug` 实测通过（`build\windows\x64\runner\Debug\windchime.exe`）。
@@ -91,12 +95,12 @@ description: WindChime（铃音 LinMusic）Rust + Flutter 重构项目持久记�
 - [x] **E3**：Rust 全部 4 个 Android target 已安装，NDK `30.0.16248370` + `android-36` + API 31 运行时目标对齐。
 - [x] **E4**：Flutter 切换至 `3.50.2 stable`，首次 `flutter build apk --debug --target-platform android-arm64` 构建并在 Redmi K20 Pro 真机安装启动通过。
 
-### Phase 1 · G0 骨架与桥（当前目标门禁）
-- [x] **W1（原子提交）**：一次性完成工程改名（`windchime_tmp` → `windchime`、`rust_lib_windchime_tmp` → `rust_lib_windchime`、`applicationId` → `com.nekofox.windchime`、`android:label` → `铃音`）、Android API 31 目标对齐、重跑 codegen 并双端全量编译通过。
-- [ ] **W2（G0 Spike 1）**：引入 `rusqlite`（`bundled`），跑通 `flutter build apk --split-per-abi`，真机显示由 Rust 从 SQLite 读出的 10 行数据。
-- [ ] **W3（G0 Spike 2）**：建立 10Hz `StreamSink` 长跑 30 分钟观测 Rust+Dart RSS 增长 `<5MB`。
-- [ ] **W4**：落地 Cargo Workspace（`crates/lin_{dsp,audio,metadata,visual,library,core,bridge}` 空壳）+ CI Job A（`fmt` / `clippy -D warnings` / `cargo test` / `flutter analyze` / codegen drift 守卫）。
-- [ ] **W5**：定稿 FFI 契约（DTO、7 条流、错误码、`generationId` 语义）。
+### Phase 1 · G0 骨架与桥（当前目标门禁，换机后无缝续接点）
+- [x] **W1（原子提交 `c5f3e2c`）**：一次性完成工程改名（`windchime_tmp` → `windchime`、`rust_lib_windchime_tmp` → `rust_lib_windchime`、`applicationId` → `com.nekofox.windchime`、`android:label` → `铃音`）、Android API 31 目标对齐、重跑 codegen 并双端全量编译通过。
+- [ ] **W2（G0 Spike 1 — 代码与 NDK 编译已通，待真机安装验收）**：已引入 `rusqlite 0.43 (bundled)`、`path_provider 2.1.6`、`rust/src/api/g0_spike.rs`、`lib/main.dart` 验证台并关闭 `ExpiredTargetSdkVersion` Lint；**换机后第一步**：执行 `flutter pub get` → `flutter build apk --release --split-per-abi --target-platform android-arm64` → `adb install -r build/app/outputs/flutter-apk/app-arm64-v8a-release.apk`，在真机确认显示 SQLite WAL 10 行数据。
+- [ ] **W3（G0 Spike 2 — 10Hz 流代码已就绪，待真机 30 分钟 RSS 观测）**：同上 APK 已内置 10Hz `StreamSink` 面板，连真机用 `adb shell dumpsys meminfo com.nekofox.windchime` 采集起止 RSS 验证增长 `<5MB`。
+- [ ] **W4**：落地 Cargo Workspace（`crates/lin_{dsp,audio,metadata,visual,library,core,bridge}` 空壳；`lin_audio` 预留 `AudioSink` trait 支持未来 Android 7 分支；`lin_library` 按 D9 修订预留 `library_roots` 多文件夹表）+ CI Job A（`fmt` / `clippy -D warnings` / `cargo test` / `flutter analyze` / 领域 Crate 零 FRB 守卫 / codegen drift 守卫）。
+- [ ] **W5**：定稿 FFI 契约（DTO、7 条流、错误码、`generationId` 语义、多根目录管理命令）。
 
 ### Phase 2 · 后续门禁总览（严格按门禁出口推进）
 | 门禁 | 核心目标 | 当前状态 |

@@ -35,6 +35,11 @@ android {
             signingConfig = signingConfigs.getByName("debug")
         }
     }
+
+    lint {
+        // 本项目为独立分发且明确以 Android 12 (API 31) 为目标平台，不受 Google Play targetSdk 门槛限制
+        disable += "ExpiredTargetSdkVersion"
+    }
 }
 
 kotlin {
