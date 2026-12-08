@@ -3,8 +3,15 @@
 
 // ignore_for_file: unused_import, unused_element, unnecessary_import, duplicate_ignore, invalid_use_of_internal_member, annotate_overrides, non_constant_identifier_names, curly_braces_in_flow_control_structures, prefer_const_literals_to_create_immutables, unused_field
 
+import 'api/commands/app.dart';
+import 'api/commands/library.dart';
+import 'api/commands/migrate.dart';
+import 'api/commands/playback.dart';
+import 'api/commands/settings.dart';
+import 'api/dto.dart';
 import 'api/g0_spike.dart';
 import 'api/simple.dart';
+import 'api/streams.dart';
 
 import 'dart:async';
 import 'dart:convert';
@@ -31,7 +38,105 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  RustStreamSink<LibraryEvent> dco_decode_StreamSink_library_event_Sse(
+    dynamic raw,
+  );
+
+  @protected
+  RustStreamSink<NowPlayingEvent> dco_decode_StreamSink_now_playing_event_Sse(
+    dynamic raw,
+  );
+
+  @protected
+  RustStreamSink<PlaybackStateEvent>
+  dco_decode_StreamSink_playback_state_event_Sse(dynamic raw);
+
+  @protected
+  RustStreamSink<PositionEvent> dco_decode_StreamSink_position_event_Sse(
+    dynamic raw,
+  );
+
+  @protected
+  RustStreamSink<QueueEvent> dco_decode_StreamSink_queue_event_Sse(dynamic raw);
+
+  @protected
+  RustStreamSink<SleepTimerEvent> dco_decode_StreamSink_sleep_timer_event_Sse(
+    dynamic raw,
+  );
+
+  @protected
+  RustStreamSink<ToastEvent> dco_decode_StreamSink_toast_event_Sse(dynamic raw);
+
+  @protected
   String dco_decode_String(dynamic raw);
+
+  @protected
+  ApiError dco_decode_api_error(dynamic raw);
+
+  @protected
+  ApiErrorCode dco_decode_api_error_code(dynamic raw);
+
+  @protected
+  AudioBackendKindDto dco_decode_audio_backend_kind_dto(dynamic raw);
+
+  @protected
+  AudioBackendPreferenceDto dco_decode_audio_backend_preference_dto(
+    dynamic raw,
+  );
+
+  @protected
+  AudioDiagnosticsDto dco_decode_audio_diagnostics_dto(dynamic raw);
+
+  @protected
+  AudioFormatDto dco_decode_audio_format_dto(dynamic raw);
+
+  @protected
+  bool dco_decode_bool(dynamic raw);
+
+  @protected
+  CoverPaletteDto dco_decode_box_autoadd_cover_palette_dto(dynamic raw);
+
+  @protected
+  int dco_decode_box_autoadd_i_32(dynamic raw);
+
+  @protected
+  PageRequestDto dco_decode_box_autoadd_page_request_dto(dynamic raw);
+
+  @protected
+  TrackDetailDto dco_decode_box_autoadd_track_detail_dto(dynamic raw);
+
+  @protected
+  TrackFilterDto dco_decode_box_autoadd_track_filter_dto(dynamic raw);
+
+  @protected
+  int dco_decode_box_autoadd_u_32(dynamic raw);
+
+  @protected
+  CoverPaletteDto dco_decode_cover_palette_dto(dynamic raw);
+
+  @protected
+  EngineInitReportDto dco_decode_engine_init_report_dto(dynamic raw);
+
+  @protected
+  double dco_decode_f_32(dynamic raw);
+
+  @protected
+  FolderEntryDto dco_decode_folder_entry_dto(dynamic raw);
+
+  @protected
+  FolderListingDto dco_decode_folder_listing_dto(dynamic raw);
+
+  @protected
+  FolderPlaylistDto dco_decode_folder_playlist_dto(dynamic raw);
+
+  @protected
+  GroupKindDto dco_decode_group_kind_dto(dynamic raw);
+
+  @protected
+  GroupPageDto dco_decode_group_page_dto(dynamic raw);
+
+  @protected
+  GroupSummaryDto dco_decode_group_summary_dto(dynamic raw);
 
   @protected
   HeartbeatTick dco_decode_heartbeat_tick(dynamic raw);
@@ -43,16 +148,142 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   PlatformInt64 dco_decode_i_64(dynamic raw);
 
   @protected
+  LibraryEvent dco_decode_library_event(dynamic raw);
+
+  @protected
+  LibraryRootDto dco_decode_library_root_dto(dynamic raw);
+
+  @protected
+  LibraryRootKindDto dco_decode_library_root_kind_dto(dynamic raw);
+
+  @protected
+  LibraryScopeDto dco_decode_library_scope_dto(dynamic raw);
+
+  @protected
+  List<String> dco_decode_list_String(dynamic raw);
+
+  @protected
+  List<FolderEntryDto> dco_decode_list_folder_entry_dto(dynamic raw);
+
+  @protected
+  List<FolderPlaylistDto> dco_decode_list_folder_playlist_dto(dynamic raw);
+
+  @protected
+  List<GroupSummaryDto> dco_decode_list_group_summary_dto(dynamic raw);
+
+  @protected
+  List<LibraryRootDto> dco_decode_list_library_root_dto(dynamic raw);
+
+  @protected
+  List<LibraryScopeDto> dco_decode_list_library_scope_dto(dynamic raw);
+
+  @protected
+  Int64List dco_decode_list_prim_i_64_strict(dynamic raw);
+
+  @protected
+  Uint32List dco_decode_list_prim_u_32_strict(dynamic raw);
+
+  @protected
   Uint8List dco_decode_list_prim_u_8_strict(dynamic raw);
 
   @protected
+  List<QueueItemDto> dco_decode_list_queue_item_dto(dynamic raw);
+
+  @protected
+  List<SettingEntryDto> dco_decode_list_setting_entry_dto(dynamic raw);
+
+  @protected
   List<SqliteProbeRow> dco_decode_list_sqlite_probe_row(dynamic raw);
+
+  @protected
+  List<TrackSummaryDto> dco_decode_list_track_summary_dto(dynamic raw);
+
+  @protected
+  M3uImportReportDto dco_decode_m_3_u_import_report_dto(dynamic raw);
+
+  @protected
+  MigrationReportDto dco_decode_migration_report_dto(dynamic raw);
+
+  @protected
+  MigrationStatusDto dco_decode_migration_status_dto(dynamic raw);
+
+  @protected
+  NowPlayingEvent dco_decode_now_playing_event(dynamic raw);
+
+  @protected
+  String? dco_decode_opt_String(dynamic raw);
+
+  @protected
+  CoverPaletteDto? dco_decode_opt_box_autoadd_cover_palette_dto(dynamic raw);
+
+  @protected
+  int? dco_decode_opt_box_autoadd_i_32(dynamic raw);
+
+  @protected
+  TrackDetailDto? dco_decode_opt_box_autoadd_track_detail_dto(dynamic raw);
+
+  @protected
+  int? dco_decode_opt_box_autoadd_u_32(dynamic raw);
+
+  @protected
+  PageRequestDto dco_decode_page_request_dto(dynamic raw);
+
+  @protected
+  PlayModeDto dco_decode_play_mode_dto(dynamic raw);
+
+  @protected
+  PlaybackStateEvent dco_decode_playback_state_event(dynamic raw);
+
+  @protected
+  PlaybackStatusDto dco_decode_playback_status_dto(dynamic raw);
+
+  @protected
+  PositionEvent dco_decode_position_event(dynamic raw);
+
+  @protected
+  QualityBadgeDto dco_decode_quality_badge_dto(dynamic raw);
+
+  @protected
+  QueueEvent dco_decode_queue_event(dynamic raw);
+
+  @protected
+  QueueItemDto dco_decode_queue_item_dto(dynamic raw);
+
+  @protected
+  SettingEntryDto dco_decode_setting_entry_dto(dynamic raw);
+
+  @protected
+  SleepTimerEvent dco_decode_sleep_timer_event(dynamic raw);
 
   @protected
   SqliteProbeReport dco_decode_sqlite_probe_report(dynamic raw);
 
   @protected
   SqliteProbeRow dco_decode_sqlite_probe_row(dynamic raw);
+
+  @protected
+  ToastCodeDto dco_decode_toast_code_dto(dynamic raw);
+
+  @protected
+  ToastEvent dco_decode_toast_event(dynamic raw);
+
+  @protected
+  TrackDetailDto dco_decode_track_detail_dto(dynamic raw);
+
+  @protected
+  TrackFilterDto dco_decode_track_filter_dto(dynamic raw);
+
+  @protected
+  TrackPageDto dco_decode_track_page_dto(dynamic raw);
+
+  @protected
+  TrackSummaryDto dco_decode_track_summary_dto(dynamic raw);
+
+  @protected
+  int dco_decode_u_16(dynamic raw);
+
+  @protected
+  int dco_decode_u_32(dynamic raw);
 
   @protected
   BigInt dco_decode_u_64(dynamic raw);
@@ -64,6 +295,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void dco_decode_unit(dynamic raw);
 
   @protected
+  WorkspaceDiagnosticsDto dco_decode_workspace_diagnostics_dto(dynamic raw);
+
+  @protected
   AnyhowException sse_decode_AnyhowException(SseDeserializer deserializer);
 
   @protected
@@ -72,7 +306,125 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  RustStreamSink<LibraryEvent> sse_decode_StreamSink_library_event_Sse(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  RustStreamSink<NowPlayingEvent> sse_decode_StreamSink_now_playing_event_Sse(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  RustStreamSink<PlaybackStateEvent>
+  sse_decode_StreamSink_playback_state_event_Sse(SseDeserializer deserializer);
+
+  @protected
+  RustStreamSink<PositionEvent> sse_decode_StreamSink_position_event_Sse(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  RustStreamSink<QueueEvent> sse_decode_StreamSink_queue_event_Sse(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  RustStreamSink<SleepTimerEvent> sse_decode_StreamSink_sleep_timer_event_Sse(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  RustStreamSink<ToastEvent> sse_decode_StreamSink_toast_event_Sse(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   String sse_decode_String(SseDeserializer deserializer);
+
+  @protected
+  ApiError sse_decode_api_error(SseDeserializer deserializer);
+
+  @protected
+  ApiErrorCode sse_decode_api_error_code(SseDeserializer deserializer);
+
+  @protected
+  AudioBackendKindDto sse_decode_audio_backend_kind_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  AudioBackendPreferenceDto sse_decode_audio_backend_preference_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  AudioDiagnosticsDto sse_decode_audio_diagnostics_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  AudioFormatDto sse_decode_audio_format_dto(SseDeserializer deserializer);
+
+  @protected
+  bool sse_decode_bool(SseDeserializer deserializer);
+
+  @protected
+  CoverPaletteDto sse_decode_box_autoadd_cover_palette_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  int sse_decode_box_autoadd_i_32(SseDeserializer deserializer);
+
+  @protected
+  PageRequestDto sse_decode_box_autoadd_page_request_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  TrackDetailDto sse_decode_box_autoadd_track_detail_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  TrackFilterDto sse_decode_box_autoadd_track_filter_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  int sse_decode_box_autoadd_u_32(SseDeserializer deserializer);
+
+  @protected
+  CoverPaletteDto sse_decode_cover_palette_dto(SseDeserializer deserializer);
+
+  @protected
+  EngineInitReportDto sse_decode_engine_init_report_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  double sse_decode_f_32(SseDeserializer deserializer);
+
+  @protected
+  FolderEntryDto sse_decode_folder_entry_dto(SseDeserializer deserializer);
+
+  @protected
+  FolderListingDto sse_decode_folder_listing_dto(SseDeserializer deserializer);
+
+  @protected
+  FolderPlaylistDto sse_decode_folder_playlist_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  GroupKindDto sse_decode_group_kind_dto(SseDeserializer deserializer);
+
+  @protected
+  GroupPageDto sse_decode_group_page_dto(SseDeserializer deserializer);
+
+  @protected
+  GroupSummaryDto sse_decode_group_summary_dto(SseDeserializer deserializer);
 
   @protected
   HeartbeatTick sse_decode_heartbeat_tick(SseDeserializer deserializer);
@@ -84,12 +436,146 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   PlatformInt64 sse_decode_i_64(SseDeserializer deserializer);
 
   @protected
+  LibraryEvent sse_decode_library_event(SseDeserializer deserializer);
+
+  @protected
+  LibraryRootDto sse_decode_library_root_dto(SseDeserializer deserializer);
+
+  @protected
+  LibraryRootKindDto sse_decode_library_root_kind_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  LibraryScopeDto sse_decode_library_scope_dto(SseDeserializer deserializer);
+
+  @protected
+  List<String> sse_decode_list_String(SseDeserializer deserializer);
+
+  @protected
+  List<FolderEntryDto> sse_decode_list_folder_entry_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<FolderPlaylistDto> sse_decode_list_folder_playlist_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<GroupSummaryDto> sse_decode_list_group_summary_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<LibraryRootDto> sse_decode_list_library_root_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<LibraryScopeDto> sse_decode_list_library_scope_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  Int64List sse_decode_list_prim_i_64_strict(SseDeserializer deserializer);
+
+  @protected
+  Uint32List sse_decode_list_prim_u_32_strict(SseDeserializer deserializer);
+
+  @protected
   Uint8List sse_decode_list_prim_u_8_strict(SseDeserializer deserializer);
+
+  @protected
+  List<QueueItemDto> sse_decode_list_queue_item_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<SettingEntryDto> sse_decode_list_setting_entry_dto(
+    SseDeserializer deserializer,
+  );
 
   @protected
   List<SqliteProbeRow> sse_decode_list_sqlite_probe_row(
     SseDeserializer deserializer,
   );
+
+  @protected
+  List<TrackSummaryDto> sse_decode_list_track_summary_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  M3uImportReportDto sse_decode_m_3_u_import_report_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  MigrationReportDto sse_decode_migration_report_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  MigrationStatusDto sse_decode_migration_status_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  NowPlayingEvent sse_decode_now_playing_event(SseDeserializer deserializer);
+
+  @protected
+  String? sse_decode_opt_String(SseDeserializer deserializer);
+
+  @protected
+  CoverPaletteDto? sse_decode_opt_box_autoadd_cover_palette_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  int? sse_decode_opt_box_autoadd_i_32(SseDeserializer deserializer);
+
+  @protected
+  TrackDetailDto? sse_decode_opt_box_autoadd_track_detail_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  int? sse_decode_opt_box_autoadd_u_32(SseDeserializer deserializer);
+
+  @protected
+  PageRequestDto sse_decode_page_request_dto(SseDeserializer deserializer);
+
+  @protected
+  PlayModeDto sse_decode_play_mode_dto(SseDeserializer deserializer);
+
+  @protected
+  PlaybackStateEvent sse_decode_playback_state_event(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  PlaybackStatusDto sse_decode_playback_status_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  PositionEvent sse_decode_position_event(SseDeserializer deserializer);
+
+  @protected
+  QualityBadgeDto sse_decode_quality_badge_dto(SseDeserializer deserializer);
+
+  @protected
+  QueueEvent sse_decode_queue_event(SseDeserializer deserializer);
+
+  @protected
+  QueueItemDto sse_decode_queue_item_dto(SseDeserializer deserializer);
+
+  @protected
+  SettingEntryDto sse_decode_setting_entry_dto(SseDeserializer deserializer);
+
+  @protected
+  SleepTimerEvent sse_decode_sleep_timer_event(SseDeserializer deserializer);
 
   @protected
   SqliteProbeReport sse_decode_sqlite_probe_report(
@@ -98,6 +584,30 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   SqliteProbeRow sse_decode_sqlite_probe_row(SseDeserializer deserializer);
+
+  @protected
+  ToastCodeDto sse_decode_toast_code_dto(SseDeserializer deserializer);
+
+  @protected
+  ToastEvent sse_decode_toast_event(SseDeserializer deserializer);
+
+  @protected
+  TrackDetailDto sse_decode_track_detail_dto(SseDeserializer deserializer);
+
+  @protected
+  TrackFilterDto sse_decode_track_filter_dto(SseDeserializer deserializer);
+
+  @protected
+  TrackPageDto sse_decode_track_page_dto(SseDeserializer deserializer);
+
+  @protected
+  TrackSummaryDto sse_decode_track_summary_dto(SseDeserializer deserializer);
+
+  @protected
+  int sse_decode_u_16(SseDeserializer deserializer);
+
+  @protected
+  int sse_decode_u_32(SseDeserializer deserializer);
 
   @protected
   BigInt sse_decode_u_64(SseDeserializer deserializer);
@@ -109,7 +619,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_decode_unit(SseDeserializer deserializer);
 
   @protected
-  bool sse_decode_bool(SseDeserializer deserializer);
+  WorkspaceDiagnosticsDto sse_decode_workspace_diagnostics_dto(
+    SseDeserializer deserializer,
+  );
 
   @protected
   void sse_encode_AnyhowException(
@@ -124,7 +636,157 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_StreamSink_library_event_Sse(
+    RustStreamSink<LibraryEvent> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_StreamSink_now_playing_event_Sse(
+    RustStreamSink<NowPlayingEvent> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_StreamSink_playback_state_event_Sse(
+    RustStreamSink<PlaybackStateEvent> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_StreamSink_position_event_Sse(
+    RustStreamSink<PositionEvent> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_StreamSink_queue_event_Sse(
+    RustStreamSink<QueueEvent> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_StreamSink_sleep_timer_event_Sse(
+    RustStreamSink<SleepTimerEvent> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_StreamSink_toast_event_Sse(
+    RustStreamSink<ToastEvent> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_String(String self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_api_error(ApiError self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_api_error_code(ApiErrorCode self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_audio_backend_kind_dto(
+    AudioBackendKindDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_audio_backend_preference_dto(
+    AudioBackendPreferenceDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_audio_diagnostics_dto(
+    AudioDiagnosticsDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_audio_format_dto(
+    AudioFormatDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_bool(bool self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_box_autoadd_cover_palette_dto(
+    CoverPaletteDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_i_32(int self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_box_autoadd_page_request_dto(
+    PageRequestDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_track_detail_dto(
+    TrackDetailDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_track_filter_dto(
+    TrackFilterDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_u_32(int self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_cover_palette_dto(
+    CoverPaletteDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_engine_init_report_dto(
+    EngineInitReportDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_f_32(double self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_folder_entry_dto(
+    FolderEntryDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_folder_listing_dto(
+    FolderListingDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_folder_playlist_dto(
+    FolderPlaylistDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_group_kind_dto(GroupKindDto self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_group_page_dto(GroupPageDto self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_group_summary_dto(
+    GroupSummaryDto self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_heartbeat_tick(HeartbeatTick self, SseSerializer serializer);
@@ -136,14 +798,191 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_i_64(PlatformInt64 self, SseSerializer serializer);
 
   @protected
+  void sse_encode_library_event(LibraryEvent self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_library_root_dto(
+    LibraryRootDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_library_root_kind_dto(
+    LibraryRootKindDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_library_scope_dto(
+    LibraryScopeDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_String(List<String> self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_list_folder_entry_dto(
+    List<FolderEntryDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_folder_playlist_dto(
+    List<FolderPlaylistDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_group_summary_dto(
+    List<GroupSummaryDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_library_root_dto(
+    List<LibraryRootDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_library_scope_dto(
+    List<LibraryScopeDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_prim_i_64_strict(
+    Int64List self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_prim_u_32_strict(
+    Uint32List self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_prim_u_8_strict(
     Uint8List self,
     SseSerializer serializer,
   );
 
   @protected
+  void sse_encode_list_queue_item_dto(
+    List<QueueItemDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_setting_entry_dto(
+    List<SettingEntryDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_sqlite_probe_row(
     List<SqliteProbeRow> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_track_summary_dto(
+    List<TrackSummaryDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_m_3_u_import_report_dto(
+    M3uImportReportDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_migration_report_dto(
+    MigrationReportDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_migration_status_dto(
+    MigrationStatusDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_now_playing_event(
+    NowPlayingEvent self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_opt_String(String? self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_opt_box_autoadd_cover_palette_dto(
+    CoverPaletteDto? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_opt_box_autoadd_i_32(int? self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_opt_box_autoadd_track_detail_dto(
+    TrackDetailDto? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_opt_box_autoadd_u_32(int? self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_page_request_dto(
+    PageRequestDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_play_mode_dto(PlayModeDto self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_playback_state_event(
+    PlaybackStateEvent self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_playback_status_dto(
+    PlaybackStatusDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_position_event(PositionEvent self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_quality_badge_dto(
+    QualityBadgeDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_queue_event(QueueEvent self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_queue_item_dto(QueueItemDto self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_setting_entry_dto(
+    SettingEntryDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_sleep_timer_event(
+    SleepTimerEvent self,
     SseSerializer serializer,
   );
 
@@ -160,6 +999,39 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_toast_code_dto(ToastCodeDto self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_toast_event(ToastEvent self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_track_detail_dto(
+    TrackDetailDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_track_filter_dto(
+    TrackFilterDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_track_page_dto(TrackPageDto self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_track_summary_dto(
+    TrackSummaryDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_u_16(int self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_u_32(int self, SseSerializer serializer);
+
+  @protected
   void sse_encode_u_64(BigInt self, SseSerializer serializer);
 
   @protected
@@ -169,7 +1041,10 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_unit(void self, SseSerializer serializer);
 
   @protected
-  void sse_encode_bool(bool self, SseSerializer serializer);
+  void sse_encode_workspace_diagnostics_dto(
+    WorkspaceDiagnosticsDto self,
+    SseSerializer serializer,
+  );
 }
 
 // Section: wire_class

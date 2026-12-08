@@ -196,6 +196,67 @@ pub fn list_library_roots(conn: &Connection) -> Result<Vec<LibraryRoot>, Library
     Ok(out)
 }
 
+/// Enables or disables a configured local music root folder by ID (D9).
+pub fn set_library_root_enabled(
+    conn: &Connection,
+    root_id: i64,
+    enabled: bool,
+) -> Result<bool, LibraryError> {
+    let changed = conn.execute(
+        "UPDATE library_roots SET enabled = ?1 WHERE id = ?2",
+        params![if enabled { 1 } else { 0 }, root_id],
+    )?;
+    Ok(changed > 0)
+}
+
+/// Removes a configured local music root folder by ID (D9).
+pub fn remove_library_root(conn: &Connection, root_id: i64) -> Result<bool, LibraryError> {
+    let changed = conn.execute("DELETE FROM library_roots WHERE id = ?1", params![root_id])?;
+    Ok(changed > 0)
+}
+
+/// Reads a single key from `app_kv`.
+pub fn get_kv(conn: &Connection, key: &str) -> Result<Option<String>, LibraryError> {
+    let mut stmt = conn.prepare("SELECT value FROM app_kv WHERE key = ?1")?;
+    let mut rows = stmt.query(params![key])?;
+    if let Some(row) = rows.next()? {
+        Ok(Some(row.get(0)?))
+    } else {
+        Ok(None)
+    }
+}
+
+/// Writes (upserts) a single key-value entry into `app_kv`.
+pub fn set_kv(
+    conn: &Connection,
+    key: &str,
+    value: &str,
+    updated_at: i64,
+) -> Result<(), LibraryError> {
+    conn.execute(
+        "INSERT INTO app_kv (key, value, updated_at)
+         VALUES (?1, ?2, ?3)
+         ON CONFLICT(key) DO UPDATE SET
+             value = excluded.value,
+             updated_at = excluded.updated_at",
+        params![key, value, updated_at],
+    )?;
+    Ok(())
+}
+
+/// Lists all key-value entries in `app_kv` ordered by key.
+pub fn list_kv(conn: &Connection) -> Result<Vec<(String, String)>, LibraryError> {
+    let mut stmt = conn.prepare("SELECT key, value FROM app_kv ORDER BY key ASC")?;
+    let rows = stmt.query_map([], |row| {
+        Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+    })?;
+    let mut out = Vec::new();
+    for row in rows {
+        out.push(row?);
+    }
+    Ok(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

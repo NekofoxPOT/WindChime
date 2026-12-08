@@ -105,12 +105,12 @@ description: WindChime（铃音）Rust + 纯原生 Flutter 重构项目持久记
 - [x] **W2（G0 Spike 1 — 真机验收通过）**：`rusqlite 0.43 (bundled)` WAL 模式 10 行 SQLite 探针已在 Redmi K20 Pro ARM64 Release 包真机运行通过，实机生成 `g0_probe.db` 并渲染全部 10 行记录。
 - [ ] **W3（G0 Spike 2 — 10Hz 心跳流真机观测中）**：2026-12-08 21:47 已在 Redmi K20 Pro 启动 10Hz `StreamSink` 并记录 `T=0` 基线（`TOTAL PSS 85.6MB / TOTAL RSS 263.2MB / Native Heap RSS 26.3MB`），`T+5min` 复查 RSS 仅 `+0.87MB`（Native Heap `-0.31MB`），待 22:17 满 30 分钟采终点确认 RSS 增长 `<5MB`。
 - [x] **W4（7-Crate Workspace + 架构守卫 + CI 完成）**：已落地 `rust/crates/windchime_{dsp,audio,metadata,visual,library,core,bridge}`（彻底告别 `lin_*` 旧前缀；`windchime_audio` 已定义 `AudioSink` trait 预留 Android 7 回退；`windchime_library` 已实现 SQLite WAL 迁移器与 `library_roots` 多文件夹表；`windchime_core` 实现 3 次失败熔断器）；已新增 `scripts/check-architecture.{ps1,sh}`（零 FRB / 零 Android 泄漏 / 零 WebView 守卫）与 `.github/workflows/ci.yml`（Job A/B/C），本地 8 包共 13 条单测、`fmt`、`clippy -D warnings`、FRB 零漂移与 ARM64 Release APK（17.6 MB）全数通过。
-- [ ] **W5**：定稿 FFI 契约（DTO、7 条流、错误码、`generationId` 语义、多根目录管理命令）。
+- [x] **W5（正式 FFI 契约与强类型 Dart 绑定完成）**：已定稿 [doc/09_FFI契约与事件流规范.md](doc/09_FFI契约与事件流规范.md)，按域落地 `rust/src/api/{dto.rs,streams.rs,commands/{app,playback,library,settings,migrate}.rs}`（`api/mod.rs` 纯 re-export）与内部 `EngineRuntime`，覆盖 7 条响应式事件流、`ApiErrorCode`、严格单调 `generation_id` 与 D9 多文件夹管理/`app_kv` 真实 SQLite 持久化；生成 `freezed` 强类型 Dart 绑定，全量单测（14 passed）、`clippy -D warnings`、架构守卫与 `flutter analyze` 全通过。
 
 ### Phase 2 · 后续门禁总览（严格按门禁出口推进）
 | 门禁 | 核心目标 | 当前状态 |
 | :--- | :--- | :--- |
-| **G0 骨架与桥** | 改名、API 31 对齐、`rusqlite` bundled 真机验证、10Hz 流稳定性、Workspace + CI | 🟡 临近通关（W1/W2/W4 完成，W3 观测中，待 W5 契约定稿） |
+| **G0 骨架与桥** | 改名、API 31 对齐、`rusqlite` bundled 真机验证、10Hz 流稳定性、Workspace + CI + FFI 契约 | 🟡 待 W3 满 30 分钟采终点即正式通关（W1/W2/W4/W5 均已完成并提交） |
 | **G1 声音** | 解码线程 + `rtrb` 环形缓冲 + AAudio / `cpal` 输出 + Seek 世代号 + Gapless | ⬜ 未开始 |
 | **G2 曲库与迁移** | SQLite WAL Schema v1 + 双级并行扫描 + 指纹/色彩/排序 + v0.8 两阶段迁移器与对账 | ⬜ 未开始 |
 | **G6a 后台骨架** | Android 前台服务 + MediaSession 骨架（必须在 G3 前置完成） | ⬜ 未开始 |
