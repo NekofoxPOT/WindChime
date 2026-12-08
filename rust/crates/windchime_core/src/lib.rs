@@ -1,7 +1,13 @@
 //! Application domain orchestration for WindChime (铃音):
 //! playback modes, consecutive failure circuit breaker, structured toast codes,
-//! sleep timer state, and domain error taxonomy.
+//! sleep timer state, v0.8 two-phase migrator, and domain error taxonomy.
 
+pub mod migrate;
+
+pub use migrate::{
+    dry_run_v08_migration, execute_v08_migration, LegacyMigrationReport, KV_MIGRATION_DONE,
+    KV_MIGRATION_HASH,
+};
 pub use windchime_audio::{AudioBackendKind, AudioSink, AudioSinkError, GenerationCounter};
 pub use windchime_dsp::{AudioSpec, EqBand, EQ_BAND_FREQUENCIES_HZ};
 pub use windchime_library::{LibraryError, LibraryRoot, LibraryRootKind};

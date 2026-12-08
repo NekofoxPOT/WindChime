@@ -175,6 +175,18 @@ impl EngineRuntime {
         f(&handle.conn)
     }
 
+    pub(crate) fn with_db_mut<T>(
+        &self,
+        f: impl FnOnce(&mut Connection) -> Result<T, ApiError>,
+    ) -> Result<T, ApiError> {
+        let mut guard = self
+            .db
+            .lock()
+            .map_err(|_| ApiError::internal("db mutex poisoned"))?;
+        let handle = guard.as_mut().ok_or_else(ApiError::not_initialized)?;
+        f(&mut handle.conn)
+    }
+
     pub(crate) fn db_paths(&self) -> Result<(PathBuf, PathBuf), ApiError> {
         let guard = self
             .db
