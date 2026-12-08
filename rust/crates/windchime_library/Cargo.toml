@@ -5,6 +5,7 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+pinyin.workspace = true
 rusqlite.workspace = true
 windchime_metadata.workspace = true
 windchime_visual.workspace = true

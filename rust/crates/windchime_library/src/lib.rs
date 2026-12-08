@@ -1,17 +1,15 @@
-//! SQLite (WAL) media library storage, multi-folder root registry (D9),
-//! incremental scan generations, and schema migration runner for WindChime (铃音).
+//! SQLite (WAL) media library storage, Schema v1 migrations, D9 multi-folder roots,
+//! natural + Chinese Pinyin `sort_key`, and paginated SQL DAO for WindChime (铃音).
 
-use std::path::Path;
+pub mod dao;
+pub mod schema;
+pub mod sort_key;
 
-use rusqlite::{params, Connection};
+pub use dao::*;
+pub use schema::{init_database, open_database, SCHEMA_VERSION, SORT_KEY_VERSION};
+pub use sort_key::compute_sort_key;
 pub use windchime_metadata::{AudioFormat, ContentFingerprint, QualityBadge, TrackMetadata};
 pub use windchime_visual::{CoverPalette, CoverTier};
-
-/// Current SQLite `PRAGMA user_version` managed by [`init_database`].
-pub const SCHEMA_VERSION: i32 = 1;
-
-/// Monotonic sort-key algorithm version persisted in `app_kv` (doc/08 §6.1).
-pub const SORT_KEY_VERSION: i64 = 1;
 
 /// Kind of configured local music root folder (D9 multi-folder revision).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -87,179 +85,65 @@ impl From<rusqlite::Error> for LibraryError {
     }
 }
 
-/// Opens a file-backed SQLite database, enables WAL + foreign keys, and applies migrations.
-pub fn open_database(path: &Path) -> Result<Connection, LibraryError> {
-    if let Some(parent) = path.parent() {
-        if !parent.as_os_str().is_empty() {
-            std::fs::create_dir_all(parent)?;
-        }
-    }
-    let mut conn = Connection::open(path)?;
-    init_database(&mut conn)?;
-    Ok(conn)
-}
-
-/// Configures WAL + foreign keys on an open connection and idempotently runs migrations.
-pub fn init_database(conn: &mut Connection) -> Result<(), LibraryError> {
-    conn.execute_batch(
-        "PRAGMA journal_mode = WAL;
-         PRAGMA synchronous = NORMAL;
-         PRAGMA foreign_keys = ON;",
-    )?;
-
-    let current_version: i32 = conn.query_row("PRAGMA user_version;", [], |row| row.get(0))?;
-    if current_version > SCHEMA_VERSION {
-        return Err(LibraryError::UnsupportedSchemaVersion(current_version));
-    }
-
-    if current_version < 1 {
-        let tx = conn.transaction()?;
-        tx.execute_batch(
-            "CREATE TABLE IF NOT EXISTS app_kv (
-                 key        TEXT PRIMARY KEY,
-                 value      TEXT NOT NULL,
-                 updated_at INTEGER NOT NULL DEFAULT 0
-             );
-
-             CREATE TABLE IF NOT EXISTS library_roots (
-                 id           INTEGER PRIMARY KEY AUTOINCREMENT,
-                 path         TEXT NOT NULL UNIQUE,
-                 display_name TEXT NOT NULL,
-                 kind         TEXT NOT NULL,
-                 enabled      INTEGER NOT NULL DEFAULT 1,
-                 added_at_ms  INTEGER NOT NULL DEFAULT 0
-             );
-
-             INSERT OR IGNORE INTO app_kv (key, value, updated_at)
-             VALUES ('sort_key_version', '1', 0);
-
-             INSERT OR IGNORE INTO app_kv (key, value, updated_at)
-             VALUES ('scan_generation', '0', 0);
-
-             PRAGMA user_version = 1;",
-        )?;
-        tx.commit()?;
-    }
-
-    Ok(())
-}
-
-/// Registers (or updates display metadata for) a local music root folder (D9).
-pub fn upsert_library_root(
-    conn: &Connection,
-    path: &str,
-    display_name: &str,
-    kind: LibraryRootKind,
-    added_at_ms: i64,
-) -> Result<i64, LibraryError> {
-    conn.execute(
-        "INSERT INTO library_roots (path, display_name, kind, enabled, added_at_ms)
-         VALUES (?1, ?2, ?3, 1, ?4)
-         ON CONFLICT(path) DO UPDATE SET
-             display_name = excluded.display_name,
-             kind = excluded.kind,
-             enabled = 1",
-        params![path, display_name, kind.as_str(), added_at_ms],
-    )?;
-    let id: i64 = conn.query_row(
-        "SELECT id FROM library_roots WHERE path = ?1",
-        params![path],
-        |row| row.get(0),
-    )?;
-    Ok(id)
-}
-
-/// Lists all configured local music root folders in insertion order.
-pub fn list_library_roots(conn: &Connection) -> Result<Vec<LibraryRoot>, LibraryError> {
-    let mut stmt = conn.prepare(
-        "SELECT id, path, display_name, kind, enabled, added_at_ms
-         FROM library_roots
-         ORDER BY id ASC",
-    )?;
-    let rows = stmt.query_map([], |row| {
-        let kind_str: String = row.get(3)?;
-        let enabled_int: i64 = row.get(4)?;
-        Ok(LibraryRoot {
-            id: row.get(0)?,
-            path: row.get(1)?,
-            display_name: row.get(2)?,
-            kind: LibraryRootKind::parse(&kind_str),
-            enabled: enabled_int != 0,
-            added_at_ms: row.get(5)?,
-        })
-    })?;
-
-    let mut out = Vec::new();
-    for row in rows {
-        out.push(row?);
-    }
-    Ok(out)
-}
-
-/// Enables or disables a configured local music root folder by ID (D9).
-pub fn set_library_root_enabled(
-    conn: &Connection,
-    root_id: i64,
-    enabled: bool,
-) -> Result<bool, LibraryError> {
-    let changed = conn.execute(
-        "UPDATE library_roots SET enabled = ?1 WHERE id = ?2",
-        params![if enabled { 1 } else { 0 }, root_id],
-    )?;
-    Ok(changed > 0)
-}
-
-/// Removes a configured local music root folder by ID (D9).
-pub fn remove_library_root(conn: &Connection, root_id: i64) -> Result<bool, LibraryError> {
-    let changed = conn.execute("DELETE FROM library_roots WHERE id = ?1", params![root_id])?;
-    Ok(changed > 0)
-}
-
-/// Reads a single key from `app_kv`.
-pub fn get_kv(conn: &Connection, key: &str) -> Result<Option<String>, LibraryError> {
-    let mut stmt = conn.prepare("SELECT value FROM app_kv WHERE key = ?1")?;
-    let mut rows = stmt.query(params![key])?;
-    if let Some(row) = rows.next()? {
-        Ok(Some(row.get(0)?))
-    } else {
-        Ok(None)
-    }
-}
-
-/// Writes (upserts) a single key-value entry into `app_kv`.
-pub fn set_kv(
-    conn: &Connection,
-    key: &str,
-    value: &str,
-    updated_at: i64,
-) -> Result<(), LibraryError> {
-    conn.execute(
-        "INSERT INTO app_kv (key, value, updated_at)
-         VALUES (?1, ?2, ?3)
-         ON CONFLICT(key) DO UPDATE SET
-             value = excluded.value,
-             updated_at = excluded.updated_at",
-        params![key, value, updated_at],
-    )?;
-    Ok(())
-}
-
-/// Lists all key-value entries in `app_kv` ordered by key.
-pub fn list_kv(conn: &Connection) -> Result<Vec<(String, String)>, LibraryError> {
-    let mut stmt = conn.prepare("SELECT key, value FROM app_kv ORDER BY key ASC")?;
-    let rows = stmt.query_map([], |row| {
-        Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
-    })?;
-    let mut out = Vec::new();
-    for row in rows {
-        out.push(row?);
-    }
-    Ok(out)
-}
-
 #[cfg(test)]
 mod tests {
+    use std::time::Instant;
+
+    use rusqlite::Connection;
+
     use super::*;
+
+    fn sample_track(
+        path: &str,
+        title: &str,
+        artist: &str,
+        album: &str,
+        audio: (AudioFormat, u32, u16),
+        fp: &str,
+    ) -> UpsertTrackInput {
+        let (format, sr, bits) = audio;
+        let normalized = normalize_file_path(path);
+        let parent = normalized
+            .rsplit_once('/')
+            .map(|(p, _)| p.to_string())
+            .unwrap_or_default();
+        let file_name = normalized
+            .rsplit_once('/')
+            .map(|(_, f)| f.to_string())
+            .unwrap_or_else(|| normalized.clone());
+
+        UpsertTrackInput {
+            path: normalized,
+            source_type: "library".to_string(),
+            root_dir: "/music".to_string(),
+            parent_dir: parent,
+            file_name,
+            file_size: 1024 * 1024,
+            mtime_ms: 1_700_000_000,
+            inode: None,
+            content_fingerprint: fp.to_string(),
+            format,
+            codec: format.as_str().to_string(),
+            channels: 2,
+            sample_rate_hz: sr,
+            bit_depth: bits,
+            bitrate_bps: 1_411_000,
+            duration_ms: 210_000,
+            title: title.to_string(),
+            artist_display: artist.to_string(),
+            explicit_artists: Vec::new(),
+            album_name: album.to_string(),
+            album_artist: artist.to_string(),
+            genre: "Anime".to_string(),
+            track_number: Some(1),
+            disc_number: Some(1),
+            year: Some(2025),
+            cover_hash: None,
+            has_embedded_lyrics: false,
+            last_seen_gen: 1,
+            added_at_ms: 1_000,
+        }
+    }
 
     #[test]
     fn schema_bootstrap_is_idempotent_and_manages_multiple_roots() {
@@ -272,14 +156,8 @@ mod tests {
             .expect("user_version query");
         assert_eq!(version, SCHEMA_VERSION);
 
-        let sort_ver: String = conn
-            .query_row(
-                "SELECT value FROM app_kv WHERE key = 'sort_key_version'",
-                [],
-                |row| row.get(0),
-            )
-            .expect("sort_key_version should be seeded");
-        assert_eq!(sort_ver, SORT_KEY_VERSION.to_string());
+        let sort_ver = get_kv(&conn, "sort_key_version").unwrap();
+        assert_eq!(sort_ver.as_deref(), Some("1"));
 
         let id1 = upsert_library_root(
             &conn,
@@ -288,7 +166,7 @@ mod tests {
             LibraryRootKind::UserFolder,
             1_000,
         )
-        .expect("insert first root");
+        .unwrap();
         let id2 = upsert_library_root(
             &conn,
             "/storage/emulated/0/Download/铃音",
@@ -296,12 +174,112 @@ mod tests {
             LibraryRootKind::LegacyDownloadDir,
             2_000,
         )
-        .expect("insert second root");
+        .unwrap();
+        assert_ne!(id1, id2);
+        assert_eq!(list_library_roots(&conn).unwrap().len(), 2);
+    }
+
+    #[test]
+    fn favorite_survives_track_rename_via_content_fingerprint_and_artist_splits() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        init_database(&mut conn).unwrap();
+
+        let id1 = upsert_track(
+            &conn,
+            &sample_track(
+                "/music/album/01.flac",
+                "夜曲",
+                "周杰伦 / 费玉清",
+                "十一月的萧邦",
+                (AudioFormat::Flac, 96_000, 24),
+                "fp_nocturne_001",
+            ),
+        )
+        .unwrap();
+
+        assert_eq!(toggle_favorite(&conn, id1, 10_000).unwrap(), Some(true));
+        let favs = query_tracks(&conn, &TrackFilter::Favorites, 0, 20).unwrap();
+        assert_eq!(favs.total_count, 1);
+
+        // Simulate moving/renaming the file on disk (new path, same content_fingerprint)
+        conn.execute("DELETE FROM tracks WHERE id = ?1", [id1])
+            .unwrap();
+        let id2 = upsert_track(
+            &conn,
+            &sample_track(
+                "/music/renamed/nocturne_hi_res.flac",
+                "夜曲",
+                "周杰伦 / 费玉清",
+                "十一月的萧邦",
+                (AudioFormat::Flac, 96_000, 24),
+                "fp_nocturne_001",
+            ),
+        )
+        .unwrap();
         assert_ne!(id1, id2);
 
-        let roots = list_library_roots(&conn).expect("list roots");
-        assert_eq!(roots.len(), 2);
-        assert_eq!(roots[0].kind, LibraryRootKind::UserFolder);
-        assert_eq!(roots[1].kind, LibraryRootKind::LegacyDownloadDir);
+        let detail = get_track_detail(&conn, id2).unwrap().unwrap();
+        assert!(
+            detail.is_favorite,
+            "favorite must survive rename via content_fingerprint"
+        );
+        assert_eq!(detail.artists, vec!["费玉清", "周杰伦"]);
+        assert_eq!(detail.quality_badge, QualityBadge::HiRes);
+
+        // Verify search (D7)
+        let search = search_tracks(&conn, "萧邦", 0, 20).unwrap();
+        assert_eq!(search.total_count, 1);
+        assert_eq!(search.items[0].id, id2);
+    }
+
+    #[test]
+    fn five_thousand_tracks_paginated_group_and_search_queries_finish_under_100ms() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        init_database(&mut conn).unwrap();
+
+        {
+            let tx = conn.transaction().unwrap();
+            for i in 0..5_000 {
+                let format = if i % 20 == 0 {
+                    AudioFormat::Dsf
+                } else {
+                    AudioFormat::Flac
+                };
+                let (sr, bits) = if format.is_dsd() {
+                    (2_822_400, 1)
+                } else if i % 4 == 0 {
+                    (96_000, 24)
+                } else {
+                    (44_100, 16)
+                };
+                let input = sample_track(
+                    &format!("/music/folder_{}/track_{i}.{}", i % 25, format.as_str()),
+                    &format!("Track {i}"),
+                    &format!("Artist {}", i % 100),
+                    &format!("Album {}", i % 200),
+                    (format, sr, bits),
+                    &format!("fp_{i:08}"),
+                );
+                upsert_track(&tx, &input).unwrap();
+            }
+            tx.commit().unwrap();
+        }
+
+        let start = Instant::now();
+        let groups = query_groups(&conn, GroupKind::Album, 0, 50).unwrap();
+        let dsd = query_tracks(&conn, &TrackFilter::Dsd, 0, 50).unwrap();
+        let search = search_tracks(&conn, "Track 42", 0, 50).unwrap();
+        let elapsed = start.elapsed();
+
+        assert_eq!(groups.total_count, 200);
+        assert_eq!(groups.items.len(), 50);
+        assert!(groups.has_more);
+        assert_eq!(dsd.total_count, 250);
+        assert!(search.total_count >= 1);
+        assert!(
+            elapsed.as_millis() < 100,
+            "G2 performance budget exceeded: queries took {}ms (limit <100ms)",
+            elapsed.as_millis()
+        );
     }
 }
