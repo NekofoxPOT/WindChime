@@ -1,0 +1,69 @@
+# Miscellaneous
+*.class
+*.log
+*.pyc
+*.swp
+.DS_Store
+.atom/
+.build/
+.buildlog/
+.history
+.svn/
+.swiftpm/
+migrate_working_dir/
+
+# IntelliJ related
+*.iml
+*.ipr
+*.iws
+.idea/
+
+# The .vscode folder contains launch configuration and tasks you configure in
+# VS Code which you may wish to be included in version control, so this line
+# is commented out by default.
+#.vscode/
+
+# Flutter/Dart/Pub related
+**/doc/api/
+**/ios/Flutter/.last_build_id
+.dart_tool/
+.flutter-plugins-dependencies
+.pub-cache/
+.pub/
+/build/
+/coverage/
+
+# Symbolication related
+app.*.symbols
+
+# Obfuscation related
+app.*.map.json
+
+# Android Studio will place build artifacts here
+/android/app/debug
+/android/app/profile
+/android/app/release
+
+# Widget Preview related
+.widget_preview/
+
+# 参考实现：HarmonyOS 原版是一个独立仓库（sha1），本仓库是 sha256，
+# git 不允许跨哈希算法引用子模块，因此不嵌入、只登记上游。
+# 见 reference/README.md，或执行 scripts/fetch-reference.ps1 拉取。
+/LinMusic_with_Android/\[Example\] LinMusic with HarmonyOS/
+/reference/LinMusic/
+
+# 构建产物与本地环境（嵌套工程的 .gitignore 已覆盖大部分，这里兜底）
+**/build/
+**/local.properties
+**/oh_modules/
+**/.hvigor/
+
+# 编译进仓库的预编译二进制不进版本库
+*.so
+*.a
+*.dll
+*.dylib
+*.apk
+*.aab
+*.hap
