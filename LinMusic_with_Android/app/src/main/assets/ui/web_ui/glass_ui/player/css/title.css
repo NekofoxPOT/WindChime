@@ -1,0 +1,103 @@
+.player_title {
+
+    width: auto;
+    max-width: 50%;
+    height: 40px;
+    border-radius: 40px;
+    border: 0;
+    padding: 0 12.5px;
+
+    position: absolute;
+    top: 0;
+    left: 0;
+
+    transition: transform 0.3s cubic-bezier(0.175, 0.885, 0.32, 1.275);
+
+    overflow: hidden;
+    white-space: nowrap;
+
+}
+.player_title.active {
+    transform: scale(0.9);
+}
+.player_title.marquee {
+    -webkit-mask-image: linear-gradient(to right, transparent, black 30px, black calc(100% - 30px), transparent);
+    mask-image: linear-gradient(to right, transparent, black 30px, black calc(100% - 30px), transparent);
+}
+.player_title p {
+
+    height: 100%;
+    margin: 0;
+
+    display: flex;
+    align-items: center;
+    justify-content: center;
+
+    font-size: 1rem;
+    font-weight: 750;
+
+    white-space: nowrap;
+
+}
+
+.player_title.marquee p {
+    display: inline-block;
+    width: max-content;
+    padding-left: 120%;
+    line-height: 40px;
+    animation: marquee 8s linear infinite;
+}
+
+.player_sub_title {
+
+    width: auto;
+    max-width: 50%;
+    height: 30px;
+    border-radius: 30px;
+    border: 0;
+    padding: 0 12.5px;
+
+    position: absolute;
+    top: 50px;
+    left: 0;
+
+    transition: transform 0.3s cubic-bezier(0.175, 0.885, 0.32, 1.275);
+
+    overflow: hidden;
+    white-space: nowrap;
+
+}
+.player_sub_title.active {
+    transform: scale(0.9);
+}
+.player_sub_title.marquee {
+    -webkit-mask-image: linear-gradient(to right, transparent, black 30px, black calc(100% - 30px), transparent);
+    mask-image: linear-gradient(to right, transparent, black 30px, black calc(100% - 30px), transparent);
+}
+.player_sub_title p {
+
+    height: 100%;
+    margin: 0;
+
+    display: flex;
+    align-items: center;
+    justify-content: center;
+
+    font-size: 0.75rem;
+    font-weight: 600;
+
+    white-space: nowrap;
+
+}
+
+.player_sub_title.marquee p {
+    display: inline-block;
+    width: max-content;
+    padding-left: 120%;
+    line-height: 30px;
+    animation: marquee 8s linear infinite;
+}
+
+@keyframes marquee {
+    to { transform: translateX(-110%); }
+}
