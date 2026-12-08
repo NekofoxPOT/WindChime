@@ -1,7 +1,18 @@
 //! Pure-Rust, zero-I/O DSP primitives for WindChime (铃音).
 //!
-//! Covers 10-band GEQ/PEQ (f64 coefficient smoothing), DSD multi-stage FIR decimation,
-//! resampling contracts, soft limiting, and micro fade-in/out.
+//! Covers 10-band GEQ/PEQ (`f64` Direct Form II Transposed + 10ms coefficient smoothing),
+//! DSD64/128/256 real-time multi-stage linear-phase FIR decimation, clock-family sample-rate
+//! negotiation & stereo windowed-sinc resampling, 5ms anti-click micro-fade, and soft limiting.
+
+pub mod biquad;
+pub mod dsd;
+pub mod fade;
+pub mod resampler;
+
+pub use biquad::{BiquadCoeffs, FilterKind, SmoothedBiquad, TenBandEqChain, COEFF_SMOOTH_SEC};
+pub use dsd::{DsdBitOrder, StereoDsdDemodulator};
+pub use fade::{MicroFade, MICRO_FADE_MS};
+pub use resampler::{negotiate_output_sample_rate, StereoResampler};
 
 /// Standard 10-band ISO graphic equalizer center frequencies (Hz).
 pub const EQ_BAND_FREQUENCIES_HZ: [f64; 10] = [
