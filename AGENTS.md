@@ -119,3 +119,54 @@ description: WindChime（铃音）Rust + 纯原生 Flutter 重构项目持久记
 | **G4 手感** | 手势矩阵全阈值 + 黑胶 360° 回正 + 双倍胶囊进度条 + 玻璃材质降级 + 3 处触感 | ⬜ 待启动（W14） |
 | **G5 发烧** | DSD 多相 FIR 实时直解（0MB 缓存）+ 10 段 f64 平滑 EQ 引擎 + 采样率协商 | 🟡 Rust 内核与单测已落地（W9–W10），待真机实播与 CPU/频响验收 |
 | **G6 产品壳** | 息屏 2h 0 xrun、通知节流、音频焦点/拔耳机暂停、冷启 <350ms、睡眠定时校验 | ⬜ 待启动 |
+
+---
+
+## 五、跨设备交接记忆包（换机即续指南）
+
+> 任何新设备拉取 `main` 后，只需阅读本节即可**零上下文丢失**无缝继续推进。
+
+### 5.1 用户协作约定（必须遵守）
+1. **每完成一步 `W` 立即原子 `commit` 一次**（每次提交前须通过架构守卫 + `clippy` / `test` / `flutter analyze`；严禁 `git add .`，务必显式列路径，避免误带本机未跟踪目录）。
+2. **顺利即连续推进**：进展顺利时无需每步停下等用户确认，持续推进下一个 `W` 里程碑；仅在遇阻或需要新架构决策时询问用户。
+3. **测试机**：用户常用带 Root 的 Android ARM64 真机（如 Redmi K20 Pro `arm64-v8a`），打包一律仅编 64 位 `android-arm64`，不折腾 `armv7`。
+
+### 5.2 已落地提交台账（W1–W10，切勿重复造轮子）
+- `c5f3e2c`（W1–W3）：工程改名 `windchime` / `com.nekofox.windchime` / `铃音`、API 31 对齐、SQLite WAL 探针与真机 30 分钟 10Hz 流稳定性验证（`+1.40 MB`）。
+- `480b43e`（W4）：7-Crate Workspace（`rust/crates/windchime_{dsp,audio,metadata,visual,library,core,bridge}`）、架构守卫（`scripts/check-architecture.{ps1,sh}`）与 `.github/workflows/ci.yml`。
+- `22ed0d3`（W5）：[doc/09_FFI契约与事件流规范.md](doc/09_FFI契约与事件流规范.md)、7 条响应式事件流（`rust/src/api/streams.rs`）、强类型命令与 `freezed` Dart 绑定（`lib/src/rust/**`）。
+- `f8cd0c2`（W6）：`windchime_library` SQLite WAL Schema v1（11 表 + 索引）、`windchime_metadata` BLAKE3 复合内容指纹与歌手白名单拆分、四层自然数字+纯 Rust 拼音 `sort_key`、完整分页/分组/D7 搜索 SQL DAO（5,000 曲 `<100ms`）。
+- `3d9fb19`（W7）：`windchime_visual`（BT.601 亮度、三分主色、BLAKE3 去重两档 WebP 磁盘缓存）、`lofty` + 原生 DSF/DFF 提取器、`.m3u` 解析、两级并行增量扫描器（二次扫描 `decoded == 0`）。
+- `5fcf8f8`（W8）：`windchime_core/src/migrate.rs` v0.8 两阶段只读幂等迁移器与 3 套对账夹具单测。
+- `c4300e1`（W9）：`windchime_dsp`（10 段 f64 10ms 系数平滑 EQ、Soft Limiter、44.1k/48k 同族重采样、5ms 微淡入淡出、DSD64/128/256 多级线性相位 FIR 零缓存实时直解）。
+- `061575c`（W10）：`windchime_audio`（`Symphonia` + 流式 DSF/DFF 解码、`rtrb` 无锁 SPSC 单调游标防快速 Seek 竞态、`AudioEngine` 100 次随机 Seek + `<3s` Gapless 0 xrun、手写 Android NDK `libaaudio.so` 绑定 + 桌面 `cpal 0.18` 输出）、`windchime_core::queue`（真 Fisher-Yates 随机与回溯历史）、接通 `EngineRuntime`（200ms 播放期进度推送 + 1Hz 按需睡眠定时）。
+
+### 5.3 下一步精确执行蓝图（从 W11 起步）
+1. **W11（G6a：Android 后台与媒体会话骨架 — 必须在 G3 前置完成）**：
+   - `android/app/src/main/AndroidManifest.xml`：声明 `FOREGROUND_SERVICE`、`FOREGROUND_SERVICE_MEDIA_PLAYBACK`、`POST_NOTIFICATIONS`、`WAKE_LOCK` 及 D9 存储读取权限，注册 `<service android:name=".WindChimePlaybackService" android:foregroundServiceType="mediaPlayback" />`。
+   - Kotlin `WindChimePlaybackService` + `MainActivity` MethodChannel：接管 `MediaSession`、锁屏/蓝牙播控、**严格通知节流（仅在切歌 / 播放状态切换 / Seek 时更新通知，严禁 250ms 进度刷新刷屏，根治 `doc/06` P1 Bug）**、AudioFocus 压低音量 `0.3` / 暂停恢复、`ACTION_AUDIO_BECOMING_NOISY` 拔耳机自动暂停。
+   - 验活：编出 ARM64 Release APK（条件允许时真机安装冷启验证）后提交 W11。
+2. **W12（纯原生 Flutter 液态玻璃基础层 + Riverpod 状态层）**：
+   - `pubspec.yaml` 引入 `flutter_riverpod`（严禁引入任何 WebView 包；UI 统一 `import 'package:material_ui/material_ui.dart'`）。
+   - 落地 `lib/app/theme/`：`WindChimeGlassTheme`（`ThemeExtension`，精确实现 `doc/02` 4 种光学材质、`blur <= 10` 自动开启二级局部毛玻璃、亮封面正文 `rgba(0,0,0,0.55)`、默认樱花粉 `#F4C6CE`）、`windchime_motion.dart`（4 套果冻曲线）、`windchime_copywriting.dart`（`doc/01` 全部 13 条猫狐颜文字文案 + 4 行 ASCII 小猫）。
+   - 落地 `lib/app/widgets/`：`CustomPainter` 胶囊内发光原子组件、对称双倍胶囊进度条、四类羽化 `ShaderMask`、Toast 浮条。
+   - 落地 `lib/app/state/`：订阅全部 7 条 FRB `Stream` 的 Riverpod Providers（严格按 `generation_id` 丢弃乱序旧包）。
+   - 补充 Widget 单测并通过 `flutter analyze` / `flutter test` / 架构守卫后提交 W12。
+3. **W13（G3 壳层：四屏空间 + 三态底座 + 12 态返回栈 + 四大功能页）**：
+   - `NeverScrollableScrollPhysics` 四屏 `PageView`（严格遵守红线 6：内容区不做横滑切页，仅底部导航区 `touchstart` 绝对吸附切页）+ 三态底座（`single 50 / double 105 / hidden`）+ 12 态分层 `PopScope` 返回栈。
+   - Page 0 队列 / Page 1 播放 / Page 2 曲库（`SliverFixedExtentList` 真虚拟化 + 11 维含 HR/DSD + D7 单字段 `LIKE` 搜索 + D9 多文件夹目录树）/ Page 3 设置（含关于页 `ヽ(=^･ω･^=)丿` 彩蛋与 ASCII 小猫；不暴露 `ui_mode` 与双内核选择题）。
+   - 用 `WindChimeApp` 替换 `lib/main.dart` 的 G0 探针页（启动时 `initEngine` 指向 `getApplicationSupportDirectory()`）；编译 ARM64 Release APK 验收后提交 W13。
+4. **W14（G4 手感与动效）→ G5 / G6 真机收口**：
+   - Mini 条三合一复合手势（500ms 长按全屏阻尼精调 / 10px 死区 / ±50px 传送带切歌）、队列单手柄 8px 先分轴（左滑 65px 触觉删 / 上下拖 FLIP 排序）、黑胶 `22.5°/s` + 暂停 360° 平滑回正再变方、播放/暂停 `+2.5%` 视觉重心修正、3 处触感、GLSL 凸透镜水珠 Shader（含降级）。
+
+### 5.4 新机器首次拉取验活清单
+- **工具链要求**：Flutter `stable`（≥3.47，本项目实测 `3.50.2`）、Rust `stable`（含 `aarch64-linux-android` + `clippy` + `rustfmt`，**不装 `armv7`**）、Android NDK（`android/app/build.gradle.kts` 当前固定 `ndkVersion = "30.0.16248370"`，若新机 NDK 版本不同可按需同步）、Android SDK `android-36`、`flutter_rust_bridge_codegen@2.13.0`。
+- **首跑验活命令**：
+  1. `flutter pub get`
+  2. `powershell -ExecutionPolicy Bypass -File scripts/check-architecture.ps1`（Linux/macOS 用 `bash scripts/check-architecture.sh`）
+  3. `cargo test --manifest-path rust/Cargo.toml --workspace`（预期 38/38 passed）
+  4. `flutter analyze`（预期 0 issues）
+- **关键坑点备忘**：
+  - `rust/Cargo.toml` 同时承担 Cargo Workspace 根与 `rust_lib_windchime` 包角色（`cargokit` 硬要求），切勿拆分。
+  - Rust 1.100+ 新增 lint：`clippy::chunks_exact_to_as_chunks`（用 `.as_chunks::<N>().0`）、`cargo::unused_dependencies`。
+  - Windows 上若 `build_script_build.exe` 报 `0xC0000142`，检查仓库目录 NTFS 完整性级别是否为 `Medium`；ADB 截屏禁止用 PowerShell `>` 重定向（会破坏 PNG），必须 `adb shell screencap -p /data/local/tmp/x.png && adb pull`。
