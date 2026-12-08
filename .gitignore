@@ -48,19 +48,21 @@ app.*.map.json
 .widget_preview/
 
 # 参考实现：HarmonyOS 原版是一个独立仓库（sha1），本仓库是 sha256，
-# git 不允许跨哈希算法引用子模块，因此不嵌入、只登记上游。
+# git 不允许跨哈希算法引用子模块；如需拉取独立上游快照到 reference/LinMusic/，
 # 见 reference/README.md，或执行 scripts/fetch-reference.ps1 拉取。
-/LinMusic_with_Android/\[Example\] LinMusic with HarmonyOS/
+# 本仓库已将旧版源码归档至 [Archive] LinMusic/（预编译库与构建产物由下方规则排除）。
 /reference/LinMusic/
 
 # 构建产物与本地环境（嵌套工程的 .gitignore 已覆盖大部分，这里兜底）
 **/build/
+**/.gradle/
 **/local.properties
 **/oh_modules/
 **/.hvigor/
 
 # 编译进仓库的预编译二进制不进版本库
 *.so
+*.so.*
 *.a
 *.dll
 *.dylib

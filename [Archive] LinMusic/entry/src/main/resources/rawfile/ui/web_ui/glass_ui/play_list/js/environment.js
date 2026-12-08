@@ -1,0 +1,34 @@
+//
+// 环境配置
+//
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+// 组件绑定 //
+/////////////
+const slide = document.getElementById('slide')
+const play_index_screen = document.getElementById('play_index_screen')
+const slide_frame = document.querySelector('.slide_frame')
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+// 变量配置 //
+////////////
+let all_songs = 0   // 歌曲总数
+let playing_index = 0   // 正在播放第几首
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+// 滑动操作 //
+////////////
+let swipeState = {
+    isActive: false,
+    element: null,
+    deleteIndicator: null,
+    startX: 0,
+    startY: 0,
+    mode: null,              // 'delete' | 'reorder'
+    deleteThreshold: 65,
+    hasPassedDeleteThreshold: false,
+    originalIndex: -1,
+    currentSwapIndex: -1,
+    preventClick: false,
+    swapCooldown: false
+}
+

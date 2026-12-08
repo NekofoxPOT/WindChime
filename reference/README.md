@@ -40,7 +40,7 @@ git -C reference/LinMusic checkout 7f3511ac1436e521364dd439905e9f62b8e587d3
 
 | 路径 | 内容 |
 | :--- | :--- |
-| `LinMusic_with_Android/` | 已提交的 **Android 移植版**源码（Kotlin / Jetpack Compose + MediaCodec + 纯 Kotlin DSD + 同一套 `glass_ui`）。构建产物按嵌套 `.gitignore` 忽略 |
+| `[Archive] LinMusic/` | 已归档的 **HarmonyOS NEXT 原版**（`AppScope/`、`entry/`、`hvigor/`）与 **Android 移植版**（`Build_with_Android/`，Kotlin / Jetpack Compose + MediaCodec + 纯 Kotlin DSD + 同一套 `glass_ui`）完整源码快照。构建产物与预编译 FFmpeg 动态库（`*.so`、`*.so.*`）均按 `.gitignore` 排除 |
 | `doc/01–08` | 基于上述两份实现写成的设计规格与实施规划 |
 
-Android 移植版之所以保留在仓库内，是因为它是**跨端行为的对照基线**（`ArkWebBridge.kt` 的 44 个 `@JavascriptInterface`、`glass_ui` 的手势常量），且其体积主要由被忽略的 `build/` 构成。HarmonyOS 原版不同：它的体积来自二进制，代码又与 Android 版高度重合，因此只留指针。
+归档源码保留在仓库内，用于作为跨端行为、手势常量与桥接契约的对照基线（如 `ArkWebBridge.kt` 的 44 个 `@JavascriptInterface`、`glass_ui` 前端资产、C++ FFmpeg / Kotlin DSD 参考实现），同时排除大体积构建产物与预编译库以保持仓库轻量。如需查看上游独立 Git 历史，仍可执行 `.\scripts\fetch-reference.ps1` 拉取到被忽略的 `reference/LinMusic/`。
