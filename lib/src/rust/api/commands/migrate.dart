@@ -8,6 +8,8 @@ import '../dto.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
+// These functions are ignored because they are not marked as `pub`: `map_report`
+
 /// Returns whether v0.8 migration has already completed for this database.
 Future<MigrationStatusDto> getMigrationStatus() =>
     RustLib.instance.api.crateApiCommandsMigrateGetMigrationStatus();

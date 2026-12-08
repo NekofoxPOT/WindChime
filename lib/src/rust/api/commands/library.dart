@@ -8,6 +8,8 @@ import '../dto.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
+// These functions are ignored because they are not marked as `pub`: `map_badge`, `map_cover_palette`, `map_filter`, `map_folder_listing`, `map_format`, `map_group_summary`, `map_track_detail`, `map_track_summary`
+
 /// Lists all configured local music folders (D9).
 Future<List<LibraryRootDto>> listLibraryRoots() =>
     RustLib.instance.api.crateApiCommandsLibraryListLibraryRoots();
@@ -85,7 +87,7 @@ Future<CoverPaletteDto?> getCoverPalette({required String coverHash}) => RustLib
     .api
     .crateApiCommandsLibraryGetCoverPalette(coverHash: coverHash);
 
-/// Toggles favorite status for a track (bound to content fingerprint in G2).
+/// Toggles favorite status for a track (bound to stable `content_fingerprint`).
 Future<bool> toggleFavorite({required PlatformInt64 trackId}) => RustLib
     .instance
     .api

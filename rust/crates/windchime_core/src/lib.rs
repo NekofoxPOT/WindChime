@@ -3,11 +3,13 @@
 //! sleep timer state, v0.8 two-phase migrator, and domain error taxonomy.
 
 pub mod migrate;
+pub mod queue;
 
 pub use migrate::{
     dry_run_v08_migration, execute_v08_migration, LegacyMigrationReport, KV_MIGRATION_DONE,
     KV_MIGRATION_HASH,
 };
+pub use queue::{NavigationOutcome, QueueNavigator};
 pub use windchime_audio::{AudioBackendKind, AudioSink, AudioSinkError, GenerationCounter};
 pub use windchime_dsp::{AudioSpec, EqBand, EQ_BAND_FREQUENCIES_HZ};
 pub use windchime_library::{LibraryError, LibraryRoot, LibraryRootKind};
@@ -41,7 +43,10 @@ pub enum PlaybackStatus {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ToastCode {
     CircuitBreakerTripped,
+    TrackLoadFailedSkipping,
     WrappedToStart,
+    WrappedToEnd,
+    ListPlaybackFinished,
     SleepTimerPaused,
     SleepTimerStopAfterCurrent,
     UnsupportedFormatDst,

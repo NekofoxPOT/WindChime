@@ -1,16 +1,14 @@
 //! Playback control, queue mutation, and sleep timer FFI commands.
 
-use crate::api::dto::{
-    ApiError, PlayModeDto, PlaybackStatusDto, QualityBadgeDto, QueueItemDto, ToastCodeDto,
-};
+use crate::api::dto::{ApiError, PlayModeDto, PlaybackStatusDto, ToastCodeDto};
 use crate::runtime::runtime;
 
 pub fn play() -> Result<(), ApiError> {
-    runtime().set_playback_status(PlaybackStatusDto::Playing)
+    runtime().play()
 }
 
 pub fn pause() -> Result<(), ApiError> {
-    runtime().set_playback_status(PlaybackStatusDto::Paused)
+    runtime().pause()
 }
 
 pub fn toggle_play_pause() -> Result<PlaybackStatusDto, ApiError> {
@@ -18,19 +16,15 @@ pub fn toggle_play_pause() -> Result<PlaybackStatusDto, ApiError> {
 }
 
 pub fn stop() -> Result<(), ApiError> {
-    runtime().set_playback_status(PlaybackStatusDto::Stopped)
+    runtime().stop()
 }
 
 pub fn next_track() -> Result<u64, ApiError> {
-    // Full queue navigation & Fisher-Yates shuffle state machine wired in G1.
-    let gen_id = runtime().bump_generation();
-    Ok(gen_id)
+    runtime().navigate_next(true)
 }
 
 pub fn prev_track() -> Result<u64, ApiError> {
-    // Full queue navigation & Fisher-Yates shuffle state machine wired in G1.
-    let gen_id = runtime().bump_generation();
-    Ok(gen_id)
+    runtime().navigate_prev()
 }
 
 /// Seeks playback to `position_ms`, returning the newly incremented `generation_id`.
@@ -48,26 +42,11 @@ pub fn set_volume(volume: f32) -> Result<(), ApiError> {
 
 /// Replaces the active queue with the given track IDs and starts from `start_index`.
 pub fn set_queue_and_play(track_ids: Vec<i64>, start_index: u32) -> Result<u64, ApiError> {
-    let items: Vec<QueueItemDto> = track_ids
-        .into_iter()
-        .map(|track_id| QueueItemDto {
-            track_id,
-            title: String::new(),
-            artist_display: String::new(),
-            duration_ms: 0,
-            quality_badge: QualityBadgeDto::Standard,
-            thumb_cover_path: None,
-        })
-        .collect();
-    let gen_id = runtime().set_queue_items(items, Some(start_index))?;
-    runtime().set_playback_status(PlaybackStatusDto::Playing)?;
-    Ok(gen_id)
+    runtime().set_queue_and_play(track_ids, start_index)
 }
 
 pub fn play_queue_index(index: u32) -> Result<u64, ApiError> {
-    let gen_id = runtime().play_queue_index(index)?;
-    runtime().set_playback_status(PlaybackStatusDto::Playing)?;
-    Ok(gen_id)
+    runtime().play_queue_index(index)
 }
 
 pub fn remove_queue_item(index: u32) -> Result<(), ApiError> {

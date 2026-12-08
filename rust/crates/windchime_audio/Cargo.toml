@@ -5,4 +5,9 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+rtrb.workspace = true
+symphonia.workspace = true
 windchime_dsp.workspace = true
+
+[target.'cfg(not(target_os = "android"))'.dependencies]
+cpal.workspace = true

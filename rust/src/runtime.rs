@@ -1,20 +1,26 @@
-//! Internal runtime state and StreamSink hub backing the `crate::api` FFI contract.
+//! Internal runtime state, live lock-free AudioEngine orchestration, and 7-StreamSink hub
+//! backing the `crate::api` FFI contract.
 
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use rusqlite::Connection;
-use windchime_bridge::audio::GenerationCounter;
-use windchime_bridge::library::{self, LibraryRoot, LibraryRootKind};
+use windchime_bridge::audio::{AudioBackendKind, AudioEngine, AudioEngineEvent, GenerationCounter};
+use windchime_bridge::core::{
+    FailureCircuitBreaker, NavigationOutcome, PlayMode, QueueNavigator, ToastCode,
+};
+use windchime_bridge::library::{self, CoverRecord, LibraryRoot, LibraryRootKind, TrackDetailRow};
+use windchime_bridge::metadata::{AudioFormat, QualityBadge};
 
 use crate::api::dto::{
     ApiError, ApiErrorCode, AudioBackendKindDto, AudioBackendPreferenceDto, AudioDiagnosticsDto,
-    EngineInitReportDto, LibraryEvent, LibraryRootDto, LibraryRootKindDto, LibraryScopeDto,
-    NowPlayingEvent, PlayModeDto, PlaybackStateEvent, PlaybackStatusDto, PositionEvent, QueueEvent,
-    QueueItemDto, SleepTimerEvent, ToastCodeDto, ToastEvent,
+    AudioFormatDto, CoverPaletteDto, EngineInitReportDto, LibraryEvent, LibraryRootDto,
+    LibraryRootKindDto, LibraryScopeDto, NowPlayingEvent, PlayModeDto, PlaybackStateEvent,
+    PlaybackStatusDto, PositionEvent, QualityBadgeDto, QueueEvent, QueueItemDto, SleepTimerEvent,
+    ToastCodeDto, ToastEvent, TrackDetailDto,
 };
 use crate::frb_generated::StreamSink;
 
@@ -39,7 +45,8 @@ struct DbHandle {
 
 struct QueueState {
     items: Vec<QueueItemDto>,
-    current_index: Option<u32>,
+    paths: Vec<Option<PathBuf>>,
+    navigator: QueueNavigator,
 }
 
 pub(crate) struct EngineRuntime {
@@ -47,11 +54,15 @@ pub(crate) struct EngineRuntime {
     scan_job_seq: AtomicU64,
     active_scans: Mutex<HashMap<u64, Arc<AtomicBool>>>,
     db: Mutex<Option<DbHandle>>,
+    audio_engine: OnceLock<AudioEngine>,
+    ticker_started: AtomicBool,
+    breaker: Mutex<FailureCircuitBreaker>,
     playback: Mutex<PlaybackStateEvent>,
     now_playing: Mutex<NowPlayingEvent>,
     position: Mutex<PositionEvent>,
     queue: Mutex<QueueState>,
     sleep_timer: Mutex<SleepTimerEvent>,
+    sleep_waiting_track_end: AtomicBool,
     backend_pref: Mutex<AudioBackendPreferenceDto>,
     playback_sink: Mutex<Option<StreamSink<PlaybackStateEvent>>>,
     now_playing_sink: Mutex<Option<StreamSink<NowPlayingEvent>>>,
@@ -64,11 +75,15 @@ pub(crate) struct EngineRuntime {
 
 impl EngineRuntime {
     fn new() -> Self {
+        let seed = now_unix_ms().unsigned_abs().max(1);
         Self {
             generation: GenerationCounter::new(1),
             scan_job_seq: AtomicU64::new(0),
             active_scans: Mutex::new(HashMap::new()),
             db: Mutex::new(None),
+            audio_engine: OnceLock::new(),
+            ticker_started: AtomicBool::new(false),
+            breaker: Mutex::new(FailureCircuitBreaker::new()),
             playback: Mutex::new(PlaybackStateEvent {
                 status: PlaybackStatusDto::Stopped,
                 play_mode: PlayModeDto::ListLoop,
@@ -89,13 +104,15 @@ impl EngineRuntime {
             }),
             queue: Mutex::new(QueueState {
                 items: Vec::new(),
-                current_index: None,
+                paths: Vec::new(),
+                navigator: QueueNavigator::new(seed),
             }),
             sleep_timer: Mutex::new(SleepTimerEvent {
                 active: false,
                 remaining_sec: 0,
                 stop_after_current: false,
             }),
+            sleep_waiting_track_end: AtomicBool::new(false),
             backend_pref: Mutex::new(AudioBackendPreferenceDto::Auto),
             playback_sink: Mutex::new(None),
             now_playing_sink: Mutex::new(None),
@@ -105,6 +122,102 @@ impl EngineRuntime {
             library_sink: Mutex::new(None),
             toast_sink: Mutex::new(None),
         }
+    }
+
+    fn ensure_audio_engine(&'static self) -> &'static AudioEngine {
+        let engine = self.audio_engine.get_or_init(|| {
+            AudioEngine::spawn_platform(|event| {
+                runtime().handle_audio_engine_event(event);
+            })
+        });
+
+        if !self.ticker_started.swap(true, Ordering::AcqRel) {
+            let _ = std::thread::Builder::new()
+                .name("windchime-ticker".to_string())
+                .spawn(|| {
+                    run_ticker_loop();
+                });
+        }
+
+        engine
+    }
+
+    fn handle_audio_engine_event(&'static self, event: AudioEngineEvent) {
+        match event {
+            AudioEngineEvent::TrackStarted {
+                generation_id,
+                duration_ms,
+                ..
+            } => {
+                if let Ok(mut b) = self.breaker.lock() {
+                    b.record_success();
+                }
+                if let Ok(mut pos) = self.position.lock() {
+                    pos.generation_id = generation_id;
+                    pos.duration_ms = duration_ms;
+                    self.emit_position(*pos);
+                }
+            }
+            AudioEngineEvent::TrackEnded {
+                gapless_transitioned,
+                ..
+            } => {
+                // If sleep timer expired with `stop_after_current`, halt cleanly here
+                if self.sleep_waiting_track_end.swap(false, Ordering::AcqRel) {
+                    let _ = self.pause();
+                    let _ = self.cancel_sleep_timer();
+                    self.emit_toast(ToastCodeDto::SleepTimerPaused, None);
+                    return;
+                }
+
+                if gapless_transitioned {
+                    // Decoder already switched to next track; sync queue cursor & NowPlaying
+                    let _ = self.advance_cursor_after_gapless();
+                } else {
+                    let _ = self.navigate_next(false);
+                }
+            }
+            AudioEngineEvent::TrackError { message, .. } => {
+                let tripped = self
+                    .breaker
+                    .lock()
+                    .map(|mut b| b.record_failure())
+                    .unwrap_or(true);
+                if tripped {
+                    if let Ok(mut b) = self.breaker.lock() {
+                        b.record_success();
+                    }
+                    let _ = self.stop();
+                    self.emit_toast(ToastCodeDto::CircuitBreakerTripped, Some(message));
+                } else {
+                    self.emit_toast(ToastCodeDto::TrackLoadFailedSkipping, Some(message));
+                    let _ = self.navigate_next(false);
+                }
+            }
+        }
+    }
+
+    fn advance_cursor_after_gapless(&'static self) -> Result<(), ApiError> {
+        let (next_idx, toast) = {
+            let mut q = self
+                .queue
+                .lock()
+                .map_err(|_| ApiError::internal("queue mutex poisoned"))?;
+            match q.navigator.next(false) {
+                NavigationOutcome::Select { queue_index, toast } => (Some(queue_index), toast),
+                NavigationOutcome::StopPlayback { toast } => (None, toast),
+                NavigationOutcome::Empty => (None, None),
+            }
+        };
+        if let Some(t) = toast {
+            self.emit_toast(map_toast_code(t), None);
+        }
+        if let Some(idx) = next_idx {
+            let gen_id = self.current_generation();
+            self.publish_now_playing_for_index(idx, gen_id)?;
+            self.schedule_gapless_preload();
+        }
+        Ok(())
     }
 
     pub(crate) fn current_generation(&self) -> u64 {
@@ -339,7 +452,7 @@ impl EngineRuntime {
                 .map_err(|_| ApiError::internal("queue mutex poisoned"))?;
             QueueEvent::Snapshot {
                 items: guard.items.clone(),
-                current_index: guard.current_index,
+                current_index: guard.navigator.current_index().map(|i| i as u32),
                 generation_id: self.current_generation(),
             }
         };
@@ -392,6 +505,16 @@ impl EngineRuntime {
 
     fn emit_playback(&self, event: PlaybackStateEvent) {
         if let Ok(mut guard) = self.playback_sink.lock() {
+            if let Some(sink) = guard.as_ref() {
+                if sink.add(event).is_err() {
+                    *guard = None;
+                }
+            }
+        }
+    }
+
+    fn emit_now_playing(&self, event: NowPlayingEvent) {
+        if let Ok(mut guard) = self.now_playing_sink.lock() {
             if let Some(sink) = guard.as_ref() {
                 if sink.add(event).is_err() {
                     *guard = None;
@@ -466,8 +589,29 @@ impl EngineRuntime {
     }
 
     // ------------------------------------------------------------------------
-    // Playback & diagnostics state mutations (filled with real audio engine in G1)
+    // Live Playback, Queue, Seek, Gapless & Sleep Timer Controls
     // ------------------------------------------------------------------------
+
+    pub(crate) fn play(&'static self) -> Result<(), ApiError> {
+        if let Some(engine) = self.audio_engine.get() {
+            engine.play();
+        }
+        self.set_playback_status(PlaybackStatusDto::Playing)
+    }
+
+    pub(crate) fn pause(&'static self) -> Result<(), ApiError> {
+        if let Some(engine) = self.audio_engine.get() {
+            engine.pause();
+        }
+        self.set_playback_status(PlaybackStatusDto::Paused)
+    }
+
+    pub(crate) fn stop(&'static self) -> Result<(), ApiError> {
+        if let Some(engine) = self.audio_engine.get() {
+            engine.stop();
+        }
+        self.set_playback_status(PlaybackStatusDto::Stopped)
+    }
 
     pub(crate) fn set_playback_status(&self, status: PlaybackStatusDto) -> Result<(), ApiError> {
         let event = {
@@ -483,29 +627,42 @@ impl EngineRuntime {
         Ok(())
     }
 
-    pub(crate) fn toggle_play_pause(&self) -> Result<PlaybackStatusDto, ApiError> {
+    pub(crate) fn toggle_play_pause(&'static self) -> Result<PlaybackStatusDto, ApiError> {
         let next = {
-            let mut state = self
+            let state = self
                 .playback
                 .lock()
                 .map_err(|_| ApiError::internal("playback mutex poisoned"))?;
-            state.status = match state.status {
-                PlaybackStatusDto::Playing => PlaybackStatusDto::Paused,
+            match state.status {
+                PlaybackStatusDto::Playing | PlaybackStatusDto::Buffering => {
+                    PlaybackStatusDto::Paused
+                }
                 PlaybackStatusDto::Paused
                 | PlaybackStatusDto::Stopped
                 | PlaybackStatusDto::Ended => PlaybackStatusDto::Playing,
-                PlaybackStatusDto::Buffering => PlaybackStatusDto::Paused,
-            };
-            state.generation_id = self.current_generation();
-            let cloned = state.clone();
-            drop(state);
-            self.emit_playback(cloned.clone());
-            cloned.status
+            }
         };
+        match next {
+            PlaybackStatusDto::Playing => self.play()?,
+            _ => self.pause()?,
+        }
         Ok(next)
     }
 
-    pub(crate) fn set_play_mode(&self, mode: PlayModeDto) -> Result<(), ApiError> {
+    pub(crate) fn set_play_mode(&'static self, mode: PlayModeDto) -> Result<(), ApiError> {
+        let domain_mode = match mode {
+            PlayModeDto::Sequential => PlayMode::Sequential,
+            PlayModeDto::ListLoop => PlayMode::ListLoop,
+            PlayModeDto::SingleLoop => PlayMode::SingleLoop,
+            PlayModeDto::Shuffle => PlayMode::Shuffle,
+        };
+        {
+            let mut q = self
+                .queue
+                .lock()
+                .map_err(|_| ApiError::internal("queue mutex poisoned"))?;
+            q.navigator.set_mode(domain_mode);
+        }
         let event = {
             let mut state = self
                 .playback
@@ -516,6 +673,7 @@ impl EngineRuntime {
             state.clone()
         };
         self.emit_playback(event);
+        self.schedule_gapless_preload();
         Ok(())
     }
 
@@ -524,6 +682,9 @@ impl EngineRuntime {
             return Err(ApiError::invalid_argument("volume must be finite"));
         }
         let clamped = volume.clamp(0.0, 1.0);
+        if let Some(engine) = self.audio_engine.get() {
+            engine.set_volume(clamped);
+        }
         let event = {
             let mut state = self
                 .playback
@@ -539,6 +700,9 @@ impl EngineRuntime {
 
     pub(crate) fn seek_to(&self, position_ms: u64) -> Result<u64, ApiError> {
         let gen_id = self.bump_generation();
+        if let Some(engine) = self.audio_engine.get() {
+            engine.seek(position_ms, gen_id);
+        }
         let event = {
             let mut pos = self
                 .position
@@ -556,66 +720,253 @@ impl EngineRuntime {
         Ok(gen_id)
     }
 
-    pub(crate) fn set_queue_items(
-        &self,
-        items: Vec<QueueItemDto>,
-        start_index: Option<u32>,
+    pub(crate) fn set_queue_and_play(
+        &'static self,
+        track_ids: Vec<i64>,
+        start_index: u32,
     ) -> Result<u64, ApiError> {
-        if let Some(idx) = start_index {
-            if idx as usize >= items.len() && !items.is_empty() {
-                return Err(ApiError::invalid_argument(format!(
-                    "start_index {idx} out of bounds for queue length {}",
-                    items.len()
-                )));
+        if !track_ids.is_empty() && start_index as usize >= track_ids.len() {
+            return Err(ApiError::invalid_argument(format!(
+                "start_index {start_index} out of bounds for queue length {}",
+                track_ids.len()
+            )));
+        }
+
+        let mut items = Vec::with_capacity(track_ids.len());
+        let mut paths = Vec::with_capacity(track_ids.len());
+
+        for tid in track_ids {
+            let resolved = self
+                .with_db(|conn| {
+                    library::get_track_detail(conn, tid)
+                        .map_err(|e| ApiError::storage(e.to_string()))
+                })
+                .ok()
+                .flatten();
+
+            if let Some(detail) = resolved {
+                paths.push(Some(PathBuf::from(&detail.path)));
+                items.push(QueueItemDto {
+                    track_id: detail.id,
+                    title: detail.title,
+                    artist_display: detail.artist_display,
+                    duration_ms: detail.duration_ms,
+                    quality_badge: map_badge(detail.quality_badge),
+                    thumb_cover_path: detail.thumb_cover_path,
+                });
+            } else {
+                paths.push(None);
+                items.push(QueueItemDto {
+                    track_id: tid,
+                    title: String::new(),
+                    artist_display: String::new(),
+                    duration_ms: 0,
+                    quality_badge: QualityBadgeDto::Standard,
+                    thumb_cover_path: None,
+                });
             }
         }
+
         let gen_id = self.bump_generation();
-        let event = {
+        let selected_idx = if items.is_empty() {
+            None
+        } else {
+            Some(start_index as usize)
+        };
+
+        let snapshot_event = {
             let mut q = self
                 .queue
                 .lock()
                 .map_err(|_| ApiError::internal("queue mutex poisoned"))?;
+            q.navigator.set_queue(items.len(), selected_idx);
             q.items = items;
-            q.current_index = if q.items.is_empty() {
-                None
-            } else {
-                start_index
-            };
+            q.paths = paths;
             QueueEvent::Snapshot {
                 items: q.items.clone(),
-                current_index: q.current_index,
+                current_index: q.navigator.current_index().map(|i| i as u32),
                 generation_id: gen_id,
             }
         };
-        self.emit_queue(event);
+        self.emit_queue(snapshot_event);
+
+        if let Some(idx) = selected_idx {
+            self.load_queue_index_into_engine(idx, gen_id)?;
+        } else {
+            self.stop()?;
+        }
+
         Ok(gen_id)
     }
 
-    pub(crate) fn play_queue_index(&self, index: u32) -> Result<u64, ApiError> {
+    pub(crate) fn play_queue_index(&'static self, index: u32) -> Result<u64, ApiError> {
         let gen_id = self.bump_generation();
         let event = {
             let mut q = self
                 .queue
                 .lock()
                 .map_err(|_| ApiError::internal("queue mutex poisoned"))?;
-            if index as usize >= q.items.len() {
+            if q.navigator.select_index(index as usize).is_none() {
                 return Err(ApiError::new(
                     ApiErrorCode::NotFound,
                     format!("queue index {index} out of range (len={})", q.items.len()),
                 ));
             }
-            q.current_index = Some(index);
             QueueEvent::Snapshot {
                 items: q.items.clone(),
-                current_index: q.current_index,
+                current_index: q.navigator.current_index().map(|i| i as u32),
                 generation_id: gen_id,
             }
         };
         self.emit_queue(event);
+        self.load_queue_index_into_engine(index as usize, gen_id)?;
         Ok(gen_id)
     }
 
-    pub(crate) fn remove_queue_item(&self, index: u32) -> Result<(), ApiError> {
+    pub(crate) fn navigate_next(&'static self, manual: bool) -> Result<u64, ApiError> {
+        let gen_id = self.bump_generation();
+        let outcome = {
+            let mut q = self
+                .queue
+                .lock()
+                .map_err(|_| ApiError::internal("queue mutex poisoned"))?;
+            q.navigator.next(manual)
+        };
+
+        match outcome {
+            NavigationOutcome::Select { queue_index, toast } => {
+                if let Some(t) = toast {
+                    self.emit_toast(map_toast_code(t), None);
+                }
+                self.load_queue_index_into_engine(queue_index, gen_id)?;
+            }
+            NavigationOutcome::StopPlayback { toast } => {
+                if let Some(t) = toast {
+                    self.emit_toast(map_toast_code(t), None);
+                }
+                self.stop()?;
+            }
+            NavigationOutcome::Empty => {}
+        }
+        Ok(gen_id)
+    }
+
+    pub(crate) fn navigate_prev(&'static self) -> Result<u64, ApiError> {
+        let gen_id = self.bump_generation();
+        let outcome = {
+            let mut q = self
+                .queue
+                .lock()
+                .map_err(|_| ApiError::internal("queue mutex poisoned"))?;
+            q.navigator.prev()
+        };
+
+        if let NavigationOutcome::Select { queue_index, toast } = outcome {
+            if let Some(t) = toast {
+                self.emit_toast(map_toast_code(t), None);
+            }
+            self.load_queue_index_into_engine(queue_index, gen_id)?;
+        }
+        Ok(gen_id)
+    }
+
+    fn load_queue_index_into_engine(
+        &'static self,
+        idx: usize,
+        gen_id: u64,
+    ) -> Result<(), ApiError> {
+        let file_path = {
+            let q = self
+                .queue
+                .lock()
+                .map_err(|_| ApiError::internal("queue mutex poisoned"))?;
+            q.paths.get(idx).cloned().flatten()
+        };
+
+        self.publish_now_playing_for_index(idx, gen_id)?;
+
+        if let Some(path) = file_path {
+            if path.is_file() {
+                let engine = self.ensure_audio_engine();
+                engine.load_and_play(&path, gen_id, 0);
+                self.schedule_gapless_preload();
+            }
+        }
+        self.set_playback_status(PlaybackStatusDto::Playing)?;
+        Ok(())
+    }
+
+    fn publish_now_playing_for_index(&self, idx: usize, gen_id: u64) -> Result<(), ApiError> {
+        let track_id = {
+            let q = self
+                .queue
+                .lock()
+                .map_err(|_| ApiError::internal("queue mutex poisoned"))?;
+            q.items.get(idx).map(|item| item.track_id)
+        };
+
+        let (track_detail, palette) = if let Some(tid) = track_id {
+            self.with_db(|conn| {
+                let detail = library::get_track_detail(conn, tid)
+                    .map_err(|e| ApiError::storage(e.to_string()))?;
+                let pal = if let Some(hash) = detail.as_ref().and_then(|d| d.cover_hash.as_deref())
+                {
+                    library::get_cover(conn, hash)
+                        .map_err(|e| ApiError::storage(e.to_string()))?
+                        .map(map_cover_palette)
+                } else {
+                    None
+                };
+                Ok((detail.map(map_track_detail), pal))
+            })
+            .unwrap_or((None, None))
+        } else {
+            (None, None)
+        };
+
+        let is_fav = track_detail.as_ref().is_some_and(|t| t.is_favorite);
+        let duration_ms = track_detail.as_ref().map_or(0, |t| t.duration_ms);
+
+        let np_event = NowPlayingEvent {
+            generation_id: gen_id,
+            queue_index: Some(idx as u32),
+            track: track_detail,
+            cover_palette: palette,
+        };
+        if let Ok(mut np) = self.now_playing.lock() {
+            *np = np_event.clone();
+        }
+        self.emit_now_playing(np_event);
+
+        if let Ok(mut pb) = self.playback.lock() {
+            pb.is_favorite = is_fav;
+            pb.generation_id = gen_id;
+            self.emit_playback(pb.clone());
+        }
+
+        if let Ok(mut pos) = self.position.lock() {
+            pos.generation_id = gen_id;
+            pos.position_ms = 0;
+            pos.duration_ms = duration_ms;
+            self.emit_position(*pos);
+        }
+
+        Ok(())
+    }
+
+    fn schedule_gapless_preload(&'static self) {
+        let Some(engine) = self.audio_engine.get() else {
+            return;
+        };
+        let next_path = self.queue.lock().ok().and_then(|q| {
+            let next_idx = q.navigator.peek_auto_next()?;
+            q.paths.get(next_idx).cloned().flatten()
+        });
+        let next_gen = self.current_generation().saturating_add(1);
+        engine.preload_next(next_path.filter(|p| p.is_file()), next_gen);
+    }
+
+    pub(crate) fn remove_queue_item(&'static self, index: u32) -> Result<(), ApiError> {
         let gen_id = self.bump_generation();
         let event = {
             let mut q = self
@@ -628,25 +979,21 @@ impl EngineRuntime {
                 )));
             }
             q.items.remove(index as usize);
-            q.current_index = match q.current_index {
-                None => None,
-                Some(_) if q.items.is_empty() => None,
-                Some(cur) if index < cur => Some(cur - 1),
-                Some(cur) if index == cur => Some(cur.min((q.items.len() - 1) as u32)),
-                Some(cur) => Some(cur),
-            };
+            q.paths.remove(index as usize);
+            q.navigator.on_item_removed(index as usize);
             QueueEvent::Removed {
                 index,
-                current_index: q.current_index,
+                current_index: q.navigator.current_index().map(|i| i as u32),
                 generation_id: gen_id,
             }
         };
         self.emit_queue(event);
+        self.schedule_gapless_preload();
         Ok(())
     }
 
     pub(crate) fn reorder_queue_item(
-        &self,
+        &'static self,
         from_index: u32,
         to_index: u32,
     ) -> Result<(), ApiError> {
@@ -663,26 +1010,20 @@ impl EngineRuntime {
                 )));
             }
             let item = q.items.remove(from_index as usize);
+            let path = q.paths.remove(from_index as usize);
             q.items.insert(to_index as usize, item);
-            q.current_index = q.current_index.map(|cur| {
-                if cur == from_index {
-                    to_index
-                } else if from_index < cur && cur <= to_index {
-                    cur - 1
-                } else if to_index <= cur && cur < from_index {
-                    cur + 1
-                } else {
-                    cur
-                }
-            });
+            q.paths.insert(to_index as usize, path);
+            q.navigator
+                .on_item_reordered(from_index as usize, to_index as usize);
             QueueEvent::Reordered {
                 from_index,
                 to_index,
-                current_index: q.current_index,
+                current_index: q.navigator.current_index().map(|i| i as u32),
                 generation_id: gen_id,
             }
         };
         self.emit_queue(event);
+        self.schedule_gapless_preload();
         Ok(())
     }
 
@@ -696,6 +1037,7 @@ impl EngineRuntime {
                 "sleep timer duration_sec must be greater than 0",
             ));
         }
+        self.sleep_waiting_track_end.store(false, Ordering::Release);
         let event = {
             let mut timer = self
                 .sleep_timer
@@ -711,6 +1053,7 @@ impl EngineRuntime {
     }
 
     pub(crate) fn cancel_sleep_timer(&self) -> Result<(), ApiError> {
+        self.sleep_waiting_track_end.store(false, Ordering::Release);
         let event = {
             let mut timer = self
                 .sleep_timer
@@ -741,6 +1084,20 @@ impl EngineRuntime {
             .backend_pref
             .lock()
             .map_err(|_| ApiError::internal("backend_pref mutex poisoned"))?;
+
+        if let Some(engine) = self.audio_engine.get() {
+            let snap = engine.snapshot();
+            return Ok(AudioDiagnosticsDto {
+                active_backend: map_backend_kind(snap.backend),
+                preferred_backend,
+                source_sample_rate_hz: (snap.source_sample_rate_hz > 0)
+                    .then_some(snap.source_sample_rate_hz),
+                actual_output_sample_rate_hz: (snap.output_sample_rate_hz > 0)
+                    .then_some(snap.output_sample_rate_hz),
+                xrun_count: snap.xrun_count,
+            });
+        }
+
         #[cfg(target_os = "android")]
         let active_backend = match preferred_backend {
             AudioBackendPreferenceDto::OpenSlEs => AudioBackendKindDto::OpenSlEs,
@@ -759,6 +1116,153 @@ impl EngineRuntime {
             actual_output_sample_rate_hz: None,
             xrun_count: 0,
         })
+    }
+}
+
+/// 200ms position pusher (playing-only) & 1Hz sleep timer countdown (active-only).
+fn run_ticker_loop() {
+    let mut sub_tick: u8 = 0;
+    loop {
+        std::thread::sleep(Duration::from_millis(200));
+        let rt = runtime();
+
+        // 1. Position stream: push ONLY while playing (zero idle traffic when paused)
+        if let Some(engine) = rt.audio_engine.get() {
+            let snap = engine.snapshot();
+            if snap.is_playing {
+                let ev = PositionEvent {
+                    generation_id: rt.current_generation(),
+                    position_ms: snap.position_ms,
+                    duration_ms: snap.duration_ms,
+                };
+                if let Ok(mut pos) = rt.position.lock() {
+                    *pos = ev;
+                }
+                rt.emit_position(ev);
+            }
+        }
+
+        // 2. Sleep timer: 1Hz tick (every 5 × 200ms), ONLY when active
+        sub_tick = (sub_tick + 1) % 5;
+        if sub_tick == 0 {
+            let action = rt.sleep_timer.lock().ok().and_then(|mut timer| {
+                if !timer.active {
+                    return None;
+                }
+                if timer.remaining_sec > 1 {
+                    timer.remaining_sec -= 1;
+                    Some((*timer, false, false))
+                } else {
+                    timer.remaining_sec = 0;
+                    if timer.stop_after_current {
+                        Some((*timer, false, true))
+                    } else {
+                        timer.active = false;
+                        Some((*timer, true, false))
+                    }
+                }
+            });
+
+            if let Some((event, pause_now, wait_end)) = action {
+                rt.emit_sleep_timer(event);
+                if pause_now {
+                    let _ = rt.pause();
+                    rt.emit_toast(ToastCodeDto::SleepTimerPaused, None);
+                } else if wait_end {
+                    rt.sleep_waiting_track_end.store(true, Ordering::Release);
+                }
+            }
+        }
+    }
+}
+
+fn map_backend_kind(kind: AudioBackendKind) -> AudioBackendKindDto {
+    match kind {
+        AudioBackendKind::AAudio => AudioBackendKindDto::AAudio,
+        AudioBackendKind::OpenSlEs => AudioBackendKindDto::OpenSlEs,
+        AudioBackendKind::AudioTrack => AudioBackendKindDto::AudioTrack,
+        AudioBackendKind::CpalDesktop => AudioBackendKindDto::CpalDesktop,
+        AudioBackendKind::Null => AudioBackendKindDto::Null,
+    }
+}
+
+fn map_toast_code(code: ToastCode) -> ToastCodeDto {
+    match code {
+        ToastCode::CircuitBreakerTripped => ToastCodeDto::CircuitBreakerTripped,
+        ToastCode::TrackLoadFailedSkipping => ToastCodeDto::TrackLoadFailedSkipping,
+        ToastCode::WrappedToStart => ToastCodeDto::WrappedToStart,
+        ToastCode::WrappedToEnd => ToastCodeDto::WrappedToEnd,
+        ToastCode::ListPlaybackFinished => ToastCodeDto::ListPlaybackFinished,
+        ToastCode::SleepTimerPaused => ToastCodeDto::SleepTimerPaused,
+        ToastCode::SleepTimerStopAfterCurrent => ToastCodeDto::SleepTimerStopAfterCurrent,
+        ToastCode::UnsupportedFormatDst => ToastCodeDto::UnsupportedFormatDst,
+    }
+}
+
+fn map_format(fmt: AudioFormat) -> AudioFormatDto {
+    match fmt {
+        AudioFormat::Flac => AudioFormatDto::Flac,
+        AudioFormat::Wav => AudioFormatDto::Wav,
+        AudioFormat::Alac => AudioFormatDto::Alac,
+        AudioFormat::Aiff => AudioFormatDto::Aiff,
+        AudioFormat::Mp3 => AudioFormatDto::Mp3,
+        AudioFormat::Aac => AudioFormatDto::Aac,
+        AudioFormat::OggVorbis => AudioFormatDto::OggVorbis,
+        AudioFormat::Dsf => AudioFormatDto::Dsf,
+        AudioFormat::Dff => AudioFormatDto::Dff,
+        AudioFormat::Unknown => AudioFormatDto::Unknown,
+    }
+}
+
+fn map_badge(badge: QualityBadge) -> QualityBadgeDto {
+    match badge {
+        QualityBadge::Standard => QualityBadgeDto::Standard,
+        QualityBadge::HiRes => QualityBadgeDto::HiRes,
+        QualityBadge::Dsd => QualityBadgeDto::Dsd,
+    }
+}
+
+fn map_track_detail(row: TrackDetailRow) -> TrackDetailDto {
+    TrackDetailDto {
+        id: row.id,
+        path: row.path,
+        file_name: row.file_name,
+        file_size: row.file_size,
+        content_fingerprint: row.content_fingerprint,
+        title: row.title,
+        artist_display: row.artist_display,
+        artists: row.artists,
+        album_name: row.album_name,
+        album_artist: row.album_artist,
+        genre: row.genre,
+        format: map_format(row.format),
+        codec: row.codec,
+        quality_badge: map_badge(row.quality_badge),
+        channels: row.channels,
+        sample_rate_hz: row.sample_rate_hz,
+        bit_depth: row.bit_depth,
+        bitrate_bps: row.bitrate_bps,
+        duration_ms: row.duration_ms,
+        track_number: row.track_number,
+        disc_number: row.disc_number,
+        year: row.year,
+        is_favorite: row.is_favorite,
+        play_count: row.play_count,
+        cover_hash: row.cover_hash,
+        thumb_cover_path: row.thumb_cover_path,
+        medium_cover_path: row.medium_cover_path,
+    }
+}
+
+fn map_cover_palette(cover: CoverRecord) -> CoverPaletteDto {
+    CoverPaletteDto {
+        cover_hash: cover.cover_hash,
+        thumb_path: cover.thumb_path,
+        medium_path: cover.medium_path,
+        avg_luma: cover.avg_light,
+        is_light: cover.is_light,
+        primary_color_argb: cover.primary_color_argb,
+        dominant_colors_argb: cover.dominant_colors_argb.to_vec(),
     }
 }
 

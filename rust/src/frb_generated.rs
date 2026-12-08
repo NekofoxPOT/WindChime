@@ -858,13 +858,13 @@ fn wire__crate__api__commands__library__query_groups_impl(
             };
             let mut deserializer =
                 flutter_rust_bridge::for_generated::SseDeserializer::new(message);
-            let api__kind = <crate::api::dto::GroupKindDto>::sse_decode(&mut deserializer);
+            let api_kind = <crate::api::dto::GroupKindDto>::sse_decode(&mut deserializer);
             let api_page = <crate::api::dto::PageRequestDto>::sse_decode(&mut deserializer);
             deserializer.end();
             move |context| {
                 transform_result_sse::<_, crate::api::dto::ApiError>((move || {
                     let output_ok =
-                        crate::api::commands::library::query_groups(api__kind, api_page)?;
+                        crate::api::commands::library::query_groups(api_kind, api_page)?;
                     std::result::Result::Ok(output_ok)
                 })())
             }
@@ -893,13 +893,13 @@ fn wire__crate__api__commands__library__query_tracks_impl(
             };
             let mut deserializer =
                 flutter_rust_bridge::for_generated::SseDeserializer::new(message);
-            let api__filter = <crate::api::dto::TrackFilterDto>::sse_decode(&mut deserializer);
+            let api_filter = <crate::api::dto::TrackFilterDto>::sse_decode(&mut deserializer);
             let api_page = <crate::api::dto::PageRequestDto>::sse_decode(&mut deserializer);
             deserializer.end();
             move |context| {
                 transform_result_sse::<_, crate::api::dto::ApiError>((move || {
                     let output_ok =
-                        crate::api::commands::library::query_tracks(api__filter, api_page)?;
+                        crate::api::commands::library::query_tracks(api_filter, api_page)?;
                     std::result::Result::Ok(output_ok)
                 })())
             }
