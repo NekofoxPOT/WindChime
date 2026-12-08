@@ -1,8 +1,14 @@
-//! Cover art sizing tiers, BT.601 luminance adaptation, and dominant color palette
-//! contracts for WindChime (铃音).
+//! Cover art sizing tiers, BT.601 luminance adaptation, 4-bit quantized primary color,
+//! color-distance deduplicated 3-dominant palette, and two-tier WebP disk cache
+//! for WindChime (铃音) (doc/05 §3.2).
 //!
-//! Zero Base64 images cross the FFI bridge: covers are cached on disk by BLAKE3 hash
-//! in two WebP tiers (`128x128` list thumb + `720x720` player medium).
+//! Zero Base64 images cross the FFI bridge: covers are deduplicated by BLAKE3 hash
+//! into `{cache_dir}/thumb/{hash}.webp` (128x128) and `{cache_dir}/medium/{hash}.webp` (720x720).
+
+use std::path::{Path, PathBuf};
+
+use image::imageops::FilterType;
+use image::{DynamicImage, GenericImageView, ImageFormat};
 
 /// Signature WindChime Sakura Pink accent (`#F4C6CE`).
 pub const SAKURA_PINK_RGB: RgbColor = RgbColor::new(0xF4, 0xC6, 0xCE);
@@ -10,6 +16,9 @@ pub const SAKURA_PINK_RGB: RgbColor = RgbColor::new(0xF4, 0xC6, 0xCE);
 /// Luminance threshold above which a cover is treated as light (switching foreground
 /// text to dark readable `rgba(0,0,0,0.55)`).
 pub const COVER_LIGHT_LUMA_THRESHOLD: u8 = 128;
+
+/// Squared Euclidean RGB color distance threshold (`32^2 = 1024`, doc/05 §3.2).
+pub const DOMINANT_COLOR_MIN_DIST_SQ: i32 = 32 * 32;
 
 /// Disk cache resolution tier for album covers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -53,12 +62,19 @@ impl RgbColor {
     pub fn bt601_luma(&self) -> u8 {
         let luma =
             (0.299 * f64::from(self.r) + 0.587 * f64::from(self.g) + 0.114 * f64::from(self.b))
-                .round();
+                .floor();
         luma.clamp(0.0, 255.0) as u8
     }
 
     pub const fn to_argb_u32(&self, alpha: u8) -> u32 {
         ((alpha as u32) << 24) | ((self.r as u32) << 16) | ((self.g as u32) << 8) | (self.b as u32)
+    }
+
+    pub const fn dist_sq(&self, other: &Self) -> i32 {
+        let dr = self.r as i32 - other.r as i32;
+        let dg = self.g as i32 - other.g as i32;
+        let db = self.b as i32 - other.b as i32;
+        dr * dr + dg * dg + db * db
     }
 }
 
@@ -67,6 +83,7 @@ impl RgbColor {
 pub struct CoverPalette {
     pub avg_luma: u8,
     pub is_light: bool,
+    pub primary_color: RgbColor,
     pub dominant_colors: [RgbColor; 3],
 }
 
@@ -75,13 +92,233 @@ impl CoverPalette {
         Self {
             avg_luma,
             is_light: avg_luma > COVER_LIGHT_LUMA_THRESHOLD,
+            primary_color: dominant_colors[0],
             dominant_colors,
         }
     }
 }
 
+/// Result of hashing, analyzing, and persisting a two-tier WebP cover into disk cache.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProcessedCover {
+    pub cover_hash: String,
+    pub thumb_path: PathBuf,
+    pub medium_path: PathBuf,
+    pub palette: CoverPalette,
+}
+
+#[derive(Debug)]
+pub enum VisualError {
+    Io(std::io::Error),
+    Decode(image::ImageError),
+    EmptyImage,
+}
+
+impl std::fmt::Display for VisualError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Io(e) => write!(f, "visual cache I/O error: {e}"),
+            Self::Decode(e) => write!(f, "cover image decode/encode error: {e}"),
+            Self::EmptyImage => write!(f, "cover image has zero pixels"),
+        }
+    }
+}
+
+impl std::error::Error for VisualError {}
+
+impl From<std::io::Error> for VisualError {
+    fn from(value: std::io::Error) -> Self {
+        Self::Io(value)
+    }
+}
+
+impl From<image::ImageError> for VisualError {
+    fn from(value: image::ImageError) -> Self {
+        Self::Decode(value)
+    }
+}
+
+/// Computes the BLAKE3 hex hash of raw cover image bytes for global deduplication.
+pub fn hash_cover_bytes(raw_bytes: &[u8]) -> String {
+    blake3::hash(raw_bytes).to_hex().to_string()
+}
+
+/// Computes target disk cache paths for a given `cover_hash` without performing I/O.
+pub fn cover_cache_paths(cache_dir: &Path, cover_hash: &str) -> (PathBuf, PathBuf) {
+    let thumb = cache_dir
+        .join(CoverTier::Thumb128.subdir_name())
+        .join(format!("{cover_hash}.webp"));
+    let medium = cache_dir
+        .join(CoverTier::Medium720.subdir_name())
+        .join(format!("{cover_hash}.webp"));
+    (thumb, medium)
+}
+
+/// Runs the WindChime visual analysis algorithm on RGBA8 pixel data (doc/05 §3.2):
+/// 1. Full-pixel channel averages `(R̄, Ḡ, B̄)` -> BT.601 luminance (`L > 128` => light cover).
+/// 2. 4-bit quantized color histogram (4,096 buckets) filtering `a < 128` and `r+g+b < 45`,
+///    using per-bucket mean RGB for accurate primary color.
+/// 3. Greedy 3-dominant color extraction with squared Euclidean distance `>= 32^2 (1024)`.
+pub fn analyze_rgba_pixels(rgba: &[u8]) -> Result<CoverPalette, VisualError> {
+    let pixel_count = rgba.len() / 4;
+    if pixel_count == 0 {
+        return Err(VisualError::EmptyImage);
+    }
+
+    let mut total_r: u64 = 0;
+    let mut total_g: u64 = 0;
+    let mut total_b: u64 = 0;
+
+    // 4-bit quantized histogram: 16 * 16 * 16 = 4096 buckets
+    let mut bucket_count = vec![0u32; 4096];
+    let mut bucket_r_sum = vec![0u64; 4096];
+    let mut bucket_g_sum = vec![0u64; 4096];
+    let mut bucket_b_sum = vec![0u64; 4096];
+
+    for &[r, g, b, a] in rgba.as_chunks::<4>().0 {
+        total_r += u64::from(r);
+        total_g += u64::from(g);
+        total_b += u64::from(b);
+
+        if a < 128 || (u16::from(r) + u16::from(g) + u16::from(b)) < 45 {
+            continue;
+        }
+        let idx = (((r as usize) >> 4) << 8) | (((g as usize) >> 4) << 4) | ((b as usize) >> 4);
+        bucket_count[idx] = bucket_count[idx].saturating_add(1);
+        bucket_r_sum[idx] += u64::from(r);
+        bucket_g_sum[idx] += u64::from(g);
+        bucket_b_sum[idx] += u64::from(b);
+    }
+
+    let mean_r = (total_r as f64) / (pixel_count as f64);
+    let mean_g = (total_g as f64) / (pixel_count as f64);
+    let mean_b = (total_b as f64) / (pixel_count as f64);
+    let avg_luma = (0.299 * mean_r + 0.587 * mean_g + 0.114 * mean_b)
+        .floor()
+        .clamp(0.0, 255.0) as u8;
+
+    let mut ranked: Vec<(u32, RgbColor)> = Vec::new();
+    for idx in 0..4096 {
+        let count = bucket_count[idx];
+        if count == 0 {
+            continue;
+        }
+        let c = u64::from(count);
+        let color = RgbColor::new(
+            (bucket_r_sum[idx] / c) as u8,
+            (bucket_g_sum[idx] / c) as u8,
+            (bucket_b_sum[idx] / c) as u8,
+        );
+        ranked.push((count, color));
+    }
+
+    ranked.sort_by_key(|a| std::cmp::Reverse(a.0));
+
+    let primary = ranked
+        .first()
+        .map(|(_, c)| *c)
+        .unwrap_or_else(|| RgbColor::new(mean_r as u8, mean_g as u8, mean_b as u8));
+
+    let mut dominant: Vec<RgbColor> = Vec::with_capacity(3);
+    for (_, candidate) in &ranked {
+        if dominant
+            .iter()
+            .all(|picked| picked.dist_sq(candidate) >= DOMINANT_COLOR_MIN_DIST_SQ)
+        {
+            dominant.push(*candidate);
+            if dominant.len() == 3 {
+                break;
+            }
+        }
+    }
+
+    while dominant.len() < 3 {
+        let fallback = if dominant.is_empty() {
+            primary
+        } else {
+            SAKURA_PINK_RGB
+        };
+        dominant.push(fallback);
+    }
+
+    Ok(CoverPalette {
+        avg_luma,
+        is_light: avg_luma > COVER_LIGHT_LUMA_THRESHOLD,
+        primary_color: primary,
+        dominant_colors: [dominant[0], dominant[1], dominant[2]],
+    })
+}
+
+/// Decodes raw cover bytes, generates 128px & 720px WebP files on disk (deduplicated by
+/// BLAKE3 hash), and computes the ambient [`CoverPalette`].
+pub fn process_and_cache_cover(
+    raw_bytes: &[u8],
+    cache_dir: &Path,
+) -> Result<ProcessedCover, VisualError> {
+    let cover_hash = hash_cover_bytes(raw_bytes);
+    let (thumb_path, medium_path) = cover_cache_paths(cache_dir, &cover_hash);
+
+    if let Some(parent) = thumb_path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    if let Some(parent) = medium_path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+
+    let decoded = image::load_from_memory(raw_bytes)?;
+    let (w, h) = decoded.dimensions();
+    if w == 0 || h == 0 {
+        return Err(VisualError::EmptyImage);
+    }
+
+    let thumb_img = resize_to_max_edge(&decoded, CoverTier::Thumb128.max_edge_px());
+    let palette = analyze_rgba_pixels(thumb_img.to_rgba8().as_raw())?;
+
+    if !thumb_path.exists() {
+        save_webp_atomic(&thumb_img, &thumb_path)?;
+    }
+
+    if !medium_path.exists() {
+        let medium_img = resize_to_max_edge(&decoded, CoverTier::Medium720.max_edge_px());
+        save_webp_atomic(&medium_img, &medium_path)?;
+    }
+
+    Ok(ProcessedCover {
+        cover_hash,
+        thumb_path,
+        medium_path,
+        palette,
+    })
+}
+
+fn resize_to_max_edge(img: &DynamicImage, max_edge: u32) -> DynamicImage {
+    let (w, h) = img.dimensions();
+    if w <= max_edge && h <= max_edge {
+        img.clone()
+    } else {
+        img.resize(max_edge, max_edge, FilterType::Triangle)
+    }
+}
+
+fn save_webp_atomic(img: &DynamicImage, dest: &Path) -> Result<(), VisualError> {
+    let tmp = dest.with_extension(format!("webp.tmp.{}", std::process::id()));
+    let rgba = img.to_rgba8();
+    rgba.save_with_format(&tmp, ImageFormat::WebP)?;
+    if let Err(err) = std::fs::rename(&tmp, dest) {
+        if dest.exists() {
+            let _ = std::fs::remove_file(&tmp);
+            return Ok(());
+        }
+        let _ = std::fs::remove_file(&tmp);
+        return Err(VisualError::Io(err));
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
+    use image::{ImageBuffer, Rgba};
+
     use super::*;
 
     #[test]
@@ -95,6 +332,46 @@ mod tests {
 
         let light = CoverPalette::from_luma_and_colors(129, [SAKURA_PINK_RGB; 3]);
         assert!(light.is_light);
+    }
+
+    #[test]
+    fn three_dominant_colors_respect_color_distance_and_two_tier_webp_cache_works() {
+        // Synthesize a 30x30 PNG with 3 distinct color blocks (pink, teal, warm gold)
+        let img = ImageBuffer::from_fn(30, 30, |x, _| {
+            if x < 14 {
+                Rgba([244, 198, 206, 255]) // Sakura Pink (most frequent)
+            } else if x < 24 {
+                Rgba([32, 160, 180, 255]) // Teal
+            } else {
+                Rgba([220, 180, 40, 255]) // Gold
+            }
+        });
+
+        let mut png_bytes = std::io::Cursor::new(Vec::new());
+        DynamicImage::ImageRgba8(img)
+            .write_to(&mut png_bytes, ImageFormat::Png)
+            .unwrap();
+        let raw = png_bytes.into_inner();
+
+        let cache_dir =
+            std::env::temp_dir().join(format!("windchime_visual_test_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&cache_dir);
+
+        let processed = process_and_cache_cover(&raw, &cache_dir).expect("cover should process");
+        assert!(processed.thumb_path.exists());
+        assert!(processed.medium_path.exists());
+        assert!(processed.palette.is_light);
+        assert_eq!(processed.palette.dominant_colors[0], SAKURA_PINK_RGB);
+        assert!(
+            processed.palette.dominant_colors[0].dist_sq(&processed.palette.dominant_colors[1])
+                >= DOMINANT_COLOR_MIN_DIST_SQ
+        );
+        assert!(
+            processed.palette.dominant_colors[1].dist_sq(&processed.palette.dominant_colors[2])
+                >= DOMINANT_COLOR_MIN_DIST_SQ
+        );
+
+        let _ = std::fs::remove_dir_all(&cache_dir);
     }
 
     #[test]

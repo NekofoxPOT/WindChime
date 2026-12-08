@@ -8,7 +8,7 @@ use windchime_bridge::metadata::{AudioFormat, QualityBadge};
 
 use crate::api::dto::{
     ApiError, AudioFormatDto, CoverPaletteDto, FolderEntryDto, FolderListingDto, FolderPlaylistDto,
-    GroupKindDto, GroupPageDto, GroupSummaryDto, LibraryEvent, LibraryRootDto, LibraryRootKindDto,
+    GroupKindDto, GroupPageDto, GroupSummaryDto, LibraryRootDto, LibraryRootKindDto,
     LibraryScopeDto, M3uImportReportDto, PageRequestDto, QualityBadgeDto, TrackDetailDto,
     TrackFilterDto, TrackPageDto, TrackSummaryDto,
 };
@@ -88,28 +88,12 @@ pub fn remove_library_root(root_id: i64) -> Result<(), ApiError> {
 
 /// Starts a background incremental (`full_rescan = false`) or full (`full_rescan = true`) scan.
 pub fn start_scan(full_rescan: bool) -> Result<u64, ApiError> {
-    runtime().with_db(|_| Ok(()))?;
-    let job_id = runtime().next_scan_job_id();
-    runtime().emit_library_event(LibraryEvent::ScanStarted {
-        job_id,
-        full_rescan,
-    });
-    // Parallel rayon filesystem scanner lands in G2-2.
-    runtime().emit_library_event(LibraryEvent::ScanCompleted {
-        job_id,
-        added: 0,
-        updated: 0,
-        removed: 0,
-        skipped: 0,
-        duration_ms: 0,
-    });
-    Ok(job_id)
+    runtime().start_background_scan(full_rescan)
 }
 
 /// Cancels an active scan job by ID.
 pub fn cancel_scan(job_id: u64) -> Result<(), ApiError> {
-    runtime().emit_library_event(LibraryEvent::ScanCancelled { job_id });
-    Ok(())
+    runtime().cancel_background_scan(job_id)
 }
 
 /// Queries tracks by filter and offset/limit pagination (replaces 10 legacy commands).
@@ -202,13 +186,26 @@ pub fn toggle_favorite(track_id: i64) -> Result<bool, ApiError> {
 
 /// Imports an external `.m3u` / `.m3u8` playlist file.
 pub fn import_m3u(file_path: String) -> Result<M3uImportReportDto, ApiError> {
-    if file_path.trim().is_empty() {
+    let trimmed = file_path.trim();
+    if trimmed.is_empty() {
         return Err(ApiError::invalid_argument("file_path must not be empty"));
     }
-    runtime().with_db(|_| Ok(()))?;
-    Err(ApiError::not_found(format!(
-        "m3u parser lands in G2-2 (requested: '{file_path}')"
-    )))
+    let path = std::path::Path::new(trimmed);
+    if !path.is_file() {
+        return Err(ApiError::not_found(format!(
+            "playlist file not found: {trimmed}"
+        )));
+    }
+    let report = runtime().with_db(|conn| {
+        library::import_m3u_file(conn, path).map_err(|e| ApiError::storage(e.to_string()))
+    })?;
+    runtime().emit_library_updated(vec![LibraryScopeDto::Playlists]);
+    Ok(M3uImportReportDto {
+        playlist_id: report.playlist_id,
+        name: report.name,
+        matched_tracks: report.matched_tracks,
+        missing_entries: report.missing_entries,
+    })
 }
 
 /// Lists subfolders, `.m3u` playlists, and direct tracks at `dir_path` (or root list when `None`).

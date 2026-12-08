@@ -18,9 +18,14 @@ license = "MIT"
 
 [workspace.dependencies]
 blake3 = "1.8"
+encoding_rs = "0.8"
 flutter_rust_bridge = "=2.13.0"
+image = { version = "0.25", default-features = false, features = ["bmp", "gif", "jpeg", "png", "webp"] }
+lofty = "0.22"
 pinyin = "0.11"
+rayon = "1.10"
 rusqlite = { version = "0.43", features = ["bundled"] }
+walkdir = "2.5"
 
 windchime_dsp = { path = "crates/windchime_dsp" }
 windchime_audio = { path = "crates/windchime_audio" }

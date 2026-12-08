@@ -2,10 +2,14 @@
 //! natural + Chinese Pinyin `sort_key`, and paginated SQL DAO for WindChime (铃音).
 
 pub mod dao;
+pub mod m3u;
+pub mod scanner;
 pub mod schema;
 pub mod sort_key;
 
 pub use dao::*;
+pub use m3u::{import_m3u_file, is_m3u_path, parse_m3u_entries, M3uImportReport};
+pub use scanner::{scan_library, ScanProgressSnapshot, ScanReport};
 pub use schema::{init_database, open_database, SCHEMA_VERSION, SORT_KEY_VERSION};
 pub use sort_key::compute_sort_key;
 pub use windchime_metadata::{AudioFormat, ContentFingerprint, QualityBadge, TrackMetadata};

@@ -1,5 +1,11 @@
 //! Audio metadata, DSF/DFF spec classification, BLAKE3 composite content fingerprinting,
-//! and multi-value artist splitting for WindChime (铃音).
+//! multi-value artist splitting, and unified tag/cover extraction for WindChime (铃音).
+
+pub mod extractor;
+
+pub use extractor::{
+    extract_audio_metadata, is_supported_audio_path, ExtractedAudioFile, MetadataError,
+};
 
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};

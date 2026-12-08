@@ -1,8 +1,9 @@
 //! Internal runtime state and StreamSink hub backing the `crate::api` FFI contract.
 
+use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Mutex, OnceLock};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use rusqlite::Connection;
@@ -44,6 +45,7 @@ struct QueueState {
 pub(crate) struct EngineRuntime {
     generation: GenerationCounter,
     scan_job_seq: AtomicU64,
+    active_scans: Mutex<HashMap<u64, Arc<AtomicBool>>>,
     db: Mutex<Option<DbHandle>>,
     playback: Mutex<PlaybackStateEvent>,
     now_playing: Mutex<NowPlayingEvent>,
@@ -65,6 +67,7 @@ impl EngineRuntime {
         Self {
             generation: GenerationCounter::new(1),
             scan_job_seq: AtomicU64::new(0),
+            active_scans: Mutex::new(HashMap::new()),
             db: Mutex::new(None),
             playback: Mutex::new(PlaybackStateEvent {
                 status: PlaybackStatusDto::Stopped,
@@ -170,6 +173,96 @@ impl EngineRuntime {
         let handle = guard.as_ref().ok_or_else(ApiError::not_initialized)?;
         let _ = (&handle.path, &handle.cover_cache_dir);
         f(&handle.conn)
+    }
+
+    pub(crate) fn db_paths(&self) -> Result<(PathBuf, PathBuf), ApiError> {
+        let guard = self
+            .db
+            .lock()
+            .map_err(|_| ApiError::internal("db mutex poisoned"))?;
+        let handle = guard.as_ref().ok_or_else(ApiError::not_initialized)?;
+        Ok((handle.path.clone(), handle.cover_cache_dir.clone()))
+    }
+
+    pub(crate) fn start_background_scan(&self, full_rescan: bool) -> Result<u64, ApiError> {
+        let (db_path, cover_cache_dir) = self.db_paths()?;
+        let job_id = self.next_scan_job_id();
+        let cancel_flag = Arc::new(AtomicBool::new(false));
+        {
+            let mut map = self
+                .active_scans
+                .lock()
+                .map_err(|_| ApiError::internal("active_scans mutex poisoned"))?;
+            map.insert(job_id, Arc::clone(&cancel_flag));
+        }
+
+        self.emit_library_event(LibraryEvent::ScanStarted {
+            job_id,
+            full_rescan,
+        });
+
+        let cancel_for_thread = Arc::clone(&cancel_flag);
+        std::thread::Builder::new()
+            .name(format!("windchime-scan-{job_id}"))
+            .spawn(move || {
+                let rt = runtime();
+                let result = library::open_database(&db_path).and_then(|mut conn| {
+                    library::scan_library(
+                        &mut conn,
+                        &cover_cache_dir,
+                        full_rescan,
+                        &cancel_for_thread,
+                        |progress| {
+                            rt.emit_library_event(LibraryEvent::ScanProgress {
+                                job_id,
+                                scanned: progress.scanned,
+                                total: progress.total,
+                                current_file: progress.current_file,
+                            });
+                        },
+                    )
+                });
+
+                if let Ok(mut map) = rt.active_scans.lock() {
+                    map.remove(&job_id);
+                }
+
+                match result {
+                    Ok(report) if report.cancelled => {
+                        rt.emit_library_event(LibraryEvent::ScanCancelled { job_id });
+                    }
+                    Ok(report) => {
+                        rt.emit_library_event(LibraryEvent::ScanCompleted {
+                            job_id,
+                            added: report.added,
+                            updated: report.updated,
+                            removed: report.removed,
+                            skipped: report.skipped,
+                            duration_ms: report.duration_ms,
+                        });
+                        rt.emit_library_updated(vec![
+                            LibraryScopeDto::Tracks,
+                            LibraryScopeDto::Playlists,
+                        ]);
+                        rt.emit_toast(ToastCodeDto::ScanCompleted, None);
+                    }
+                    Err(_) => {
+                        rt.emit_library_event(LibraryEvent::ScanCancelled { job_id });
+                    }
+                }
+            })
+            .map_err(|e| ApiError::internal(format!("failed to spawn scan thread: {e}")))?;
+
+        Ok(job_id)
+    }
+
+    pub(crate) fn cancel_background_scan(&self, job_id: u64) -> Result<(), ApiError> {
+        if let Ok(map) = self.active_scans.lock() {
+            if let Some(flag) = map.get(&job_id) {
+                flag.store(true, Ordering::Release);
+            }
+        }
+        Ok(())
     }
 
     // ------------------------------------------------------------------------
