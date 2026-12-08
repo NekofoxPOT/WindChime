@@ -1,0 +1,10 @@
+[package]
+name = "windchime_library"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+rusqlite.workspace = true
+windchime_metadata.workspace = true
+windchime_visual.workspace = true

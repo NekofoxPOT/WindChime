@@ -7,4 +7,5 @@ pub fn greet(name: String) -> String {
 pub fn init_app() {
     // Default utilities - feel free to customize
     flutter_rust_bridge::setup_default_user_utils();
+    let _ = windchime_bridge::workspace_diagnostics();
 }

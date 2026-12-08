@@ -653,6 +653,7 @@ version = "0.1.0"
 dependencies = [
  "flutter_rust_bridge",
  "rusqlite",
+ "windchime_bridge",
 ]
 
 [[package]]
@@ -859,6 +860,57 @@ dependencies = [
  "js-sys",
  "wasm-bindgen",
 ]
+
+[[package]]
+name = "windchime_audio"
+version = "0.1.0"
+dependencies = [
+ "windchime_dsp",
+]
+
+[[package]]
+name = "windchime_bridge"
+version = "0.1.0"
+dependencies = [
+ "windchime_audio",
+ "windchime_core",
+ "windchime_dsp",
+ "windchime_library",
+ "windchime_metadata",
+ "windchime_visual",
+]
+
+[[package]]
+name = "windchime_core"
+version = "0.1.0"
+dependencies = [
+ "windchime_audio",
+ "windchime_dsp",
+ "windchime_library",
+ "windchime_metadata",
+ "windchime_visual",
+]
+
+[[package]]
+name = "windchime_dsp"
+version = "0.1.0"
+
+[[package]]
+name = "windchime_library"
+version = "0.1.0"
+dependencies = [
+ "rusqlite",
+ "windchime_metadata",
+ "windchime_visual",
+]
+
+[[package]]
+name = "windchime_metadata"
+version = "0.1.0"
+
+[[package]]
+name = "windchime_visual"
+version = "0.1.0"
 
 [[package]]
 name = "windows-link"

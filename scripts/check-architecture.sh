@@ -1,0 +1,50 @@
+#!/usr/bin/env bash
+# Architecture boundary guard for WindChime (铃音)
+# Enforces:
+#   1. Zero `flutter_rust_bridge` references in the 6 domain crates.
+#   2. Zero Android-exclusive crate leakage in the 6 domain crates.
+#   3. Zero WebView packages in `pubspec.yaml` (D12: 100% pure native Flutter UI).
+
+set -euo pipefail
+
+REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+DOMAIN_CRATES=(
+  "windchime_dsp"
+  "windchime_audio"
+  "windchime_metadata"
+  "windchime_visual"
+  "windchime_library"
+  "windchime_core"
+)
+
+FAILED=0
+
+for crate in "${DOMAIN_CRATES[@]}"; do
+  crate_dir="${REPO_ROOT}/rust/crates/${crate}"
+  if [[ ! -d "${crate_dir}" ]]; then
+    echo "ERROR: Missing expected domain crate directory: rust/crates/${crate}" >&2
+    FAILED=1
+    continue
+  fi
+
+  if grep -rn --include='*.rs' --include='*.toml' 'flutter_rust_bridge' "${crate_dir}"; then
+    echo "ERROR: [FRB-LEAK] Domain crate ${crate} must not reference flutter_rust_bridge." >&2
+    FAILED=1
+  fi
+
+  if grep -rnE --include='*.rs' --include='*.toml' '\b(jni::|ndk::|ndk_sys::|android_logger)\b' "${crate_dir}"; then
+    echo "ERROR: [ANDROID-LEAK] Domain crate ${crate} must not leak Android-only types." >&2
+    FAILED=1
+  fi
+done
+
+if grep -nE '^[[:space:]]*(webview_flutter|flutter_inappwebview|webview_windows|flutter_webview_plugin)[[:space:]]*:' "${REPO_ROOT}/pubspec.yaml"; then
+  echo "ERROR: [NO-WEBVIEW-D12] WindChime forbids WebView dependencies; UI must be 100% native Flutter." >&2
+  FAILED=1
+fi
+
+if [[ "${FAILED}" -ne 0 ]]; then
+  exit 1
+fi
+
+echo "Architecture guard passed: 6 domain crates clean (zero FRB / zero Android leaks), pubspec.yaml clean (zero WebView)."

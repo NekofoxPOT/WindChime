@@ -1,18 +1,19 @@
 ---
-description: WindChime（铃音 LinMusic）Rust + Flutter 重构项目持久记忆点、核心约束与当前工作内容。
+description: WindChime（铃音）Rust + 纯原生 Flutter 重构项目持久记忆点、核心约束与当前工作内容。
 ---
 
-# AGENTS.md — WindChime（铃音 / LinMusic）项目记忆点与工作台
+# AGENTS.md — WindChime（铃音）项目记忆点与工作台
 
-> **最后更新**：2026-12-08（基于全套 `doc/01–08`、`[Archive] LinMusic/` 双端归档参考实现与 `D:\Project\WindChime` 本机实测）
-> **冲突裁决规则**：一切设计规格冲突以 [`doc/08_Rust与Flutter重构实施规划书.md`](doc/08_Rust与Flutter重构实施规划书.md) §9 决策日志（D1–D10）为准；决策日志未覆盖的，回到 [`doc/README.md`](doc/README.md) 的「留魂换骨」矩阵。
+> **最后更新**：2026-12-08（基于全套 `doc/01–08`、`[Archive] LinMusic/` 旧版归档参考实现与 `E:\Project\WindChime` 本机实测）
+> **冲突裁决规则**：一切设计规格冲突以 [`doc/08_Rust与Flutter重构实施规划书.md`](doc/08_Rust与Flutter重构实施规划书.md) §9 决策日志（D1–D10）及下方新增拍板决策（D9 修订、D11、D12）为准；未覆盖的回到 [`doc/README.md`](doc/README.md) 的「留魂换骨」矩阵。
 
 ---
 
 ## 一、项目记忆点（核心身份与「留魂换骨」原则）
 
-- **产品本质**：「铃音（LinMusic）」是一台为本地无损/DSD 发烧友与手感控打造的、具有猫狐人文温度的**液态玻璃随身音乐机**（零云端、零广告、零推荐流）。
-- **重构目标**：用 **Rust 核心引擎 + Flutter 原生 UI** 替代旧版「HarmonyOS/Android 宿主 + WebView + 3 iframe + 9 个冗余 JSON + 双端割裂音频管线」，实现**留魂换骨**。
+- **官方命名**：中文名 **`铃音`**，英文名 **`WindChime`**（**弃用旧英文名 `LinMusic`**；仅在指向历史归档目录 `[Archive] LinMusic/` 或旧版数据迁移路径时保留历史引用，所有新代码、新文档、UI 文案统一使用 `铃音` / `WindChime`）。
+- **产品本质**：「铃音（WindChime）」是一台为本地无损/DSD 发烧友与手感控打造的、具有猫狐人文温度的**液态玻璃随身音乐机**（零云端、零广告、零推荐流）。
+- **重构目标**：用 **Rust 核心引擎 + 100% 纯原生 Flutter UI** 替代旧版「HarmonyOS/Android 宿主 + HTML/WebView + 3 iframe + 9 个冗余 JSON + 双端割裂音频管线」，实现**留魂换骨**（**严禁把旧版 HTML/CSS/JS 套壳进 WebView**）。
 - **四条不可动摇的成功定义**：
   1. **能替代**：连续 14 天只用新版听歌，0 次因功能缺失回退旧版。
   2. **能迁移**：旧版收藏 / 队列 / 播放进度 / 主题色 100% 迁移，零丢失。
@@ -49,20 +50,25 @@ description: WindChime（铃音 LinMusic）Rust + Flutter 重构项目持久记�
   - D8：不承诺 bit-perfect，改为上报设备真实输出采样率。
   - **D9（2026-12-08 用户拍板修订）**：解除原 HarmonyOS 平台限制导致的「锁定 `Download/铃音`」约束，**v1 直接支持用户自由添加/管理多个本地音乐文件夹**（SQLite Schema v1 内建 `library_roots` 表；`Download/铃音` 仅作可选快捷/迁移兼容源，同时保留外部单曲导入沙盒）；Android 侧需确保 `.dsf/.dff/.m3u/cover.jpg` 等非 MediaStore 默认索引文件可直读。
 - **D11（2026-12-08 用户拍板：包名、目标 API 与 Android 7 分支预留）**：
-  - Android `applicationId` 定为 **`com.nekofox.windchime`**，工程/桥接包名去 `_tmp`（`windchime` / `rust_lib_windchime`），应用显示名保持 `铃音`；Rust 领域 Crate 维持 `crates/lin_*`。
-  - Android 主干目标平台为 **Android 12（API 31）**；同时架构必须为**未来最低 Android 7（API 24）兼容分支**预留退路：`lin_audio` 以 `AudioSink` trait 抽象音频输出（不将仅 API 27+ 可用的 AAudio 硬耦合进领域层，预留 OpenSL ES / `AudioTrack` 回退），Android 权限与存储适配按 `SDK_INT` 分支隔离。
+  - Android `applicationId` 定为 **`com.nekofox.windchime`**，工程/桥接包名去 `_tmp`（`windchime` / `rust_lib_windchime`），应用显示名保持 `铃音`。
+  - Android 主干目标平台为 **Android 12（API 31）**；同时架构必须为**未来最低 Android 7（API 24）兼容分支**预留退路：音频 Crate 以 `AudioSink` trait 抽象音频输出（不将仅 API 27+ 可用的 AAudio 硬耦合进领域层，预留 OpenSL ES / `AudioTrack` 回退），Android 权限与存储适配按 `SDK_INT` 分支隔离。
   - Flutter 统一使用 **`stable`** 通道（不依赖 `master` 特性）。
+- **D12（2026-12-08 用户拍板：统一命名、纯原生 Flutter 前端与 64 位 Android）**：
+  - **正式命名**：中文名 **`铃音`**，英文名 **`WindChime`**；**彻底弃用 `LinMusic`**（仅历史归档目录 `[Archive] LinMusic/` 及迁移旧数据说明保留历史名）。
+  - **100% 纯原生 Flutter 前端（严禁 WebView / HTML 套壳）**：旧版前端为 HTML/CSS/JS（`glass_ui`），本次重构**必须彻底用 Flutter 原生 Widget + CustomPainter + Shader + ThemeExtension + Riverpod 重写前端**，严禁通过 WebView 将旧版 HTML 套壳到 Flutter 中；旧版 `glass_ui` 仅作视觉、光学参数与交互手势的对照基线。
+  - **放弃 32 位 `armv7`**：Android 仅面向 64 位（`arm64-v8a`，开发辅助可留 `x86_64`），不再维护过时的 `armv7-linux-androideabi` 工具链与产物。
 - **可读性拍板**：亮封面默认正文色采用 `rgba(0,0,0,0.55)`（可读优先），触控热区 ≥48dp，正文 ≥12sp。
 
 ### 不可逾越的工程红线
-1. **音频回调硬实时铁律**：音频输出回调线程内严禁锁（`Mutex`）、堆分配、文件 I/O、日志与跨 FFI 调用，仅通过 SPSC `rtrb` 与原子量交互。
-2. **强类型与边界铁律**：
-   - `lin_bridge`（及桥入口）之外的领域 Crate **严禁** `use flutter_rust_bridge`，且公开 API 不得出现 Android 专属类型。
+1. **纯原生 Flutter UI 铁律（零 WebView 套壳）**：严禁引入 WebView 或把旧版 `glass_ui` 的 HTML/CSS/JS 直接嵌入运行；一切液态玻璃视觉、黑胶动画、四屏拓扑与手势必须用 Flutter 原生渲染管线实现。
+2. **音频回调硬实时铁律**：音频输出回调线程内严禁锁（`Mutex`）、堆分配、文件 I/O、日志与跨 FFI 调用，仅通过 SPSC `rtrb` 与原子量交互。
+3. **强类型与边界铁律**：
+   - 桥接入口 Crate 之外的领域 Crate **严禁** `use flutter_rust_bridge`，且公开 API 不得出现 Android 专属类型。
    - 消灭 `meta[0][5]`、字符串格式匹配、数字频道号、`_skip_next_render` 等脆弱约定。
-3. **零 Base64 跨桥大图**：封面按 BLAKE3 哈希去重落盘两档 WebP（`128×128` 列表缩略 + `720×720` 播放高清），Flutter 侧直接 `FileImage` 读取。
-4. **真虚拟化 + O(1) 换肤**：长列表一律使用 `SliverFixedExtentList` / builder；亮暗主题切换用 `ThemeExtension` + `AnimatedTheme`，禁止重建列表。
-5. **手势精确保真与仲裁**：内容区**不做**横滑切页（仅底部导航图标区 `touchstart` 绝对吸附切页）；队列单手柄 8px 先分轴再锁定；Mini 条 500ms 长按 / 10px 死区 / ±50px 切歌；返回键严格按 12 态分层消费。
-6. **测试与漂移守卫**：`lin_dsp` 等核心纯函数全覆盖 `cargo test`；每次修改 FFI 后必须重跑 codegen 并保证 `git diff` 零漂移。
+4. **零 Base64 跨桥大图**：封面按 BLAKE3 哈希去重落盘两档 WebP（`128×128` 列表缩略 + `720×720` 播放高清），Flutter 侧直接 `FileImage` 读取。
+5. **真虚拟化 + O(1) 换肤**：长列表一律使用 `SliverFixedExtentList` / builder；亮暗主题切换用 `ThemeExtension` + `AnimatedTheme`，禁止重建列表。
+6. **手势精确保真与仲裁**：内容区**不做**横滑切页（仅底部导航图标区 `touchstart` 绝对吸附切页）；队列单手柄 8px 先分轴再锁定；Mini 条 500ms 长按 / 10px 死区 / ±50px 切歌；返回键严格按 12 态分层消费。
+7. **测试与漂移守卫**：DSP 等核心纯函数全覆盖 `cargo test`；每次修改 FFI 后必须重跑 codegen 并保证 `git diff` 零漂移。
 
 ---
 
@@ -76,36 +82,35 @@ description: WindChime（铃音 LinMusic）Rust + Flutter 重构项目持久记�
 - **包名策略（已拍板）**：Android `applicationId` 定为 `com.nekofox.windchime`（旧版 HarmonyOS 原版为 `com.nekofox.linmusic`，旧版 Android 移植版为 `com.example.linmusic`，旧数据通过迁移器只读导入，不采用覆盖安装）。
 - **Flutter 3.50+ 编码记忆点**：`package:flutter/material.dart` 在 Flutter 3.47+ 已弃用，UI 统一导入 `package:material_ui/material_ui.dart`。
 
-### 本机环境实测状态（2026-12-08，`D:\Project\WindChime`）
-- ✅ **仓库位于 NTFS 分区**：`D:\Project\WindChime`（`NTFS`），Windows 插件符号链接与 `flutter build windows --debug` 实测通过（`build\windows\x64\runner\Debug\windchime.exe`）。
+### 本机环境实测状态（2026-12-08，`E:\Project\WindChime`）
+- ✅ **仓库位于 NTFS 分区**：`E:\Project\WindChime`（`NTFS`，完整性级别已恢复默认 `Medium`），Windows 插件符号链接与 `flutter build windows --debug` 实测通过（`build\windows\x64\runner\Debug\windchime.exe`）。
 - ✅ **Flutter `stable` 通道就绪**：`Flutter 3.50.2 stable` / `Dart 3.14.2`，`flutter analyze` 零警告。
-- ✅ **Rust、Android 目标与 FRB Codegen 全量就绪**：`rustc / cargo 1.100.1`，已安装 `x86_64-pc-windows-msvc` + `aarch64/armv7/i686/x86_64` 全部 4 个 Android target；`flutter_rust_bridge_codegen 2.13.0` 与 `cargo-expand` 就绪，与依赖三方一致。
-- ✅ **Android 构建链与真机打通**：Gradle `9.5.0` + AGP `9.3.1` + Kotlin `2.4.20` + NDK `30.0.16248370` + `cargokit` 全链路验证通过；`compileSdk = 36`（Flutter/AndroidX 编译期要求），`minSdk = 31`、`targetSdk = 31`（Android 12 运行时目标）；已在真机 **Redmi K20 Pro（`raphael`，Android 17 / `arm64-v8a`）** 安装并冷启通过。
-- 🟡 **Git 本机配置提示**：`D:/Project/WindChime` 目录属主为 `BUILTIN/Administrators`，普通终端建议本机执行 `git config --global --add safe.directory D:/Project/WindChime`、清理 `safe.directory=undefined` 并设置全局 `user.name` / `user.email`。
+- ✅ **Rust、64 位 Android 目标与 FRB Codegen 全量就绪**：`rustc / cargo 1.100.1`、`clippy`、`rustfmt`，已安装 `x86_64-pc-windows-msvc` + `aarch64/x86_64/i686-linux-android`（不装过时的 `armv7`）；`flutter_rust_bridge_codegen 2.13.0` 与 `cargo-expand` 就绪，重跑 codegen 零漂移。
+- ✅ **Android 构建链与真机打通**：Gradle `9.5.0` + AGP `9.3.1` + Kotlin `2.4.20` + NDK `30.0.16248370` + `cargokit` 全链路验证通过；`compileSdk = 36`（Flutter/AndroidX 编译期要求），`minSdk = 31`、`targetSdk = 31`（Android 12 运行时目标）；已在带 Root 真机 **Redmi K20 Pro（`raphael`，Android 17 / `arm64-v8a`）** 安装 ARM64 Release APK（17.7 MB）并冷启验收通过。
 
 ---
 
 ## 四、当前工作内容与阶段目标（按执行顺序）
 
-> `doc/08` §10 的前 4 项与 Phase 0 环境就绪、W1 原子改名已全部完成。当前聚焦 **Phase 1 · G0 骨架与桥**：
+> `doc/08` §10 的前 4 项、Phase 0 环境就绪、W1 改名与 W2 真机 SQLite 探针验收已全部完成。当前聚焦 **Phase 1 · G0 骨架与桥（W3 观测 + W4 Workspace/CI + W5 FFI 契约）**：
 
 ### Phase 0 · 环境就绪（已完成）
-- [x] **E1**：仓库位于 `D:\Project\WindChime`（NTFS），Windows 插件符号链接与 `flutter build windows --debug` 验证通过。
-- [x] **E2**：`flutter_rust_bridge_codegen@2.13.0` 与 `cargo-expand` 就绪，重新生成绑定通过。
-- [x] **E3**：Rust 全部 4 个 Android target 已安装，NDK `30.0.16248370` + `android-36` + API 31 运行时目标对齐。
-- [x] **E4**：Flutter 切换至 `3.50.2 stable`，首次 `flutter build apk --debug --target-platform android-arm64` 构建并在 Redmi K20 Pro 真机安装启动通过。
+- [x] **E1**：仓库位于 `E:\Project\WindChime`（NTFS），Windows 插件符号链接与 `flutter build windows --debug` 验证通过。
+- [x] **E2**：`flutter_rust_bridge_codegen@2.13.0` 与 `cargo-expand` 就绪，重新生成绑定零漂移。
+- [x] **E3**：Rust 64 位 Android 目标（`aarch64` / `x86_64`，放弃 `armv7`）、NDK `30.0.16248370` + `android-36` + API 31 运行时目标对齐。
+- [x] **E4**：Flutter `3.50.2 stable`，ARM64 Release APK 构建并在 Redmi K20 Pro 真机安装启动通过。
 
-### Phase 1 · G0 骨架与桥（当前目标门禁，换机后无缝续接点）
+### Phase 1 · G0 骨架与桥（当前目标门禁）
 - [x] **W1（原子提交 `c5f3e2c`）**：一次性完成工程改名（`windchime_tmp` → `windchime`、`rust_lib_windchime_tmp` → `rust_lib_windchime`、`applicationId` → `com.nekofox.windchime`、`android:label` → `铃音`）、Android API 31 目标对齐、重跑 codegen 并双端全量编译通过。
-- [ ] **W2（G0 Spike 1 — 代码与 NDK 编译已通，待真机安装验收）**：已引入 `rusqlite 0.43 (bundled)`、`path_provider 2.1.6`、`rust/src/api/g0_spike.rs`、`lib/main.dart` 验证台并关闭 `ExpiredTargetSdkVersion` Lint；**换机后第一步**：执行 `flutter pub get` → `flutter build apk --release --split-per-abi --target-platform android-arm64` → `adb install -r build/app/outputs/flutter-apk/app-arm64-v8a-release.apk`，在真机确认显示 SQLite WAL 10 行数据。
-- [ ] **W3（G0 Spike 2 — 10Hz 流代码已就绪，待真机 30 分钟 RSS 观测）**：同上 APK 已内置 10Hz `StreamSink` 面板，连真机用 `adb shell dumpsys meminfo com.nekofox.windchime` 采集起止 RSS 验证增长 `<5MB`。
-- [ ] **W4**：落地 Cargo Workspace（`crates/lin_{dsp,audio,metadata,visual,library,core,bridge}` 空壳；`lin_audio` 预留 `AudioSink` trait 支持未来 Android 7 分支；`lin_library` 按 D9 修订预留 `library_roots` 多文件夹表）+ CI Job A（`fmt` / `clippy -D warnings` / `cargo test` / `flutter analyze` / 领域 Crate 零 FRB 守卫 / codegen drift 守卫）。
+- [x] **W2（G0 Spike 1 — 真机验收通过）**：`rusqlite 0.43 (bundled)` WAL 模式 10 行 SQLite 探针已在 Redmi K20 Pro ARM64 Release 包真机运行通过，实机生成 `g0_probe.db` 并渲染全部 10 行记录。
+- [ ] **W3（G0 Spike 2 — 10Hz 心跳流真机观测中）**：2026-12-08 21:47 已在 Redmi K20 Pro 启动 10Hz `StreamSink` 并记录 `T=0` 基线（`TOTAL PSS 85.6MB / TOTAL RSS 263.2MB / Native Heap RSS 26.3MB`），`T+5min` 复查 RSS 仅 `+0.87MB`（Native Heap `-0.31MB`），待 22:17 满 30 分钟采终点确认 RSS 增长 `<5MB`。
+- [x] **W4（7-Crate Workspace + 架构守卫 + CI 完成）**：已落地 `rust/crates/windchime_{dsp,audio,metadata,visual,library,core,bridge}`（彻底告别 `lin_*` 旧前缀；`windchime_audio` 已定义 `AudioSink` trait 预留 Android 7 回退；`windchime_library` 已实现 SQLite WAL 迁移器与 `library_roots` 多文件夹表；`windchime_core` 实现 3 次失败熔断器）；已新增 `scripts/check-architecture.{ps1,sh}`（零 FRB / 零 Android 泄漏 / 零 WebView 守卫）与 `.github/workflows/ci.yml`（Job A/B/C），本地 8 包共 13 条单测、`fmt`、`clippy -D warnings`、FRB 零漂移与 ARM64 Release APK（17.6 MB）全数通过。
 - [ ] **W5**：定稿 FFI 契约（DTO、7 条流、错误码、`generationId` 语义、多根目录管理命令）。
 
 ### Phase 2 · 后续门禁总览（严格按门禁出口推进）
 | 门禁 | 核心目标 | 当前状态 |
 | :--- | :--- | :--- |
-| **G0 骨架与桥** | 改名、`minSdk 26`、`rusqlite` bundled 交叉编译、10Hz 流稳定性、Workspace + CI | 🟡 待环境就绪后启动 |
+| **G0 骨架与桥** | 改名、API 31 对齐、`rusqlite` bundled 真机验证、10Hz 流稳定性、Workspace + CI | 🟡 临近通关（W1/W2/W4 完成，W3 观测中，待 W5 契约定稿） |
 | **G1 声音** | 解码线程 + `rtrb` 环形缓冲 + AAudio / `cpal` 输出 + Seek 世代号 + Gapless | ⬜ 未开始 |
 | **G2 曲库与迁移** | SQLite WAL Schema v1 + 双级并行扫描 + 指纹/色彩/排序 + v0.8 两阶段迁移器与对账 | ⬜ 未开始 |
 | **G6a 后台骨架** | Android 前台服务 + MediaSession 骨架（必须在 G3 前置完成） | ⬜ 未开始 |

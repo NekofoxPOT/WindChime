@@ -1,14 +1,49 @@
-[package]
-name = "rust_lib_windchime"
+[workspace]
+resolver = "2"
+members = [
+    ".",
+    "crates/windchime_dsp",
+    "crates/windchime_audio",
+    "crates/windchime_metadata",
+    "crates/windchime_visual",
+    "crates/windchime_library",
+    "crates/windchime_core",
+    "crates/windchime_bridge",
+]
+
+[workspace.package]
 version = "0.1.0"
 edition = "2021"
+license = "MIT"
+
+[workspace.dependencies]
+flutter_rust_bridge = "=2.13.0"
+rusqlite = { version = "0.43", features = ["bundled"] }
+
+windchime_dsp = { path = "crates/windchime_dsp" }
+windchime_audio = { path = "crates/windchime_audio" }
+windchime_metadata = { path = "crates/windchime_metadata" }
+windchime_visual = { path = "crates/windchime_visual" }
+windchime_library = { path = "crates/windchime_library" }
+windchime_core = { path = "crates/windchime_core" }
+windchime_bridge = { path = "crates/windchime_bridge" }
+
+[package]
+name = "rust_lib_windchime"
+version.workspace = true
+edition.workspace = true
 
 [lib]
 crate-type = ["cdylib", "staticlib"]
 
 [dependencies]
-flutter_rust_bridge = "=2.13.0"
-rusqlite = { version = "0.43", features = ["bundled"] }
+flutter_rust_bridge.workspace = true
+rusqlite.workspace = true
+windchime_bridge.workspace = true
+
+[profile.release]
+opt-level = 3
+lto = "thin"
 
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(frb_expand)'] }

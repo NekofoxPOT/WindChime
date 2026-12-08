@@ -1,0 +1,12 @@
+[package]
+name = "windchime_core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+windchime_audio.workspace = true
+windchime_dsp.workspace = true
+windchime_library.workspace = true
+windchime_metadata.workspace = true
+windchime_visual.workspace = true
