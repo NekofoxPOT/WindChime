@@ -124,8 +124,7 @@ class ShellNavigationState {
       return TaskbarMode.hidden;
     }
     if (activePage == ShellPageIndex.settings &&
-        (settingsSubPage == SettingsSubPage.uiAppearance ||
-            settingsSubPage == SettingsSubPage.blurSlider)) {
+        settingsSubPage != SettingsSubPage.root) {
       return TaskbarMode.hidden;
     }
     if (activePage == ShellPageIndex.player) {

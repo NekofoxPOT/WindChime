@@ -137,7 +137,7 @@ void main() {
       expect(find.text('播放队列'), findsOneWidget);
 
       // Hold the Mini-Bar left area for >= 500ms to wake Fullscreen Damped Scrub Overlay!
-      final miniTitlePos = tester.getCenter(find.text('铃音 · 暂未播放'));
+      final miniTitlePos = tester.getCenter(find.text('未知歌曲'));
       final hold = await tester.startGesture(miniTitlePos);
       await tester.pump(const Duration(milliseconds: 550));
       expect(find.text('1:00 / 3:20'), findsOneWidget);
@@ -147,13 +147,15 @@ void main() {
       await tester.pump();
       expect(find.text('1:50 / 3:20'), findsOneWidget);
 
-      // Cancel gesture cleanly (no live Rust FFI needed in headless test)
+      // Cancel gesture cleanly -> overlay fades out over 300ms ease before unmounting!
       await hold.cancel();
-      await tester.pumpAndSettle();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 350));
+      await tester.pump();
       expect(find.text('1:50 / 3:20'), findsNothing);
 
       // Short tap on Mini-Bar (< 500ms, <= 10px) glides smoothly back to Page 1 Player!
-      await tester.tap(find.text('铃音 · 暂未播放'));
+      await tester.tap(find.text('未知歌曲'));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 450));
       await tester.pump();

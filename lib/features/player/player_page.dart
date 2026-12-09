@@ -20,8 +20,19 @@ import 'package:windchime/features/player/vinyl_cover_disc.dart';
 import 'package:windchime/src/rust/api/commands/playback.dart' as rust_pb;
 import 'package:windchime/src/rust/api/dto.dart';
 
-/// Page 1: Flagship Liquid Glass Now-Playing Screen reproducing the exact 50% / 50%
-/// layout, original SVG iconography, and jelly motion physics of `glass_ui/player/`.
+/// Page 1: 1:1 Native Liquid Glass Now-Playing Screen reproducing `glass_ui/player/`:
+///
+/// - Zero 5Hz rebuilds: progress bar lives in its own isolated `_PlayerProgressBarSlot`.
+/// - Upper 50%: full-size cover `min(W, 0.90 * halfHeight)` with circular brief upright
+///   snap-back on track switch (`切歌短暂回正特性`).
+/// - Lower 50%:
+///   1. `90% × 120px` header: left `fit-content` (max `50%`) borderless-glow Title & Artist
+///      pills with `8s linear infinite` continuous marquee; right-aligned `40→150px` sliding
+///      volume morph capsule + `40×40` stopwatch sleep timer.
+///   2. `90%` centered 5-key transport row (`10% / 20% / 30% / 20% / 10%` with 5% outer
+///      margins), exact circular hit-testing on the 3 major buttons, outer-circle-clipped
+///      Play/Pause `250%` sliding morph, and play-mode switch toast notifications.
+///   3. `90% × 25px` double-capsule progress bar with `100ms ease` tap-jump & reset glide.
 class WindChimePlayerPage extends ConsumerStatefulWidget {
   const WindChimePlayerPage({super.key});
 
@@ -73,20 +84,22 @@ class _WindChimePlayerPageState extends ConsumerState<WindChimePlayerPage> {
 
   Future<void> _cyclePlayMode(PlayModeDto current) async {
     HapticFeedback.selectionClick();
+    // Exact original `play_taskbar_index.html:173-176` cycle order & toast strings
     final next = switch (current) {
       PlayModeDto.listLoop => PlayModeDto.singleLoop,
       PlayModeDto.singleLoop => PlayModeDto.shuffle,
       PlayModeDto.shuffle => PlayModeDto.sequential,
       PlayModeDto.sequential => PlayModeDto.listLoop,
     };
+    ref.read(toastProvider.notifier).show(_playModeToast(next));
     await rust_pb.setPlayMode(mode: next);
   }
 
   Future<void> _toggleFavoriteWithBounce(bool currentlyFavorite) async {
-    // Heart emotional bounce: like 1.0 -> 1.2 -> 1.0; unlike 1.0 -> 0.8 -> 1.0 (doc/02 §3.2)
-    setState(() => _heartScale = currentlyFavorite ? 0.80 : 1.22);
+    // Heart emotional bounce: like 1.0 -> 1.2 -> 1.0; unlike 1.0 -> 0.8 -> 1.0 (`update.js:179-189`)
+    setState(() => _heartScale = currentlyFavorite ? 0.80 : 1.20);
     unawaited(ref.read(engineControllerProvider).toggleCurrentFavorite());
-    await Future<void>.delayed(const Duration(milliseconds: 170));
+    await Future<void>.delayed(const Duration(milliseconds: 150));
     if (mounted) {
       setState(() => _heartScale = 1.0);
     }
@@ -94,33 +107,40 @@ class _WindChimePlayerPageState extends ConsumerState<WindChimePlayerPage> {
 
   @override
   Widget build(BuildContext context) {
-    final pb = ref.watch(playbackProvider);
-    final sleepTimer = ref.watch(sleepTimerProvider);
-    final nav = ref.watch(shellNavigationProvider);
+    // Strictly select discrete playback fields — NEVER rebuild Page 1 at 5Hz!
+    final track = ref.watch(playbackProvider.select((s) => s.track));
+    final isPlaying = ref.watch(playbackProvider.select((s) => s.isPlaying));
+    final playMode = ref.watch(playbackProvider.select((s) => s.playMode));
+    final isFavorite = ref.watch(playbackProvider.select((s) => s.isFavorite));
+    final coverPath = ref.watch(
+      playbackProvider.select((s) => s.activeMediumCoverPath),
+    );
+    final sleepActive = ref.watch(sleepTimerProvider.select((s) => s.active));
+    final volumeExpanded = ref.watch(
+      shellNavigationProvider.select((s) => s.volumeCapsuleExpanded),
+    );
     final glass = WindChimeGlassTheme.of(context);
 
     final media = MediaQuery.of(context);
     final topInset = media.padding.top;
     final bottomInset = media.padding.bottom;
 
-    final track = pb.track;
     final title = track?.title ?? '铃音 WindChime';
     final artist = track?.artistDisplay ?? '前往曲库选择一首歌吧';
 
     return GestureDetector(
       behavior: HitTestBehavior.translucent,
       onTap: () {
-        // Fixed legacy Bug B4: ONLY dismiss volume when actually expanded!
-        if (nav.volumeCapsuleExpanded) {
+        if (volumeExpanded) {
           unawaited(_setVolumeExpanded(false));
         }
       },
       child: Padding(
         padding: EdgeInsets.fromLTRB(
           0,
-          topInset + 10,
+          topInset + 8,
           0,
-          bottomInset + 84, // Clearance above 50px single-row taskbar
+          bottomInset + 82, // Exact clearance above 50px single-row taskbar
         ),
         child: LayoutBuilder(
           builder: (context, constraints) {
@@ -128,10 +148,10 @@ class _WindChimePlayerPageState extends ConsumerState<WindChimePlayerPage> {
             final height = constraints.maxHeight;
             final contentWidth = (width * 0.90).clamp(280.0, 520.0);
             final halfHeight = height * 0.50;
-            // Exact CSS `player_meta_img_frame`: `min(100cqw, 100cqh, 90%)`
+            // Exact CSS `meta_img.css:30-33`: `min(100cqw, 100cqh, 90%)` = `min(W, 0.90 * halfHeight)`
             final coverSize = math
-                .min(width * 0.84, halfHeight * 0.90)
-                .clamp(160.0, 380.0);
+                .min(width, halfHeight * 0.90)
+                .clamp(160.0, 420.0);
 
             return Column(
               children: [
@@ -143,9 +163,10 @@ class _WindChimePlayerPageState extends ConsumerState<WindChimePlayerPage> {
                   width: width,
                   child: Center(
                     child: WindChimeVinylDisc(
-                      coverPath: pb.activeMediumCoverPath,
+                      coverPath: coverPath,
                       size: coverSize,
-                      isPlaying: pb.isPlaying,
+                      isPlaying: isPlaying,
+                      trackKey: track?.id,
                       restingRadiusFraction: 0.05,
                     ),
                   ),
@@ -162,43 +183,32 @@ class _WindChimePlayerPageState extends ConsumerState<WindChimePlayerPage> {
                       // 1. Title/Artist (left fit-content pills) + Volume & Sleep (right)
                       SizedBox(
                         width: contentWidth,
-                        height: 98,
+                        height: 112,
                         child: _buildTitleAndToolsRow(
                           glass: glass,
                           contentWidth: contentWidth,
                           title: title,
                           artist: artist,
-                          volumeExpanded: nav.volumeCapsuleExpanded,
-                          sleepTimer: sleepTimer,
+                          volumeExpanded: volumeExpanded,
+                          sleepActive: sleepActive,
                         ),
                       ),
 
-                      // 2. 5-Control Transport Row (`10% / 20% / 30% / 20% / 10%`)
+                      // 2. 5-Control Transport Row (`90%` centered: 5% left + 5% right margins!)
                       Expanded(
                         child: _buildTransportRow(
                           glass: glass,
-                          pb: pb,
-                          totalWidth: width.clamp(280.0, 560.0),
+                          isPlaying: isPlaying,
+                          playMode: playMode,
+                          isFavorite: isFavorite,
+                          rowWidth: contentWidth,
                         ),
                       ),
 
-                      // 3. Bottom Double-Capsule Progress Bar (`90%` width, `25px` height)
+                      // 3. Isolated 5Hz Bottom Double-Capsule Progress Bar (`90% × 25px`)
                       SizedBox(
                         width: contentWidth,
-                        child: WindChimeCapsuleProgressBar(
-                          positionMs: pb.positionMs,
-                          durationMs: pb.durationMs,
-                          height: 25.0,
-                          onScrubStart: () => ref
-                              .read(playbackProvider.notifier)
-                              .setScrubbing(true),
-                          onScrubUpdate: (ms) => ref
-                              .read(playbackProvider.notifier)
-                              .setScrubbing(true, previewPositionMs: ms),
-                          onSeekCommit: (ms) => unawaited(
-                            ref.read(engineControllerProvider).seekAndSync(ms),
-                          ),
-                        ),
+                        child: const _PlayerProgressBarSlot(),
                       ),
                     ],
                   ),
@@ -212,25 +222,27 @@ class _WindChimePlayerPageState extends ConsumerState<WindChimePlayerPage> {
   }
 
   /// Exact `player_controller_title` layout (`title.css`, `vol_control.css`, `sleep_timer.css`):
-  /// Left stacked fit-content borderless-glow title & subtitle; right-aligned volume morph
-  /// capsule (expands leftward `40px -> 150px`) and circular sleep timer button.
+  /// Left stacked `fit-content` (`max-width: 50%`) borderless-glow title & subtitle with
+  /// continuous `8s linear` marquee; right-aligned volume morph capsule (`top: 40, right: 50`)
+  /// and circular sleep timer button (`top: 40, right: 0`).
   Widget _buildTitleAndToolsRow({
     required WindChimeGlassTheme glass,
     required double contentWidth,
     required String title,
     required String artist,
     required bool volumeExpanded,
-    required SleepTimerViewState sleepTimer,
+    required bool sleepActive,
   }) {
-    final maxTitleW = contentWidth * (volumeExpanded ? 0.42 : 0.56);
-    final maxSubW = contentWidth * (volumeExpanded ? 0.40 : 0.52);
+    // Title sits at top 0..40 above volume (40..80), so title keeps full 50% cap (`title.css:6`).
+    final maxTitleW = contentWidth * 0.50;
+    final maxSubW = contentWidth * (volumeExpanded ? 0.42 : 0.50);
 
     return Stack(
       clipBehavior: Clip.none,
       children: [
-        // Top-left compact fit-content Title capsule (tap -> Queue centered)
+        // Top-left compact fit-content Title capsule (`top: 0, height: 40, padding: 0 12.5`)
         Positioned(
-          top: 4,
+          top: 0,
           left: 0,
           child: ConstrainedBox(
             constraints: BoxConstraints(maxWidth: maxTitleW),
@@ -240,7 +252,7 @@ class _WindChimePlayerPageState extends ConsumerState<WindChimePlayerPage> {
               borderRadius: BorderRadius.circular(20),
               height: 40,
               minTouchSize: 40,
-              padding: const EdgeInsets.symmetric(horizontal: 14),
+              padding: const EdgeInsets.symmetric(horizontal: 12.5),
               pressedScale: WindChimeMotion.scaleButtonPress,
               onTap: () => ref
                   .read(shellNavigationProvider.notifier)
@@ -258,9 +270,9 @@ class _WindChimePlayerPageState extends ConsumerState<WindChimePlayerPage> {
           ),
         ),
 
-        // Below title: compact fit-content Artist capsule
+        // Below title: compact fit-content Artist capsule (`top: 50, height: 30, padding: 0 12.5`)
         Positioned(
-          top: 52,
+          top: 50,
           left: 0,
           child: ConstrainedBox(
             constraints: BoxConstraints(maxWidth: maxSubW),
@@ -269,8 +281,8 @@ class _WindChimePlayerPageState extends ConsumerState<WindChimePlayerPage> {
               material: WindChimeGlassMaterial.borderlessGlow,
               borderRadius: BorderRadius.circular(15),
               height: 30,
-              minTouchSize: 36,
-              padding: const EdgeInsets.symmetric(horizontal: 12),
+              minTouchSize: 30,
+              padding: const EdgeInsets.symmetric(horizontal: 12.5),
               pressedScale: WindChimeMotion.scaleButtonPress,
               onTap: () => ref
                   .read(shellNavigationProvider.notifier)
@@ -279,7 +291,7 @@ class _WindChimePlayerPageState extends ConsumerState<WindChimePlayerPage> {
                 text: artist,
                 featherPreset: WindChimeFeatherPreset.horizontal30,
                 style: TextStyle(
-                  fontSize: 12.5,
+                  fontSize: 12,
                   fontWeight: FontWeight.w600,
                   color: glass.foregroundColor,
                 ),
@@ -288,9 +300,9 @@ class _WindChimePlayerPageState extends ConsumerState<WindChimePlayerPage> {
           ),
         ),
 
-        // Right (offset 50px from right edge): Smooth Sliding Morph Volume Capsule
+        // Right (`top: 40, right: 50`): Smooth Sliding Morph Volume Capsule
         Positioned(
-          top: 42,
+          top: 40,
           right: 50,
           child: _buildMorphingVolumeCapsule(
             glass: glass,
@@ -298,17 +310,18 @@ class _WindChimePlayerPageState extends ConsumerState<WindChimePlayerPage> {
           ),
         ),
 
-        // Far-right (`right: 0`): Circular Sleep Timer Button (original stopwatch SVG)
+        // Far-right (`top: 40, right: 0`): Circular Sleep Timer Button (original stopwatch SVG)
         Positioned(
-          top: 42,
+          top: 40,
           right: 0,
           child: WindChimeTactileButton(
             useGlassContainer: true,
             width: 40,
             height: 40,
-            minTouchSize: 44,
+            minTouchSize: 40,
+            circularHitTest: true,
             borderRadius: BorderRadius.circular(20),
-            isActive: sleepTimer.active,
+            isActive: sleepActive,
             pressedScale: WindChimeMotion.scaleButtonPress,
             semanticLabel: '睡眠定时',
             onTap: () => ref
@@ -317,7 +330,7 @@ class _WindChimePlayerPageState extends ConsumerState<WindChimePlayerPage> {
             builder: (_, fg, _) => WindChimeIcon(
               WindChimeIconData.sleepTimer,
               size: 20,
-              color: sleepTimer.active ? glass.accentColor : fg,
+              color: sleepActive ? glass.accentColor : fg,
             ),
           ),
         ),
@@ -370,109 +383,110 @@ class _WindChimePlayerPageState extends ConsumerState<WindChimePlayerPage> {
         height: capsuleH,
         child: WindChimeGlassContainer(
           borderRadius: BorderRadius.circular(20),
-          child: ClipRRect(
-            borderRadius: BorderRadius.circular(20),
-            child: Stack(
-              children: [
-                AnimatedPositioned(
-                  duration: WindChimeMotion.standard,
-                  curve: Curves.ease,
-                  top: 0,
-                  bottom: 0,
-                  right: expanded ? -collapsedW : 0.0,
-                  width: expandedW + collapsedW,
-                  child: Row(
-                    children: [
-                      // Left 150px: Liquid accent fill + centered hardware step number
-                      SizedBox(
-                        width: expandedW,
-                        height: capsuleH,
-                        child: Stack(
-                          fit: StackFit.expand,
-                          children: [
-                            AnimatedPositioned(
-                              duration: const Duration(milliseconds: 110),
-                              curve: WindChimeMotion.jelly,
-                              top: 0,
-                              bottom: 0,
-                              left: (ratio * expandedW) - expandedW,
-                              width: expandedW,
-                              child: Container(
-                                decoration: BoxDecoration(
-                                  color: glass.accentColor,
-                                  borderRadius: BorderRadius.circular(20),
-                                ),
+          child: Stack(
+            children: [
+              AnimatedPositioned(
+                duration: WindChimeMotion.standard,
+                curve: Curves.ease,
+                top: 0,
+                bottom: 0,
+                right: expanded ? -collapsedW : 0.0,
+                width: expandedW + collapsedW,
+                child: Row(
+                  children: [
+                    // Left 150px: Liquid accent fill + centered hardware step number
+                    SizedBox(
+                      width: expandedW,
+                      height: capsuleH,
+                      child: Stack(
+                        fit: StackFit.expand,
+                        children: [
+                          AnimatedPositioned(
+                            duration: const Duration(milliseconds: 110),
+                            curve: WindChimeMotion.jelly,
+                            top: 0,
+                            bottom: 0,
+                            left: (ratio * expandedW) - expandedW,
+                            width: expandedW,
+                            child: Container(
+                              decoration: BoxDecoration(
+                                color: glass.accentColor,
+                                borderRadius: BorderRadius.circular(20),
                               ),
                             ),
-                            // IgnorePointer permanently fixes legacy Bug B2!
-                            IgnorePointer(
-                              child: Center(
-                                child: Text(
-                                  '$currentStep',
-                                  style: TextStyle(
-                                    fontSize: 15,
-                                    fontWeight: FontWeight.w700,
-                                    color: glass.foregroundStrongColor,
-                                    fontFeatures: const [
-                                      FontFeature.tabularFigures(),
-                                    ],
-                                  ),
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                      // Right 40px: Original speaker SVG icon
-                      SizedBox(
-                        width: collapsedW,
-                        height: capsuleH,
-                        child: Center(
-                          child: WindChimeIcon(
-                            WindChimeIconData.volume,
-                            size: 20,
-                            color: glass.foregroundColor,
                           ),
+                          // IgnorePointer permanently fixes legacy Bug B2!
+                          IgnorePointer(
+                            child: Center(
+                              child: Text(
+                                '$currentStep',
+                                style: TextStyle(
+                                  fontSize: 15,
+                                  fontWeight: FontWeight.w700,
+                                  color: glass.foregroundStrongColor,
+                                  fontFeatures: const [
+                                    FontFeature.tabularFigures(),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    // Right 40px: Original speaker SVG icon
+                    SizedBox(
+                      width: collapsedW,
+                      height: capsuleH,
+                      child: Center(
+                        child: WindChimeIcon(
+                          WindChimeIconData.volume,
+                          size: 20,
+                          color: glass.foregroundColor,
                         ),
                       ),
-                    ],
-                  ),
+                    ),
+                  ],
                 ),
-              ],
-            ),
+              ),
+            ],
           ),
         ),
       ),
     );
   }
 
-  /// Exact `player_controller_button` 5-column proportion (`10% / 20% / 30% / 20% / 10%`):
-  /// Mode (unframed, off-screen left fly-in!) | Prev (circle glass) | Play/Pause (large circle glass)
-  /// | Next (circle glass) | Favorite Heart (unframed solid rounded heart with bounce).
+  /// Exact `player_controller_button` 5-column proportion (`10% / 20% / 30% / 20% / 10%`
+  /// summing to `90%` centered -> 5% outer margin on left & right, flush with Title & Progress Bar!).
+  /// All 3 major circular buttons use strict `circularHitTest: true` so taps outside the circles
+  /// NEVER fire!
   Widget _buildTransportRow({
     required WindChimeGlassTheme glass,
-    required PlaybackViewState pb,
-    required double totalWidth,
+    required bool isPlaying,
+    required PlayModeDto playMode,
+    required bool isFavorite,
+    required double rowWidth,
   }) {
-    final prevNextSize = (totalWidth * 0.16).clamp(52.0, 68.0);
-    final playSize = (totalWidth * 0.24).clamp(74.0, 96.0);
-    final sideIconSize = (totalWidth * 0.075).clamp(24.0, 32.0);
+    // Column widths inside the 90%-wide row correspond to original 10/20/30/20/10% of viewport:
+    final prevNextSize = (rowWidth * (20.0 / 90.0) * 0.80).clamp(52.0, 72.0);
+    final playSize = (rowWidth * (30.0 / 90.0) * 0.80).clamp(76.0, 104.0);
+    final sideIconSize = (rowWidth * (10.0 / 90.0) * 0.80).clamp(24.0, 32.0);
 
     return SizedBox(
-      width: totalWidth,
+      width: rowWidth,
       child: Row(
         children: [
-          // 10%: Play Mode (unframed, off-screen horizontal fly-in like `play_method_button`)
+          // 10%: Play Mode (unframed, off-screen left fly-in like `play_method_button`)
           Expanded(
             flex: 10,
             child: Center(
               child: WindChimeTactileButton(
-                minTouchSize: 48,
+                minTouchSize: 44,
                 pressedScale: WindChimeMotion.scaleIconPress,
-                semanticLabel: _playModeLabel(pb.playMode),
-                onTap: () => unawaited(_cyclePlayMode(pb.playMode)),
+                semanticLabel: _playModeToast(playMode),
+                onTap: () => unawaited(_cyclePlayMode(playMode)),
                 builder: (_, fg, _) => _PlayModeFlyCarousel(
-                  activeMode: pb.playMode,
+                  activeMode: playMode,
                   size: sideIconSize,
                   color: fg,
                 ),
@@ -480,7 +494,7 @@ class _WindChimePlayerPageState extends ConsumerState<WindChimePlayerPage> {
             ),
           ),
 
-          // 20%: Previous Track (circular glass)
+          // 20%: Previous Track (exact circular hit-testing!)
           Expanded(
             flex: 20,
             child: Center(
@@ -488,6 +502,7 @@ class _WindChimePlayerPageState extends ConsumerState<WindChimePlayerPage> {
                 useGlassContainer: true,
                 width: prevNextSize,
                 height: prevNextSize,
+                circularHitTest: true,
                 borderRadius: BorderRadius.circular(prevNextSize / 2),
                 pressedScale: WindChimeMotion.scaleButtonPress,
                 semanticLabel: '上一首',
@@ -497,14 +512,14 @@ class _WindChimePlayerPageState extends ConsumerState<WindChimePlayerPage> {
                 },
                 builder: (_, fg, _) => WindChimeIcon(
                   WindChimeIconData.prev,
-                  size: prevNextSize * 0.48,
+                  size: prevNextSize * 0.50,
                   color: fg,
                 ),
               ),
             ),
           ),
 
-          // 30%: Play / Pause (large circular glass + 250% sliding dual-icon morph)
+          // 30%: Play / Pause (exact circular hit-testing + outer-circle-clipped 250% morph!)
           Expanded(
             flex: 30,
             child: Center(
@@ -512,20 +527,21 @@ class _WindChimePlayerPageState extends ConsumerState<WindChimePlayerPage> {
                 useGlassContainer: true,
                 width: playSize,
                 height: playSize,
+                circularHitTest: true,
                 borderRadius: BorderRadius.circular(playSize / 2),
                 pressedScale: WindChimeMotion.scaleButtonPress,
-                semanticLabel: pb.isPlaying ? '暂停' : '播放',
+                semanticLabel: isPlaying ? '暂停' : '播放',
                 onTap: () => unawaited(rust_pb.togglePlayPause()),
                 builder: (_, fg, _) => WindChimePlayPauseMorphIcon(
-                  isPlaying: pb.isPlaying,
+                  isPlaying: isPlaying,
                   color: fg,
-                  size: playSize * 0.46,
+                  size: playSize * 0.50,
                 ),
               ),
             ),
           ),
 
-          // 20%: Next Track (circular glass)
+          // 20%: Next Track (exact circular hit-testing!)
           Expanded(
             flex: 20,
             child: Center(
@@ -533,6 +549,7 @@ class _WindChimePlayerPageState extends ConsumerState<WindChimePlayerPage> {
                 useGlassContainer: true,
                 width: prevNextSize,
                 height: prevNextSize,
+                circularHitTest: true,
                 borderRadius: BorderRadius.circular(prevNextSize / 2),
                 pressedScale: WindChimeMotion.scaleButtonPress,
                 semanticLabel: '下一首',
@@ -542,7 +559,7 @@ class _WindChimePlayerPageState extends ConsumerState<WindChimePlayerPage> {
                 },
                 builder: (_, fg, _) => WindChimeIcon(
                   WindChimeIconData.next,
-                  size: prevNextSize * 0.48,
+                  size: prevNextSize * 0.50,
                   color: fg,
                 ),
               ),
@@ -554,19 +571,19 @@ class _WindChimePlayerPageState extends ConsumerState<WindChimePlayerPage> {
             flex: 10,
             child: Center(
               child: WindChimeTactileButton(
-                minTouchSize: 48,
-                pressedScale: WindChimeMotion.scaleIconPress,
-                isActive: pb.isFavorite,
-                semanticLabel: pb.isFavorite ? '取消喜欢' : '喜欢',
-                onTap: () => unawaited(_toggleFavoriteWithBounce(pb.isFavorite)),
+                minTouchSize: 44,
+                pressedScale: WindChimeMotion.scaleButtonPress,
+                isActive: isFavorite,
+                semanticLabel: isFavorite ? '取消喜欢' : '喜欢',
+                onTap: () => unawaited(_toggleFavoriteWithBounce(isFavorite)),
                 builder: (_, fg, _) => AnimatedScale(
                   scale: _heartScale,
                   duration: WindChimeMotion.fast,
-                  curve: WindChimeMotion.jelly,
+                  curve: isFavorite ? Curves.ease : WindChimeMotion.jelly,
                   child: WindChimeIcon(
                     WindChimeIconData.heart,
                     size: sideIconSize,
-                    color: pb.isFavorite ? glass.accentColor : fg,
+                    color: isFavorite ? glass.accentColor : fg,
                   ),
                 ),
               ),
@@ -577,13 +594,40 @@ class _WindChimePlayerPageState extends ConsumerState<WindChimePlayerPage> {
     );
   }
 
-  String _playModeLabel(PlayModeDto mode) {
+  /// Exact original toast strings (`AudioPlayer.kt:160-173` / `class_audio_player.ets:392-416`).
+  String _playModeToast(PlayModeDto mode) {
     return switch (mode) {
       PlayModeDto.listLoop => '列表循环',
       PlayModeDto.singleLoop => '单曲循环',
-      PlayModeDto.shuffle => '随机播放',
-      PlayModeDto.sequential => '顺序播放',
+      PlayModeDto.shuffle => '随机',
+      PlayModeDto.sequential => '列表停止',
     };
+  }
+}
+
+/// Isolated 5Hz consumer for Page 1's bottom progress bar so 200ms ticks NEVER
+/// rebuild the Vinyl Disc, Title pills, or Transport buttons!
+class _PlayerProgressBarSlot extends ConsumerWidget {
+  const _PlayerProgressBarSlot();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final pos = ref.watch(playbackPositionProvider);
+    final fallbackDur = ref.watch(playbackProvider.select((s) => s.durationMs));
+    final dur = pos.durationMs > 0 ? pos.durationMs : fallbackDur;
+
+    return WindChimeCapsuleProgressBar(
+      positionMs: pos.positionMs,
+      durationMs: dur,
+      height: 25.0,
+      onScrubStart: () =>
+          ref.read(playbackPositionProvider.notifier).setScrubbing(true),
+      onScrubUpdate: (ms) => ref
+          .read(playbackPositionProvider.notifier)
+          .setScrubbing(true, previewPositionMs: ms),
+      onSeekCommit: (ms) =>
+          unawaited(ref.read(engineControllerProvider).seekAndSync(ms)),
+    );
   }
 }
 
@@ -620,17 +664,13 @@ class _PlayModeFlyCarousel extends StatelessWidget {
       child: Stack(
         clipBehavior: Clip.none,
         children: [
-          for (final (mode, iconData) in _entries)
+          for (final (mode, icon) in _entries)
             AnimatedPositioned(
               duration: WindChimeMotion.standard,
               curve: WindChimeMotion.jelly,
-              top: 0,
-              left: mode == activeMode ? 0 : offscreenDx,
-              child: AnimatedOpacity(
-                duration: const Duration(milliseconds: 180),
-                opacity: mode == activeMode ? 1.0 : 0.0,
-                child: WindChimeIcon(iconData, size: size, color: color),
-              ),
+              left: activeMode == mode ? 0.0 : offscreenDx,
+              top: 0.0,
+              child: WindChimeIcon(icon, size: size, color: color),
             ),
         ],
       ),

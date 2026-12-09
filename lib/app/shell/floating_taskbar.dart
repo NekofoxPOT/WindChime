@@ -10,22 +10,25 @@ import 'package:windchime/app/theme/windchime_glass_theme.dart';
 import 'package:windchime/app/theme/windchime_motion.dart';
 import 'package:windchime/app/widgets/capsule_progress_bar.dart';
 import 'package:windchime/app/widgets/glass_container.dart';
-import 'package:windchime/app/widgets/liquid_lens_shader.dart';
-import 'package:windchime/app/widgets/marquee_text.dart';
 import 'package:windchime/app/widgets/tactile_glass_button.dart';
 import 'package:windchime/app/widgets/windchime_icons.dart';
 import 'package:windchime/features/player/play_pause_morph_icon.dart';
 import 'package:windchime/features/player/vinyl_cover_disc.dart';
 import 'package:windchime/src/rust/api/commands/playback.dart' as rust_pb;
 
-/// 3-State Floating Liquid Glass Taskbar reproducing `taskbar.css`, `musicbar.css`,
+/// 1:1 3-State Floating Liquid Glass Taskbar reproducing `taskbar.css`, `musicbar.css`,
 /// and `bg_song_range.css`:
 ///
-/// - `single` (50px): Page 1 Player — lower 4-icon nav row only.
+/// - `single` (50px): Page 1 Player — lower 4-icon `space-evenly` nav row.
 /// - `doubleLayer` (105px): Page 0/2/3 — 50px Mini Player + 5px gap + 50px Nav bar.
-/// - `hidden`: Slid below viewport; Material B water-drop lens trails by exact `50ms`.
-/// - Uses original `glass_ui` SVG icons (`queue / play / folder / settingsGear`) with
-///   pure Sakura Pink active fill (`300ms ease`).
+/// - `hidden` (Settings Level-2/3 & Modals): Taskbar slides down `125px + bottomInset`
+///   flush to viewport bottom (`300ms jelly`), water-drop lens trails `50ms` and slides
+///   only `70px + bottomInset` (`300ms jelly`) with zero abrupt overshoot!
+/// - Water-drop selector (`.taskbar_page_screen`): strictly ZERO `BackdropFilter` and
+///   ZERO milky fill — pure transparent glass + 9-layer optical shadow.
+/// - Mini-bar displays filename stem (`Artist - Title`), exact 2.5px double-capsule top
+///   progress bar (isolated in its own 5Hz `Consumer`), and smooth `300ms ease` fade-out
+///   when releasing the 500ms fullscreen damped scrub overlay.
 class WindChimeFloatingTaskbar extends ConsumerStatefulWidget {
   const WindChimeFloatingTaskbar({
     super.key,
@@ -51,18 +54,23 @@ class _WindChimeFloatingTaskbarState
   bool _lensHiddenDelayed = false;
   Timer? _lensDelayTimer;
 
-  // Mini Player 3-in-1 compound gesture state (doc/03 §2.2)
+  // Mini Player 3-in-1 compound gesture + 300ms fade-out retention (`bg_song_range.css`)
   bool _miniPressed = false;
   bool _miniDraggingSong = false;
   bool _miniFullscreenScrub = false;
+  bool _scrubOverlayMounted = false;
+  Timer? _scrubUnmountTimer;
   double _miniDragDx = 0.0;
   double _miniStartGlobalX = 0.0;
   int _scrubStartMs = 0;
   int _scrubPreviewMs = 0;
+  int _scrubDurationMs = 0;
   Timer? _miniLongPressTimer;
   double _conveyorOffsetX = 0.0;
   bool _conveyorAnimating = false;
   bool _conveyorInstantJump = false;
+
+  static const double _navIconSize = 25.0;
 
   static const List<WindChimeIconData> _navIcons = [
     WindChimeIconData.queue,
@@ -78,6 +86,7 @@ class _WindChimeFloatingTaskbarState
     _lensFocusTimer?.cancel();
     _lensDelayTimer?.cancel();
     _miniLongPressTimer?.cancel();
+    _scrubUnmountTimer?.cancel();
     super.dispose();
   }
 
@@ -89,6 +98,26 @@ class _WindChimeFloatingTaskbarState
       if (!mounted) return;
       setState(() => _lensHiddenDelayed = shouldHide);
     });
+  }
+
+  /// Exact `taskbar/js/function.js:17` `space-evenly` center X for icon `i` (`0..3`).
+  double _spaceEvenlyIconCenterX(int index, double barWidth) {
+    final gap = (barWidth - 4.0 * _navIconSize) / 5.0;
+    return gap * (index + 1) + (index + 0.5) * _navIconSize;
+  }
+
+  int _indexForLocalDx(double dx, double barWidth) {
+    if (barWidth <= 0) return 1;
+    int best = 0;
+    double bestDist = double.infinity;
+    for (int i = 0; i < 4; i++) {
+      final dist = (dx - _spaceEvenlyIconCenterX(i, barWidth)).abs();
+      if (dist < bestDist) {
+        bestDist = dist;
+        best = i;
+      }
+    }
+    return best;
   }
 
   void _handleNavPointerDown(Offset localPos, double barWidth) {
@@ -120,12 +149,6 @@ class _WindChimeFloatingTaskbarState
     });
   }
 
-  int _indexForLocalDx(double dx, double barWidth) {
-    if (barWidth <= 0) return 1;
-    final raw = (dx / (barWidth / 4.0)).floor();
-    return raw.clamp(0, 3);
-  }
-
   void _snapToNavIndex(int targetIndex, {required bool emitHaptic}) {
     final currentPage = ref.read(shellNavigationProvider).activePage;
     if (targetIndex == currentPage && targetIndex == _lastSnappedNavIndex) {
@@ -141,35 +164,60 @@ class _WindChimeFloatingTaskbarState
   }
 
   // -------------------------------------------------------------------------
-  // Mini Player 3-in-1 Compound Gesture (doc/03 §2.2)
+  // Mini Player 3-in-1 Compound Gesture (doc/03 §2.2 & `bg_song_range.css`)
   // -------------------------------------------------------------------------
 
+  void _showScrubOverlay(int startMs, int durationMs) {
+    _scrubUnmountTimer?.cancel();
+    _scrubStartMs = startMs;
+    _scrubPreviewMs = startMs;
+    _scrubDurationMs = durationMs;
+    setState(() {
+      _scrubOverlayMounted = true;
+      _miniFullscreenScrub = true;
+    });
+  }
+
+  void _dismissScrubOverlayWithFade() {
+    _scrubUnmountTimer?.cancel();
+    setState(() => _miniFullscreenScrub = false);
+    // Exact `event_listener.js:194`: keep BackdropFilter mounted for the 300ms ease fade-out!
+    _scrubUnmountTimer = Timer(WindChimeMotion.standard, () {
+      _scrubUnmountTimer = null;
+      if (!mounted || _miniFullscreenScrub) return;
+      setState(() => _scrubOverlayMounted = false);
+    });
+  }
+
   void _onMiniPointerDown(PointerDownEvent event) {
-    final pb = ref.read(playbackProvider);
+    final pos = ref.read(playbackPositionProvider);
+    final fallbackDur = ref.read(playbackProvider).durationMs;
+    final dur = pos.durationMs > 0 ? pos.durationMs : fallbackDur;
     _miniStartGlobalX = event.position.dx;
-    _scrubStartMs = pb.positionMs;
-    _scrubPreviewMs = pb.positionMs;
+    _scrubStartMs = pos.positionMs;
+    _scrubPreviewMs = pos.positionMs;
+    _scrubDurationMs = dur;
 
     setState(() {
       _miniPressed = true;
       _miniDraggingSong = false;
-      _miniFullscreenScrub = false;
       _miniDragDx = 0.0;
     });
 
     _miniLongPressTimer?.cancel();
     _miniLongPressTimer = Timer(const Duration(milliseconds: 500), () {
       if (!mounted || !_miniPressed || _miniDraggingSong) return;
-      final latestPb = ref.read(playbackProvider);
-      if (latestPb.durationMs <= 0) return;
+      final latestPos = ref.read(playbackPositionProvider);
+      final latestDur = latestPos.durationMs > 0
+          ? latestPos.durationMs
+          : ref.read(playbackProvider).durationMs;
+      if (latestDur <= 0) return;
       HapticFeedback.mediumImpact();
-      _scrubStartMs = latestPb.positionMs;
-      _scrubPreviewMs = latestPb.positionMs;
       ref
-          .read(playbackProvider.notifier)
-          .setScrubbing(true, previewPositionMs: _scrubPreviewMs);
+          .read(playbackPositionProvider.notifier)
+          .setScrubbing(true, previewPositionMs: latestPos.positionMs);
       ref.read(shellNavigationProvider.notifier).setFullscreenScrubActive(true);
-      setState(() => _miniFullscreenScrub = true);
+      _showScrubOverlay(latestPos.positionMs, latestDur);
     });
   }
 
@@ -178,14 +226,14 @@ class _WindChimeFloatingTaskbarState
     final dx = event.position.dx - _miniStartGlobalX;
 
     if (_miniFullscreenScrub) {
-      // Damped relative mapping: 400px drag = 100% track duration (doc/03 §2.2)
-      final dur = ref.read(playbackProvider).durationMs;
+      // Exact damped relative mapping: 400px drag = 100% track duration
+      final dur = _scrubDurationMs;
       if (dur > 0) {
         final deltaMs = (dx * (dur / 400.0)).round();
         final nextMs = (_scrubStartMs + deltaMs).clamp(0, dur);
         setState(() => _scrubPreviewMs = nextMs);
         ref
-            .read(playbackProvider.notifier)
+            .read(playbackPositionProvider.notifier)
             .setScrubbing(true, previewPositionMs: nextMs);
       }
       return;
@@ -214,11 +262,11 @@ class _WindChimeFloatingTaskbarState
     setState(() {
       _miniPressed = false;
       _miniDraggingSong = false;
-      _miniFullscreenScrub = false;
       _miniDragDx = 0.0;
     });
 
     if (wasFullscreenScrub) {
+      _dismissScrubOverlayWithFade();
       ref.read(shellNavigationProvider.notifier).setFullscreenScrubActive(false);
       await ref.read(engineControllerProvider).seekAndSync(_scrubPreviewMs);
       return;
@@ -240,13 +288,13 @@ class _WindChimeFloatingTaskbarState
   void _onMiniPointerCancel(PointerCancelEvent event) {
     _miniLongPressTimer?.cancel();
     if (_miniFullscreenScrub) {
+      _dismissScrubOverlayWithFade();
       ref.read(shellNavigationProvider.notifier).setFullscreenScrubActive(false);
-      ref.read(playbackProvider.notifier).setScrubbing(false);
+      ref.read(playbackPositionProvider.notifier).setScrubbing(false);
     }
     setState(() {
       _miniPressed = false;
       _miniDraggingSong = false;
-      _miniFullscreenScrub = false;
       _miniDragDx = 0.0;
     });
   }
@@ -283,78 +331,91 @@ class _WindChimeFloatingTaskbarState
 
   @override
   Widget build(BuildContext context) {
-    final nav = ref.watch(shellNavigationProvider);
-    final pb = ref.watch(playbackProvider);
+    // Strictly select discrete fields only — ZERO 5Hz rebuilds from playbackPositionProvider!
+    final activePage = ref.watch(
+      shellNavigationProvider.select((s) => s.activePage),
+    );
+    final mode = ref.watch(
+      shellNavigationProvider.select((s) => s.taskbarMode),
+    );
+    final isPlaying = ref.watch(playbackProvider.select((s) => s.isPlaying));
+    final miniTitle = ref.watch(
+      playbackProvider.select((s) => s.miniBarDisplayTitle),
+    );
+    final thumbCoverPath = ref.watch(
+      playbackProvider.select((s) => s.activeThumbCoverPath),
+    );
+    final trackId = ref.watch(playbackProvider.select((s) => s.track?.id));
+
     final glass = WindChimeGlassTheme.of(context);
     final bottomInset = MediaQuery.paddingOf(context).bottom;
     final screenWidth = MediaQuery.sizeOf(context).width;
     final barWidth = (screenWidth * 0.90).clamp(280.0, 520.0);
 
-    final mode = nav.taskbarMode;
     final isHidden = mode == TaskbarMode.hidden;
     final isDouble = mode == TaskbarMode.doubleLayer;
     _syncLensHiddenDelay(isHidden);
 
+    // Exact `taskbar.css:10-35, 113-127` travel distances:
+    // - Taskbar rests at bottom `20 + bottomInset` with height `105` (or `50` single).
+    //   Hiding moves it strictly to `top: 100vh` -> exact travel = `125 + bottomInset` (or `70 + bottomInset`).
+    // - Water-drop lens (`height: 50`) rests at bottom `20 + bottomInset`.
+    //   Hiding after 50ms moves it strictly to `top: 100vh` -> exact travel = `70 + bottomInset`!
     final double containerHeight = isDouble ? 105.0 : 50.0;
-    final double hiddenShiftY = isHidden ? 150.0 + bottomInset : 0.0;
-    final double lensHiddenShiftY = _lensHiddenDelayed
-        ? 150.0 + bottomInset
+    final double hiddenShiftY = isHidden
+        ? (containerHeight + 20.0 + bottomInset)
         : 0.0;
-
-    final double progressRatio = pb.durationMs > 0
-        ? (pb.positionMs / pb.durationMs).clamp(0.0, 1.0)
+    final double lensHiddenShiftY = _lensHiddenDelayed
+        ? (70.0 + bottomInset)
         : 0.0;
 
     return Stack(
       children: [
-        // Smooth Fade-in/out Fullscreen blur(10px) Damped Scrub Overlay (`bg_song_range.css`)
-        Positioned.fill(
-          child: IgnorePointer(
-            ignoring: true,
-            child: AnimatedOpacity(
-              opacity: _miniFullscreenScrub ? 1.0 : 0.0,
-              duration: WindChimeMotion.standard,
-              curve: Curves.ease,
-              child: _miniFullscreenScrub
-                  ? BackdropFilter(
-                      filter: ImageFilter.blur(sigmaX: 10, sigmaY: 10),
-                      child: Container(
-                        color: Colors.transparent,
-                        alignment: const Alignment(0, 0.34), // ~67% viewport height
-                        padding: const EdgeInsets.symmetric(horizontal: 28),
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Text(
-                              '${formatDurationMs(_scrubPreviewMs)} / ${formatDurationMs(pb.durationMs)}',
-                              style: TextStyle(
-                                fontSize: 24,
-                                fontWeight: FontWeight.w700,
-                                color: glass.foregroundStrongColor,
-                                fontFeatures: const [
-                                  FontFeature.tabularFigures(),
-                                ],
-                              ),
-                            ),
-                            const SizedBox(height: 16),
-                            SizedBox(
-                              width: barWidth,
-                              child: WindChimeCapsuleProgressBar(
-                                positionMs: _scrubPreviewMs,
-                                durationMs: pb.durationMs,
-                                height: 10,
-                                showTimeLabels: false,
-                                interactive: false,
-                              ),
-                            ),
-                          ],
+        // Smooth 300ms ease Fade-in AND Fade-out Fullscreen blur(10px) Scrub Overlay (`bg_song_range.css`)
+        if (_scrubOverlayMounted)
+          Positioned.fill(
+            child: IgnorePointer(
+              ignoring: true,
+              child: AnimatedOpacity(
+                opacity: _miniFullscreenScrub ? 1.0 : 0.0,
+                duration: WindChimeMotion.standard,
+                curve: Curves.ease,
+                child: BackdropFilter(
+                  filter: ImageFilter.blur(sigmaX: 10, sigmaY: 10),
+                  child: Container(
+                    color: Colors.transparent,
+                    alignment: const Alignment(0, 0.34), // ~67% viewport height
+                    padding: const EdgeInsets.symmetric(horizontal: 28),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          '${formatDurationMs(_scrubPreviewMs)} / ${formatDurationMs(_scrubDurationMs)}',
+                          style: TextStyle(
+                            fontSize: 24,
+                            fontWeight: FontWeight.w700,
+                            color: glass.foregroundStrongColor,
+                            fontFeatures: const [FontFeature.tabularFigures()],
+                          ),
                         ),
-                      ),
-                    )
-                  : const SizedBox.shrink(),
+                        const SizedBox(height: 16),
+                        SizedBox(
+                          width: barWidth,
+                          child: WindChimeCapsuleProgressBar(
+                            positionMs: _scrubPreviewMs,
+                            durationMs: _scrubDurationMs,
+                            height: 10,
+                            showTimeLabels: false,
+                            interactive: false,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
             ),
           ),
-        ),
 
         // Main floating Taskbar anchored 20px above bottom safe inset
         Positioned(
@@ -370,13 +431,15 @@ class _WindChimeFloatingTaskbarState
                       ? boxConstraints.maxWidth
                       : barWidth,
                 );
-                // Match CSS `taskbar_page_screen`: width ~25% centered on each evenly-spaced icon
-                final slotWidth = actualWidth / 4.0;
-                final lensWidth = (actualWidth * 0.275).clamp(70.0, 128.0);
-                final iconCenterX = (nav.activePage + 0.5) * slotWidth;
+                // Exact `taskbar.css:91` (`width: 25vw`) centered on `space-evenly` icon!
+                final lensWidth = (screenWidth * 0.25).clamp(72.0, 130.0);
+                final iconCenterX = _spaceEvenlyIconCenterX(
+                  activePage,
+                  actualWidth,
+                );
                 final actualLensLeft = (iconCenterX - lensWidth / 2.0).clamp(
-                  0.0,
-                  actualWidth - lensWidth,
+                  -6.0,
+                  actualWidth - lensWidth + 6.0,
                 );
 
                 return SizedBox(
@@ -404,48 +467,45 @@ class _WindChimeFloatingTaskbarState
                             forceBackdropBlur: true,
                             backdropSigma: 10,
                             borderRadius: BorderRadius.circular(25),
-                            child: ClipRRect(
-                              borderRadius: BorderRadius.circular(25),
-                              child: Stack(
-                                children: [
-                                  // Upper 50px Mini Player bar (`musicbar.css:17-23`)
-                                  AnimatedPositioned(
-                                    duration: WindChimeMotion.standard,
-                                    curve: isDouble
-                                        ? Curves.ease
-                                        : WindChimeMotion.jelly,
-                                    top: isDouble ? 0 : -55,
-                                    left: 0,
-                                    right: 0,
-                                    height: 50,
-                                    child: _buildMiniPlayerRow(
-                                      pb,
-                                      glass,
-                                      progressRatio,
-                                    ),
+                            child: Stack(
+                              children: [
+                                // Upper 50px Mini Player bar (`musicbar.css:17-23`)
+                                AnimatedPositioned(
+                                  duration: WindChimeMotion.standard,
+                                  curve: isDouble
+                                      ? Curves.ease
+                                      : WindChimeMotion.jelly,
+                                  top: isDouble ? 0 : -55,
+                                  left: 0,
+                                  right: 0,
+                                  height: 50,
+                                  child: _buildMiniPlayerRow(
+                                    glass: glass,
+                                    isPlaying: isPlaying,
+                                    miniVisible: isDouble && !isHidden,
+                                    title: miniTitle,
+                                    thumbCoverPath: thumbCoverPath,
+                                    trackId: trackId,
                                   ),
+                                ),
 
-                                  // Lower 50px 4-Icon Nav Row (`taskbar.css:44` subtleOvershoot!)
-                                  AnimatedPositioned(
-                                    duration: WindChimeMotion.standard,
-                                    curve: WindChimeMotion.subtleOvershoot,
-                                    top: isDouble ? 55 : 0,
-                                    left: 0,
-                                    right: 0,
-                                    height: 50,
-                                    child: _buildNavIconRow(
-                                      nav.activePage,
-                                      glass,
-                                    ),
-                                  ),
-                                ],
-                              ),
+                                // Lower 50px 4-Icon Nav Row (`taskbar.css:44` subtleOvershoot!)
+                                AnimatedPositioned(
+                                  duration: WindChimeMotion.standard,
+                                  curve: WindChimeMotion.subtleOvershoot,
+                                  top: isDouble ? 55 : 0,
+                                  left: 0,
+                                  right: 0,
+                                  height: 50,
+                                  child: _buildNavIconRow(activePage, glass),
+                                ),
+                              ],
                             ),
                           ),
                         ),
                       ),
 
-                      // Material B Crystal Water-Drop Lens (50ms delayed hide/show trail, 300ms jelly!)
+                      // Material B Crystal Water-Drop Lens (ZERO blur, ZERO milky fill, 50ms delayed hide/show!)
                       AnimatedPositioned(
                         duration: WindChimeMotion.standard,
                         curve: WindChimeMotion.jelly,
@@ -462,14 +522,11 @@ class _WindChimeFloatingTaskbarState
                                       : 1.0),
                             duration: WindChimeMotion.standard,
                             curve: WindChimeMotion.jelly,
-                            child: WindChimeGlassContainer(
-                              material: WindChimeGlassMaterial.lens,
-                              forceBackdropBlur: _lensFocused,
-                              backdropSigma: 3,
-                              borderRadius: BorderRadius.circular(25),
-                              child: WindChimeLiquidLensShaderOverlay(
-                                focused: _lensFocused,
+                            child: RepaintBoundary(
+                              child: WindChimeGlassContainer(
+                                material: WindChimeGlassMaterial.lens,
                                 borderRadius: BorderRadius.circular(25),
+                                child: const SizedBox.expand(),
                               ),
                             ),
                           ),
@@ -501,7 +558,7 @@ class _WindChimeFloatingTaskbarState
                                   child: Semantics(
                                     button: true,
                                     label: _navLabels[index],
-                                    selected: index == nav.activePage,
+                                    selected: index == activePage,
                                     child: const ColoredBox(
                                       color: Colors.transparent,
                                       child: SizedBox.expand(),
@@ -523,25 +580,27 @@ class _WindChimeFloatingTaskbarState
     );
   }
 
+  /// Exact `taskbar.css:54-65`: `justify-content: space-evenly`, `25×25px` SVG icons.
   Widget _buildNavIconRow(int activePage, WindChimeGlassTheme glass) {
     return ExcludeSemantics(
       child: Row(
+        mainAxisAlignment: MainAxisAlignment.spaceEvenly,
         children: List.generate(4, (index) {
           final selected = index == activePage;
           final targetColor = selected
               ? glass.accentColor
               : glass.foregroundColor;
-          return Expanded(
-            child: Center(
-              child: TweenAnimationBuilder<Color?>(
-                tween: ColorTween(end: targetColor),
-                duration: WindChimeMotion.standard,
-                curve: Curves.ease,
-                builder: (_, color, _) => WindChimeIcon(
-                  _navIcons[index],
-                  size: 24,
-                  color: color ?? targetColor,
-                ),
+          return SizedBox(
+            width: _navIconSize,
+            height: _navIconSize,
+            child: TweenAnimationBuilder<Color?>(
+              tween: ColorTween(end: targetColor),
+              duration: WindChimeMotion.standard,
+              curve: Curves.ease,
+              builder: (_, color, _) => WindChimeIcon(
+                _navIcons[index],
+                size: _navIconSize,
+                color: color ?? targetColor,
               ),
             ),
           );
@@ -550,13 +609,14 @@ class _WindChimeFloatingTaskbarState
     );
   }
 
-  Widget _buildMiniPlayerRow(
-    PlaybackViewState pb,
-    WindChimeGlassTheme glass,
-    double progressRatio,
-  ) {
-    final title = pb.track?.title ?? '铃音 · 暂未播放';
-
+  Widget _buildMiniPlayerRow({
+    required WindChimeGlassTheme glass,
+    required bool isPlaying,
+    required bool miniVisible,
+    required String title,
+    required String? thumbCoverPath,
+    required Object? trackId,
+  }) {
     return DecoratedBox(
       decoration: BoxDecoration(
         borderRadius: BorderRadius.circular(25),
@@ -571,27 +631,15 @@ class _WindChimeFloatingTaskbarState
       ),
       child: Stack(
         children: [
-          // 2.5px thin progress line across top edge (hides during fullscreen scrub)
+          // Isolated 5Hz 2.5px Double-Capsule Top Progress Bar (`musicbar.css:102-117`)
           AnimatedPositioned(
-            duration: const Duration(milliseconds: 120),
+            duration: const Duration(milliseconds: 100),
             curve: Curves.ease,
-            top: _miniFullscreenScrub ? -3.0 : 0.0,
+            top: _miniFullscreenScrub ? -2.5 : 0.0,
             left: 0,
             right: 0,
             height: 2.5,
-            child: Align(
-              alignment: Alignment.topLeft,
-              child: FractionallySizedBox(
-                widthFactor: progressRatio,
-                child: Container(
-                  height: 2.5,
-                  decoration: BoxDecoration(
-                    color: glass.accentColor,
-                    borderRadius: BorderRadius.circular(2.5),
-                  ),
-                ),
-              ),
-            ),
+            child: const _MiniBarTopProgressLine(),
           ),
           Row(
             children: [
@@ -608,13 +656,16 @@ class _WindChimeFloatingTaskbarState
                     child: Row(
                       children: [
                         WindChimeVinylDisc(
-                          coverPath: pb.activeThumbCoverPath,
-                          size: 26,
-                          isPlaying: pb.isPlaying,
+                          coverPath: thumbCoverPath,
+                          size: 25,
+                          isPlaying: isPlaying,
+                          trackKey: trackId,
+                          // Pause Ticker when hidden on Page 1 to save 120fps frames!
+                          active: miniVisible,
                           restingRadiusFraction: 0.25,
                           showShadow: false,
                         ),
-                        const SizedBox(width: 12),
+                        const SizedBox(width: 12.5),
                         Expanded(
                           child: ClipRect(
                             child: AnimatedContainer(
@@ -632,10 +683,12 @@ class _WindChimeFloatingTaskbarState
                               ),
                               child: Align(
                                 alignment: Alignment.centerLeft,
-                                child: WindChimeMarqueeText(
-                                  text: title,
+                                child: Text(
+                                  title,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
                                   style: TextStyle(
-                                    fontSize: 13.5,
+                                    fontSize: 13,
                                     fontWeight: FontWeight.w600,
                                     color: glass.foregroundStrongColor,
                                   ),
@@ -656,11 +709,11 @@ class _WindChimeFloatingTaskbarState
                 child: WindChimeTactileButton(
                   onTap: () => unawaited(rust_pb.togglePlayPause()),
                   pressedScale: WindChimeMotion.scaleIconPress,
-                  semanticLabel: pb.isPlaying ? '暂停' : '播放',
+                  semanticLabel: isPlaying ? '暂停' : '播放',
                   builder: (_, fg, _) => WindChimeMiniPlayPauseIcon(
-                    isPlaying: pb.isPlaying,
+                    isPlaying: isPlaying,
                     color: fg,
-                    size: 22,
+                    size: 25,
                   ),
                 ),
               ),
@@ -669,5 +722,86 @@ class _WindChimeFloatingTaskbarState
         ],
       ),
     );
+  }
+}
+
+/// Isolated 5Hz consumer painting the exact `musicbar.css:102-117` 2.5px double-capsule
+/// progress bar with `100ms ease` smooth retract when resetting to `0`.
+class _MiniBarTopProgressLine extends ConsumerStatefulWidget {
+  const _MiniBarTopProgressLine();
+
+  @override
+  ConsumerState<_MiniBarTopProgressLine> createState() =>
+      _MiniBarTopProgressLineState();
+}
+
+class _MiniBarTopProgressLineState
+    extends ConsumerState<_MiniBarTopProgressLine> {
+  double _prevRatio = 0.0;
+  bool _animateReset = false;
+  Timer? _resetTimer;
+
+  @override
+  void dispose() {
+    _resetTimer?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final ratio = ref.watch(playbackPositionProvider.select((s) => s.ratio));
+    final accent = WindChimeGlassTheme.of(context).accentColor;
+
+    if (ratio == 0.0 && _prevRatio > 0.0 && !_animateReset) {
+      _resetTimer?.cancel();
+      _animateReset = true;
+      _resetTimer = Timer(const Duration(milliseconds: 100), () {
+        if (mounted) setState(() => _animateReset = false);
+      });
+    }
+    _prevRatio = ratio;
+
+    return TweenAnimationBuilder<double>(
+      tween: Tween<double>(end: ratio),
+      duration: _animateReset
+          ? const Duration(milliseconds: 100)
+          : Duration.zero,
+      curve: Curves.ease,
+      builder: (_, animatedRatio, _) => CustomPaint(
+        painter: _MiniDoubleCapsulePainter(
+          ratio: animatedRatio,
+          color: accent,
+        ),
+      ),
+    );
+  }
+}
+
+class _MiniDoubleCapsulePainter extends CustomPainter {
+  const _MiniDoubleCapsulePainter({required this.ratio, required this.color});
+
+  final double ratio;
+  final Color color;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (size.isEmpty || ratio <= 0.0001) return;
+    final fillRight = ratio.clamp(0.0, 1.0) * size.width;
+    final rect = Rect.fromLTRB(-fillRight, 0, fillRight, size.height);
+    final rrect = RRect.fromRectAndRadius(
+      rect,
+      Radius.circular(size.height),
+    );
+    canvas.drawRRect(
+      rrect,
+      Paint()
+        ..color = color
+        ..isAntiAlias = true,
+    );
+  }
+
+  @override
+  bool shouldRepaint(covariant _MiniDoubleCapsulePainter oldDelegate) {
+    return oldDelegate.ratio != ratio || oldDelegate.color != color;
   }
 }
