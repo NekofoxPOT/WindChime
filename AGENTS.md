@@ -115,8 +115,8 @@ description: WindChime（铃音）Rust + 纯原生 Flutter 重构项目持久记
 | **G1 声音** | 解码线程 + `rtrb` 环形缓冲 + AAudio / `cpal` 输出 + Seek 世代号 + Gapless | ✅ **已通关**（W9 DSP/DSD/EQ/重采样 + W10 无锁三段式音频引擎/AAudio NDK 实编/Fisher-Yates 队列/100 次随机 Seek+Gapless 0 xrun 实测通过） |
 | **G2 曲库与迁移** | SQLite WAL Schema v1 + 双级并行扫描 + 指纹/色彩/排序 + v0.8 两阶段迁移器与对账 | ✅ **已通关**（W6 Schema/DAO + W7 扫描/视觉/DSF-DFF/M3U + W8 迁移器与 3 夹具对账全数通过并提交） |
 | **G6a 后台骨架** | Android 前台服务 + MediaSession 骨架（必须在 G3 前置完成） | ✅ **已通关**（W11 `WindChimePlaybackService` 通知指纹节流 + MediaSession + AudioFocus 压低/恢复 + 拔耳机暂停 + `MainActivity` 双向平台桥接 + ARM64 Release APK 实编通过） |
-| **G3 壳层** | 四屏 + 三态底座 + 播放/队列/曲库/设置只读 + 12 态返回栈 + 最小搜索 | 🟡 **下一站（W12 基础层 → W13 壳层）** |
-| **G4 手感** | 手势矩阵全阈值 + 黑胶 360° 回正 + 双倍胶囊进度条 + 玻璃材质降级 + 3 处触感 | ⬜ 待启动（W14） |
+| **G3 壳层** | 四屏 + 三态底座 + 播放/队列/曲库/设置只读 + 12 态返回栈 + 最小搜索 | ✅ **已通关**（W12 液态玻璃 Theme/光学原子组件/Riverpod 7流 + W13 四屏 `NeverScrollableScrollPhysics` 壳层/三态底座/12 态返回栈/播放/队列/曲库11维+D7搜索+D9多目录/设置+关于小猫彩蛋 + 11/11 Flutter 测试 + ARM64 Release APK 24.4MB 实编通过） |
+| **G4 手感** | 手势矩阵全阈值 + 黑胶 360° 回正 + 双倍胶囊进度条 + 玻璃材质降级 + 3 处触感 | 🟡 **下一站（W14：GLSL 液态水珠着色器 + 3 步交互式手势引导 + G4 全手势物理回归测试）** |
 | **G5 发烧** | DSD 多相 FIR 实时直解（0MB 缓存）+ 10 段 f64 平滑 EQ 引擎 + 采样率协商 | 🟡 Rust 内核与单测已落地（W9–W10），待真机实播与 CPU/频响验收 |
 | **G6 产品壳** | 息屏 2h 0 xrun、通知节流、音频焦点/拔耳机暂停、冷启 <350ms、睡眠定时校验 | ⬜ 待启动 |
 

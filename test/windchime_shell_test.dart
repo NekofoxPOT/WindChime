@@ -1,0 +1,120 @@
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:windchime/app/shell/navigation_state.dart';
+import 'package:windchime/app/state/windchime_state.dart';
+import 'package:windchime/app/theme/windchime_copywriting.dart';
+import 'package:windchime/app/windchime_app.dart';
+
+void main() {
+  group('12-State Hierarchical Back Gesture Stack & Taskbar Modes', () {
+    test('Consumes all nested states strictly top-down and stops only at Page 1 root', () {
+      final container = ProviderContainer();
+      addTearDown(container.dispose);
+
+      final nav = container.read(shellNavigationProvider.notifier);
+
+      // Default landing: Page 1 Player -> single taskbar, root back returns false
+      expect(container.read(shellNavigationProvider).activePage, ShellPageIndex.player);
+      expect(container.read(shellNavigationProvider).taskbarMode, TaskbarMode.single);
+      expect(nav.consumeBack(), isFalse);
+
+      // Build deep stack: Page 3 -> uiAppearance -> blurSlider -> colorPicker -> confirmDialog
+      nav.setPage(ShellPageIndex.settings);
+      expect(container.read(shellNavigationProvider).taskbarMode, TaskbarMode.doubleLayer);
+
+      nav.openSettingsSubPage(SettingsSubPage.uiAppearance);
+      expect(container.read(shellNavigationProvider).taskbarMode, TaskbarMode.hidden);
+
+      nav.openSettingsSubPage(SettingsSubPage.blurSlider);
+      expect(container.read(shellNavigationProvider).taskbarMode, TaskbarMode.hidden);
+
+      nav.openModal(ActiveModalKind.colorPicker);
+      expect(nav.consumeBack(), isTrue); // 1. Closes colorPicker
+      expect(container.read(shellNavigationProvider).activeModal, ActiveModalKind.none);
+
+      expect(nav.consumeBack(), isTrue); // 2. blurSlider -> uiAppearance
+      expect(container.read(shellNavigationProvider).settingsSubPage, SettingsSubPage.uiAppearance);
+
+      expect(nav.consumeBack(), isTrue); // 3. uiAppearance -> settings root (doubleLayer restored!)
+      expect(container.read(shellNavigationProvider).settingsSubPage, SettingsSubPage.root);
+      expect(container.read(shellNavigationProvider).taskbarMode, TaskbarMode.doubleLayer);
+
+      expect(nav.consumeBack(), isTrue); // 4. Settings root -> Page 1 Player
+      expect(container.read(shellNavigationProvider).activePage, ShellPageIndex.player);
+      expect(container.read(shellNavigationProvider).taskbarMode, TaskbarMode.single);
+
+      // Page 2 Library search + nested folder stack
+      nav.setPage(ShellPageIndex.library);
+      nav.selectLibraryTab(LibraryTabId.folders);
+      nav.pushFolderPath('/music', 'music');
+      nav.pushFolderPath('/music/ost', 'ost');
+      nav.setLibrarySearchOpen(true);
+
+      expect(nav.consumeBack(), isTrue); // Closes search
+      expect(container.read(shellNavigationProvider).librarySearchOpen, isFalse);
+
+      expect(nav.consumeBack(), isTrue); // Pops /music/ost -> /music
+      expect(container.read(shellNavigationProvider).libraryDrillDown?.folderStack.length, 1);
+
+      expect(nav.consumeBack(), isTrue); // Pops /music -> root folder list
+      expect(container.read(shellNavigationProvider).libraryDrillDown, isNull);
+
+      expect(nav.consumeBack(), isTrue); // Library root -> Page 1 Player
+      expect(container.read(shellNavigationProvider).activePage, ShellPageIndex.player);
+
+      // Page 1 transient volume capsule
+      nav.setVolumeExpanded(true);
+      expect(nav.consumeBack(), isTrue);
+      expect(container.read(shellNavigationProvider).volumeCapsuleExpanded, isFalse);
+
+      // Page 1 root -> returns false (caller sends app to background)
+      expect(nav.consumeBack(), isFalse);
+    });
+  });
+
+  group('Pure Native 4-Screen Liquid Glass Shell UI', () {
+    testWidgets('Lands on Page 1 Player, blocks content horizontal swipe, and supports About cat easter egg', (tester) async {
+      tester.view.physicalSize = const Size(412, 915);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      await tester.pumpWidget(const WindChimeApp(autoStartEngine: false));
+      await tester.pumpAndSettle();
+
+      // Default landing is Page 1 Player
+      expect(find.text('铃音 WindChime'), findsOneWidget);
+
+      // Red Line #6: horizontal swipe on content area MUST NOT change pages!
+      await tester.drag(find.byType(PageView), const Offset(-260, 0));
+      await tester.pumpAndSettle();
+      expect(find.text('铃音 WindChime'), findsOneWidget);
+
+      // Navigate via bottom Taskbar touchstart strip to Page 3 Settings
+      final navSettingsTarget = find.bySemanticsLabel('设置');
+      expect(navSettingsTarget, findsOneWidget);
+      await tester.tap(navSettingsTarget);
+      await tester.pumpAndSettle();
+
+      expect(find.text('UI 外观设置'), findsOneWidget);
+      expect(find.text('关于铃音'), findsOneWidget);
+
+      // Trigger About Easter Egg (`ヽ(=^･ω･^=)丿` + 4-line ASCII cat)
+      await tester.tap(find.text('关于铃音'));
+      await tester.pumpAndSettle();
+      expect(find.text(WindChimeCopy.asciiCat), findsOneWidget);
+      expect(find.text(WindChimeCopy.pageAboutSlogan), findsOneWidget);
+
+      // Return to Settings root -> menu label stays `ヽ(=^･ω･^=)丿` until leaving Settings!
+      await tester.tap(find.bySemanticsLabel('返回'));
+      await tester.pumpAndSettle();
+      expect(find.text(WindChimeCopy.menuAboutEasterEgg), findsOneWidget);
+
+      // Switch to Page 2 Library -> verify Hi-Res & DSD tabs + D7 search button exist
+      await tester.tap(find.bySemanticsLabel('曲库'));
+      await tester.pumpAndSettle();
+      expect(find.text('所有歌曲'), findsOneWidget);
+      expect(find.bySemanticsLabel('搜索歌曲'), findsOneWidget);
+    });
+  });
+}

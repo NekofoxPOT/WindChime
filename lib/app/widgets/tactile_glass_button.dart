@@ -113,6 +113,7 @@ class _WindChimeTactileButtonState extends State<WindChimeTactileButton> {
 
     if (widget.semanticLabel != null) {
       return Semantics(
+        container: true,
         button: true,
         label: widget.semanticLabel,
         child: interactive,

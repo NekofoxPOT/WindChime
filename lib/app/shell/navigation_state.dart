@@ -1,0 +1,392 @@
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:windchime/app/state/windchime_state.dart';
+
+/// Four horizontal screens (Page 1 Player is the default landing page, doc/03 §1.1).
+abstract final class ShellPageIndex {
+  static const int queue = 0;
+  static const int player = 1;
+  static const int library = 2;
+  static const int settings = 3;
+}
+
+/// Floating Taskbar 3-state machine (doc/03 §1.2).
+enum TaskbarMode {
+  /// Page 1 Player: 50px single-row navigation bar.
+  single,
+
+  /// Page 0 Queue / Page 2 Library / Page 3.0 Settings root: 105px (50 Mini + 5 gap + 50 Nav).
+  doubleLayer,
+
+  /// Settings UI Appearance / Blur Slider / Modals: slid off-screen with 50ms delayed lens.
+  hidden,
+}
+
+/// Page 3 Settings sub-page stack.
+enum SettingsSubPage {
+  root,
+  uiAppearance,
+  blurSlider,
+  audioDiagnostics,
+  folderManager,
+  migration,
+  about,
+}
+
+/// Top-most temporary modal overlay tracked by the 12-state Back Gesture Stack (doc/03 §5).
+enum ActiveModalKind {
+  none,
+  sleepTimer,
+  colorPicker,
+  trackDetail,
+  confirmDialog,
+  libraryMenu,
+  tabEditor,
+}
+
+/// Drill-down level inside Page 2 Library (artist/album/genre/playlist/folder stack).
+@immutable
+class LibraryDrillDown {
+  const LibraryDrillDown({
+    required this.tab,
+    required this.title,
+    this.groupId,
+    this.folderStack = const [],
+  });
+
+  final LibraryTabId tab;
+  final String title;
+  final String? groupId;
+  final List<String> folderStack;
+}
+
+/// Confirm dialog payload displayed in Liquid Glass confirm modal.
+@immutable
+class ConfirmDialogPayload {
+  const ConfirmDialogPayload({
+    required this.title,
+    required this.message,
+    required this.confirmLabel,
+    this.isDestructive = false,
+    required this.onConfirm,
+  });
+
+  final String title;
+  final String message;
+  final String confirmLabel;
+  final bool isDestructive;
+  final VoidCallback onConfirm;
+}
+
+/// Unified shell navigation state driving the 4-screen `PageView`, 3-state Taskbar,
+/// and 12-state Back Gesture consumption stack (doc/03 §5).
+@immutable
+class ShellNavigationState {
+  const ShellNavigationState({
+    this.activePage = ShellPageIndex.player,
+    this.activeLibraryTab = LibraryTabId.all,
+    this.librarySearchOpen = false,
+    this.librarySearchQuery = '',
+    this.libraryDrillDown,
+    this.settingsSubPage = SettingsSubPage.root,
+    this.activeModal = ActiveModalKind.none,
+    this.volumeCapsuleExpanded = false,
+    this.fullscreenScrubActive = false,
+    this.detailTrackId,
+    this.confirmDialog,
+    this.aboutEasterEggTriggered = false,
+    this.queueScrollRequestSeq = 0,
+  });
+
+  final int activePage;
+  final LibraryTabId activeLibraryTab;
+  final bool librarySearchOpen;
+  final String librarySearchQuery;
+  final LibraryDrillDown? libraryDrillDown;
+  final SettingsSubPage settingsSubPage;
+  final ActiveModalKind activeModal;
+  final bool volumeCapsuleExpanded;
+  final bool fullscreenScrubActive;
+  final int? detailTrackId;
+  final ConfirmDialogPayload? confirmDialog;
+  final bool aboutEasterEggTriggered;
+  final int queueScrollRequestSeq;
+
+  /// Computes exact Taskbar visual mode from current page, sub-page, and modals (doc/03 §1.2).
+  TaskbarMode get taskbarMode {
+    if (fullscreenScrubActive) return TaskbarMode.doubleLayer;
+    if (activeModal == ActiveModalKind.sleepTimer ||
+        activeModal == ActiveModalKind.colorPicker ||
+        activeModal == ActiveModalKind.confirmDialog ||
+        activeModal == ActiveModalKind.tabEditor) {
+      return TaskbarMode.hidden;
+    }
+    if (activePage == ShellPageIndex.settings &&
+        (settingsSubPage == SettingsSubPage.uiAppearance ||
+            settingsSubPage == SettingsSubPage.blurSlider)) {
+      return TaskbarMode.hidden;
+    }
+    if (activePage == ShellPageIndex.player) {
+      return TaskbarMode.single;
+    }
+    return TaskbarMode.doubleLayer;
+  }
+
+  /// True when pressing Android Back can be consumed inside the app without backgrounding.
+  bool get canConsumeBack {
+    return fullscreenScrubActive ||
+        activeModal != ActiveModalKind.none ||
+        volumeCapsuleExpanded ||
+        (activePage == ShellPageIndex.settings &&
+            settingsSubPage != SettingsSubPage.root) ||
+        (activePage == ShellPageIndex.library &&
+            (librarySearchOpen || libraryDrillDown != null)) ||
+        activePage != ShellPageIndex.player;
+  }
+
+  ShellNavigationState copyWith({
+    int? activePage,
+    LibraryTabId? activeLibraryTab,
+    bool? librarySearchOpen,
+    String? librarySearchQuery,
+    LibraryDrillDown? libraryDrillDown,
+    bool clearLibraryDrillDown = false,
+    SettingsSubPage? settingsSubPage,
+    ActiveModalKind? activeModal,
+    bool? volumeCapsuleExpanded,
+    bool? fullscreenScrubActive,
+    int? detailTrackId,
+    bool clearDetailTrackId = false,
+    ConfirmDialogPayload? confirmDialog,
+    bool clearConfirmDialog = false,
+    bool? aboutEasterEggTriggered,
+    int? queueScrollRequestSeq,
+  }) {
+    return ShellNavigationState(
+      activePage: activePage ?? this.activePage,
+      activeLibraryTab: activeLibraryTab ?? this.activeLibraryTab,
+      librarySearchOpen: librarySearchOpen ?? this.librarySearchOpen,
+      librarySearchQuery: librarySearchQuery ?? this.librarySearchQuery,
+      libraryDrillDown: clearLibraryDrillDown
+          ? null
+          : (libraryDrillDown ?? this.libraryDrillDown),
+      settingsSubPage: settingsSubPage ?? this.settingsSubPage,
+      activeModal: activeModal ?? this.activeModal,
+      volumeCapsuleExpanded:
+          volumeCapsuleExpanded ?? this.volumeCapsuleExpanded,
+      fullscreenScrubActive:
+          fullscreenScrubActive ?? this.fullscreenScrubActive,
+      detailTrackId: clearDetailTrackId
+          ? null
+          : (detailTrackId ?? this.detailTrackId),
+      confirmDialog: clearConfirmDialog
+          ? null
+          : (confirmDialog ?? this.confirmDialog),
+      aboutEasterEggTriggered:
+          aboutEasterEggTriggered ?? this.aboutEasterEggTriggered,
+      queueScrollRequestSeq:
+          queueScrollRequestSeq ?? this.queueScrollRequestSeq,
+    );
+  }
+}
+
+class ShellNavigationNotifier extends Notifier<ShellNavigationState> {
+  @override
+  ShellNavigationState build() => const ShellNavigationState();
+
+  void setPage(int pageIndex) {
+    final clamped = pageIndex.clamp(0, 3);
+    final leavingSettings =
+        state.activePage == ShellPageIndex.settings &&
+        clamped != ShellPageIndex.settings;
+    state = state.copyWith(
+      activePage: clamped,
+      volumeCapsuleExpanded: false,
+      activeModal: ActiveModalKind.none,
+      clearConfirmDialog: true,
+      // Reset About kaomoji easter egg once user leaves Settings (doc/01 §3.2)
+      aboutEasterEggTriggered: leavingSettings
+          ? false
+          : state.aboutEasterEggTriggered,
+    );
+  }
+
+  /// Jumps from Player title/artist capsule straight to Page 0 Queue centered on active song.
+  void jumpToQueueCentered() {
+    state = state.copyWith(
+      activePage: ShellPageIndex.queue,
+      volumeCapsuleExpanded: false,
+      queueScrollRequestSeq: state.queueScrollRequestSeq + 1,
+    );
+  }
+
+  void selectLibraryTab(LibraryTabId tab) {
+    state = state.copyWith(
+      activeLibraryTab: tab,
+      clearLibraryDrillDown: true,
+      activeModal: ActiveModalKind.none,
+    );
+  }
+
+  void setLibrarySearchOpen(bool open) {
+    state = state.copyWith(
+      librarySearchOpen: open,
+      librarySearchQuery: open ? state.librarySearchQuery : '',
+    );
+  }
+
+  void setLibrarySearchQuery(String query) {
+    state = state.copyWith(librarySearchQuery: query);
+  }
+
+  void pushLibraryGroup(LibraryTabId tab, String groupId, String title) {
+    state = state.copyWith(
+      libraryDrillDown: LibraryDrillDown(
+        tab: tab,
+        title: title,
+        groupId: groupId,
+      ),
+    );
+  }
+
+  void pushFolderPath(String path, String displayName) {
+    final existing = state.libraryDrillDown?.folderStack ?? const <String>[];
+    final nextStack = [...existing, path];
+    state = state.copyWith(
+      libraryDrillDown: LibraryDrillDown(
+        tab: LibraryTabId.folders,
+        title: displayName,
+        folderStack: List<String>.unmodifiable(nextStack),
+      ),
+    );
+  }
+
+  void jumpFolderBreadcrumb(int index) {
+    if (index < 0) {
+      state = state.copyWith(clearLibraryDrillDown: true);
+      return;
+    }
+    final stack = state.libraryDrillDown?.folderStack ?? const <String>[];
+    if (index >= stack.length) return;
+    final trimmed = stack.sublist(0, index + 1);
+    final leaf = trimmed.last.split(RegExp(r'[/\\]')).where((s) => s.isNotEmpty).lastOrNull ?? trimmed.last;
+    state = state.copyWith(
+      libraryDrillDown: LibraryDrillDown(
+        tab: LibraryTabId.folders,
+        title: leaf,
+        folderStack: List<String>.unmodifiable(trimmed),
+      ),
+    );
+  }
+
+  void openSettingsSubPage(SettingsSubPage sub) {
+    state = state.copyWith(
+      settingsSubPage: sub,
+      aboutEasterEggTriggered:
+          sub == SettingsSubPage.about ? true : state.aboutEasterEggTriggered,
+    );
+  }
+
+  void setVolumeExpanded(bool expanded) {
+    state = state.copyWith(volumeCapsuleExpanded: expanded);
+  }
+
+  void setFullscreenScrubActive(bool active) {
+    state = state.copyWith(fullscreenScrubActive: active);
+  }
+
+  void openModal(ActiveModalKind modal) {
+    state = state.copyWith(
+      activeModal: modal,
+      volumeCapsuleExpanded: false,
+    );
+  }
+
+  void openTrackDetail(int trackId) {
+    state = state.copyWith(
+      activeModal: ActiveModalKind.trackDetail,
+      detailTrackId: trackId,
+    );
+  }
+
+  void openConfirmDialog(ConfirmDialogPayload payload) {
+    state = state.copyWith(
+      activeModal: ActiveModalKind.confirmDialog,
+      confirmDialog: payload,
+    );
+  }
+
+  void closeModal() {
+    state = state.copyWith(
+      activeModal: ActiveModalKind.none,
+      clearDetailTrackId: true,
+      clearConfirmDialog: true,
+    );
+  }
+
+  /// 12-State Hierarchical Back Gesture Consumer (doc/03 §5 & AGENTS.md Red Line #6).
+  ///
+  /// Returns `true` if Back was consumed internally; returns `false` ONLY at Page 1 root
+  /// so the host moves WindChime to background without killing playback.
+  bool consumeBack() {
+    // States 1–6: Top-most temporary overlays & expanded transient controls
+    if (state.fullscreenScrubActive) {
+      state = state.copyWith(fullscreenScrubActive: false);
+      return true;
+    }
+    if (state.activeModal == ActiveModalKind.confirmDialog ||
+        state.activeModal == ActiveModalKind.colorPicker ||
+        state.activeModal == ActiveModalKind.sleepTimer ||
+        state.activeModal == ActiveModalKind.trackDetail ||
+        state.activeModal == ActiveModalKind.tabEditor ||
+        state.activeModal == ActiveModalKind.libraryMenu) {
+      closeModal();
+      return true;
+    }
+    if (state.volumeCapsuleExpanded) {
+      state = state.copyWith(volumeCapsuleExpanded: false);
+      return true;
+    }
+
+    // States 7–8: Page 3 Settings sub-page stack (blurSlider -> uiAppearance -> root)
+    if (state.activePage == ShellPageIndex.settings &&
+        state.settingsSubPage != SettingsSubPage.root) {
+      final parent = state.settingsSubPage == SettingsSubPage.blurSlider
+          ? SettingsSubPage.uiAppearance
+          : SettingsSubPage.root;
+      state = state.copyWith(settingsSubPage: parent);
+      return true;
+    }
+
+    // States 9–10: Page 2 Library search & drill-down / folder stack
+    if (state.activePage == ShellPageIndex.library) {
+      if (state.librarySearchOpen) {
+        setLibrarySearchOpen(false);
+        return true;
+      }
+      final drill = state.libraryDrillDown;
+      if (drill != null) {
+        if (drill.tab == LibraryTabId.folders && drill.folderStack.length > 1) {
+          jumpFolderBreadcrumb(drill.folderStack.length - 2);
+        } else {
+          state = state.copyWith(clearLibraryDrillDown: true);
+        }
+        return true;
+      }
+    }
+
+    // State 11: Non-Player root pages (Queue / Library / Settings root) glide back to Page 1 Player
+    if (state.activePage != ShellPageIndex.player) {
+      setPage(ShellPageIndex.player);
+      return true;
+    }
+
+    // State 12: Page 1 Player root — let caller move task to background (never kill playback!)
+    return false;
+  }
+}
+
+final shellNavigationProvider =
+    NotifierProvider<ShellNavigationNotifier, ShellNavigationState>(
+      ShellNavigationNotifier.new,
+    );

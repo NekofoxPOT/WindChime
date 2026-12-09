@@ -721,10 +721,8 @@ class UiPrefsNotifier extends Notifier<UiPrefsState> {
   Future<void> reorderLibraryTabs(int oldIndex, int newIndex) async {
     final next = List<LibraryTabEntry>.of(state.tabs);
     if (oldIndex < 0 || oldIndex >= next.length) return;
-    var target = newIndex;
-    if (target > oldIndex) target -= 1;
-    target = target.clamp(0, next.length - 1);
     final item = next.removeAt(oldIndex);
+    final target = newIndex.clamp(0, next.length);
     next.insert(target, item);
     state = state.copyWith(tabs: List<LibraryTabEntry>.unmodifiable(next));
     await _persistSetting('ui.library_tabs', _encodeTabsConfig(next));
