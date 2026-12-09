@@ -154,7 +154,9 @@ void main() {
 
       // Short tap on Mini-Bar (< 500ms, <= 10px) glides smoothly back to Page 1 Player!
       await tester.tap(find.text('铃音 · 暂未播放'));
-      await tester.pumpAndSettle();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 450));
+      await tester.pump();
       expect(find.text('铃音 WindChime'), findsOneWidget);
     });
 

@@ -185,10 +185,12 @@ void main() {
       await tester.pumpWidget(buildHarness(50.0));
       expect(find.byType(BackdropFilter), findsNothing);
 
-      // Sharp cover (<= 10): after AnimatedTheme settles, secondary BackdropFilters activate
+      // Sharp cover (<= 10): after AnimatedTheme settles, Material A & Borderless activate
+      // local BackdropFilters while Material B Lens (`.taskbar_page_screen`) stays strictly
+      // zero-blur per D13 (`taskbar.css:83-127`) and Material C Recessed stays zero-blur.
       await tester.pumpWidget(buildHarness(8.0));
       await tester.pumpAndSettle();
-      expect(find.byType(BackdropFilter), findsNWidgets(3));
+      expect(find.byType(BackdropFilter), findsNWidgets(2));
     });
 
     testWidgets('Double-capsule progress bar, toggle, and tactile button handle interaction', (tester) async {

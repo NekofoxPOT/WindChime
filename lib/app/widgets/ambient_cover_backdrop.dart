@@ -32,7 +32,7 @@ class WindChimeCoverImage extends StatelessWidget {
   Widget build(BuildContext context) {
     final radius = borderRadius ?? BorderRadius.circular(size * 0.25);
     final path = coverPath;
-    final hasFile = path != null && path.isNotEmpty && File(path).existsSync();
+    final hasFile = path != null && path.isNotEmpty;
     final int decodePx = cacheDimension ?? (size * 2).round().clamp(96, 720);
 
     Widget defaultCd() => Image.asset(
@@ -81,7 +81,10 @@ class WindChimeAmbientBackdrop extends StatelessWidget {
   Widget build(BuildContext context) {
     final sigma = blurIntensity.clamp(0.0, 50.0);
     final path = coverPath;
-    final hasFile = path != null && path.isNotEmpty && File(path).existsSync();
+    final hasFile = path != null && path.isNotEmpty;
+    // When blur > 10, decode at 160px (9x fewer pixels, visually identical under heavy blur);
+    // when sharp (<= 10), decode crisp 480px. Zero synchronous File.existsSync() on UI thread!
+    final int decodeWidth = sigma > 10.0 ? 160 : 480;
 
     Widget defaultBackdrop() => Image.asset(
       kWindChimeDefaultCdAsset,
@@ -89,18 +92,18 @@ class WindChimeAmbientBackdrop extends StatelessWidget {
       fit: BoxFit.cover,
       width: double.infinity,
       height: double.infinity,
-      cacheWidth: 480,
+      cacheWidth: decodeWidth,
       gaplessPlayback: true,
     );
 
     final Widget artwork = hasFile
         ? Image.file(
             File(path),
-            key: ValueKey<String>(path),
+            key: ValueKey<String>('${path}_$decodeWidth'),
             fit: BoxFit.cover,
             width: double.infinity,
             height: double.infinity,
-            cacheWidth: 480,
+            cacheWidth: decodeWidth,
             gaplessPlayback: true,
             errorBuilder: (_, _, _) => defaultBackdrop(),
           )
@@ -114,7 +117,6 @@ class WindChimeAmbientBackdrop extends StatelessWidget {
     );
 
     if (sigma > 0.2) {
-      // Scale CSS blur px -> crisp Impeller Gaussian sigma matching reference `backdrop-filter: blur(50px)`
       final effectiveSigma = sigma * 0.85;
       layer = ImageFiltered(
         imageFilter: ImageFilter.blur(
@@ -126,6 +128,7 @@ class WindChimeAmbientBackdrop extends StatelessWidget {
       );
     }
 
-    return Positioned.fill(child: layer);
+    // RepaintBoundary caches the static blurred backdrop as a GPU texture across 120fps animations!
+    return Positioned.fill(child: RepaintBoundary(child: layer));
   }
 }

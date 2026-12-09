@@ -82,7 +82,55 @@ class EngineBootstrapState {
   }
 }
 
-/// Merged real-time playback snapshot driven by Streams 1, 2, 3 with strict
+/// Lightweight 5Hz playback progress state isolated from `playbackProvider` so
+/// 200ms position ticks ONLY repaint progress bars and never trigger full-screen rebuilds.
+@immutable
+class PlaybackPositionState {
+  const PlaybackPositionState({
+    required this.generationId,
+    this.positionMs = 0,
+    this.durationMs = 0,
+    this.isScrubbing = false,
+  });
+
+  factory PlaybackPositionState.initial() =>
+      PlaybackPositionState(generationId: BigInt.zero);
+
+  final BigInt generationId;
+  final int positionMs;
+  final int durationMs;
+  final bool isScrubbing;
+
+  double get ratio =>
+      durationMs > 0 ? (positionMs / durationMs).clamp(0.0, 1.0) : 0.0;
+
+  PlaybackPositionState copyWith({
+    BigInt? generationId,
+    int? positionMs,
+    int? durationMs,
+    bool? isScrubbing,
+  }) {
+    return PlaybackPositionState(
+      generationId: generationId ?? this.generationId,
+      positionMs: positionMs ?? this.positionMs,
+      durationMs: durationMs ?? this.durationMs,
+      isScrubbing: isScrubbing ?? this.isScrubbing,
+    );
+  }
+}
+
+/// Strips the final file extension matching original `extract_filename.cpp` (`meta[0][0]`).
+String stripAudioExtension(String fileName) {
+  final slash = fileName.lastIndexOf(RegExp(r'[/\\]'));
+  final base = slash >= 0 ? fileName.substring(slash + 1) : fileName;
+  final dot = base.lastIndexOf('.');
+  if (dot > 0) {
+    return base.substring(0, dot);
+  }
+  return base;
+}
+
+/// Merged real-time playback snapshot driven by Streams 1 & 2 with strict
 /// `generation_id` stale-packet filtering (doc/06 B8 & doc/09).
 @immutable
 class PlaybackViewState {
@@ -118,6 +166,15 @@ class PlaybackViewState {
   bool get isPlaying => status == PlaybackStatusDto.playing;
   // Default `CD.png` backdrop has high pearl luminance (L > 128), so idle defaults to light cover!
   bool get isLightCover => coverPalette?.isLight ?? true;
+
+  /// Mini-bar display title matching original `taskbar/js/update.js:15` (`meta[0][0]`):
+  /// filename without extension (typically `Artist - Title`), fallback `'未知歌曲'`.
+  String get miniBarDisplayTitle {
+    final t = track;
+    if (t == null) return '未知歌曲';
+    final stem = stripAudioExtension(t.fileName).trim();
+    return stem.isNotEmpty ? stem : t.title;
+  }
 
   /// Best high-res cover path for Page 1 vinyl & ambient backdrop.
   String? get activeMediumCoverPath =>
@@ -397,6 +454,7 @@ class PlaybackNotifier extends Notifier<PlaybackViewState> {
   void applyPosition(PositionEvent ev) {
     if (state.isScrubbing) return;
     if (ev.generationId < state.generationId) return;
+    ref.read(playbackPositionProvider.notifier).applyPosition(ev);
     state = state.copyWith(
       generationId: ev.generationId,
       positionMs: ev.positionMs.toInt(),
@@ -407,6 +465,9 @@ class PlaybackNotifier extends Notifier<PlaybackViewState> {
   }
 
   void setScrubbing(bool scrubbing, {int? previewPositionMs}) {
+    ref
+        .read(playbackPositionProvider.notifier)
+        .setScrubbing(scrubbing, previewPositionMs: previewPositionMs);
     state = state.copyWith(
       isScrubbing: scrubbing,
       positionMs: previewPositionMs ?? state.positionMs,
@@ -421,9 +482,74 @@ class PlaybackNotifier extends Notifier<PlaybackViewState> {
 final playbackProvider =
     NotifierProvider<PlaybackNotifier, PlaybackViewState>(PlaybackNotifier.new);
 
+class PlaybackPositionNotifier extends Notifier<PlaybackPositionState> {
+  @override
+  PlaybackPositionState build() => PlaybackPositionState.initial();
+
+  void applyPosition(PositionEvent ev) {
+    if (state.isScrubbing) return;
+    if (ev.generationId < state.generationId) return;
+    final nextPos = ev.positionMs.toInt();
+    final nextDur = ev.durationMs.toInt() > 0
+        ? ev.durationMs.toInt()
+        : state.durationMs;
+    if (nextPos == state.positionMs &&
+        nextDur == state.durationMs &&
+        ev.generationId == state.generationId) {
+      return;
+    }
+    state = state.copyWith(
+      generationId: ev.generationId,
+      positionMs: nextPos,
+      durationMs: nextDur,
+    );
+  }
+
+  void applyTrackChanged({
+    required BigInt generationId,
+    required int durationMs,
+    required bool clearTrack,
+  }) {
+    if (generationId < state.generationId) return;
+    state = state.copyWith(
+      generationId: generationId,
+      positionMs: 0,
+      durationMs: clearTrack ? 0 : (durationMs > 0 ? durationMs : state.durationMs),
+      isScrubbing: false,
+    );
+  }
+
+  void setScrubbing(bool scrubbing, {int? previewPositionMs}) {
+    state = state.copyWith(
+      isScrubbing: scrubbing,
+      positionMs: previewPositionMs ?? state.positionMs,
+    );
+  }
+}
+
+final playbackPositionProvider =
+    NotifierProvider<PlaybackPositionNotifier, PlaybackPositionState>(
+      PlaybackPositionNotifier.new,
+    );
+
 class QueueNotifier extends Notifier<QueueViewState> {
   @override
   QueueViewState build() => QueueViewState.initial();
+
+  /// Syncs `currentIndex` immediately when `NowPlayingEvent` arrives from next/prev/gapless
+  /// without waiting for a full queue snapshot rebuild.
+  void syncCurrentIndex(int? currentIndex, BigInt generationId) {
+    if (generationId < state.generationId) return;
+    if (state.currentIndex == currentIndex &&
+        state.generationId == generationId) {
+      return;
+    }
+    state = QueueViewState(
+      items: state.items,
+      currentIndex: currentIndex,
+      generationId: generationId,
+    );
+  }
 
   void applyQueueEvent(QueueEvent ev) {
     ev.when(
@@ -887,6 +1013,16 @@ class WindChimeEngineController {
     _subs.add(
       rust_streams.streamNowPlaying().listen((ev) {
         _ref.read(playbackProvider.notifier).applyNowPlaying(ev);
+        _ref
+            .read(playbackPositionProvider.notifier)
+            .applyTrackChanged(
+              generationId: ev.generationId,
+              durationMs: ev.track?.durationMs.toInt() ?? 0,
+              clearTrack: ev.track == null,
+            );
+        _ref
+            .read(queueProvider.notifier)
+            .syncCurrentIndex(ev.queueIndex, ev.generationId);
         _syncAndroidNotification(reason: 'track');
         _refreshDiagnostics();
       }),
@@ -894,8 +1030,9 @@ class WindChimeEngineController {
 
     _subs.add(
       rust_streams.streamPosition().listen((ev) {
-        // NEVER trigger Android notification update on 200ms position ticks! (doc/06 P1)
-        _ref.read(playbackProvider.notifier).applyPosition(ev);
+        // Isolated 5Hz progress stream: NEVER rebuilds root shell/pages and NEVER
+        // triggers Android notification rebuilds! (doc/06 P1 & W16 120fps rule)
+        _ref.read(playbackPositionProvider.notifier).applyPosition(ev);
       }),
     );
 
@@ -936,7 +1073,7 @@ class WindChimeEngineController {
   Future<void> seekAndSync(int positionMs) async {
     final clamped = positionMs < 0 ? 0 : positionMs;
     _ref
-        .read(playbackProvider.notifier)
+        .read(playbackPositionProvider.notifier)
         .setScrubbing(false, previewPositionMs: clamped);
     await rust_pb.seekTo(positionMs: BigInt.from(clamped));
     await _syncAndroidNotification(reason: 'seek');
@@ -955,6 +1092,7 @@ class WindChimeEngineController {
 
   Future<void> _syncAndroidNotification({required String reason}) async {
     final pb = _ref.read(playbackProvider);
+    final pos = _ref.read(playbackPositionProvider);
     final track = pb.track;
     if (track == null && reason != 'stop') return;
     await WindChimePlatformBridge.instance.syncMediaState(
@@ -963,8 +1101,8 @@ class WindChimeEngineController {
       artist: track?.artistDisplay ?? '',
       album: track?.albumName ?? '',
       coverPath: pb.activeMediumCoverPath ?? '',
-      durationMs: pb.durationMs,
-      positionMs: pb.positionMs,
+      durationMs: pos.durationMs > 0 ? pos.durationMs : pb.durationMs,
+      positionMs: pos.positionMs,
       isPlaying: pb.isPlaying,
       isFavorite: pb.isFavorite,
       reason: reason,

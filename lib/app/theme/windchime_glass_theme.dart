@@ -90,18 +90,10 @@ class WindChimeGlassTheme extends ThemeExtension<WindChimeGlassTheme> {
   final Color recessedTrackColor;
   final Color warningColor;
 
-  /// Soft dusty-sakura accent for small text/specs/CTAs on bright covers (`L > 128`)
-  /// keeping legible contrast without turning pastel `#F4C6CE` into harsh red.
-  /// Icons, hearts, progress bars, and toggles continue to use pure `accentColor`.
-  Color get readableAccentColor {
-    if (!isLightCover) return accentColor;
-    if (accentColor.computeLuminance() <= 0.48) return accentColor;
-    final hsl = HSLColor.fromColor(accentColor);
-    return hsl
-        .withSaturation((hsl.saturation * 0.72).clamp(0.32, 0.54))
-        .withLightness(0.55)
-        .toColor();
-  }
+  /// Unified global highlight accent color (D13): matches original `glass_ui` where
+  /// Queue current track, Taskbar active icon, progress bar, favorite heart, active tab,
+  /// and toggles all share the exact same pure `active_color` (`#F4C6CE` default).
+  Color get readableAccentColor => accentColor;
 
   /// Material D adaptive frosted glass rule (doc/02 §2.2):
   /// When background blur drops to <= 10px, album artwork details sharpen, so regular

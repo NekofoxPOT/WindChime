@@ -56,22 +56,24 @@ class WindChimeGlassContainer extends StatelessWidget {
   Widget build(BuildContext context) {
     final glass = WindChimeGlassTheme.of(context);
     final enableBlur =
-        forceBackdropBlur ||
-        (material != WindChimeGlassMaterial.recessed &&
-            glass.useSecondaryBackdropBlur);
+        material != WindChimeGlassMaterial.lens &&
+        (forceBackdropBlur ||
+            (material != WindChimeGlassMaterial.recessed &&
+                glass.useSecondaryBackdropBlur));
 
     final List<BoxShadow> outerShadows = switch (material) {
       WindChimeGlassMaterial.lens => const [
+        // Exact `.taskbar_page_screen` outer shadows (`taskbar.css:101-102`) with `BlurStyle.outer`
         BoxShadow(
-          color: Color.fromRGBO(0, 0, 0, 0.18),
+          color: Color.fromRGBO(0, 0, 0, 0.15),
           offset: Offset(0, 4),
-          blurRadius: 12,
+          blurRadius: 16,
           blurStyle: BlurStyle.outer,
         ),
         BoxShadow(
-          color: Color.fromRGBO(0, 0, 0, 0.08),
+          color: Color.fromRGBO(0, 0, 0, 0.10),
           offset: Offset(0, 2),
-          blurRadius: 6,
+          blurRadius: 8,
           blurStyle: BlurStyle.outer,
         ),
       ],
@@ -94,13 +96,11 @@ class WindChimeGlassContainer extends StatelessWidget {
         padding: padding,
         decoration: BoxDecoration(
           borderRadius: borderRadius,
+          // D13: `.taskbar_page_screen` (lens) has ZERO milky fill — 100% transparent interior!
           color: surfaceTint ??
-              switch (material) {
-                WindChimeGlassMaterial.recessed => glass.recessedTrackColor,
-                WindChimeGlassMaterial.lens =>
-                  const Color.fromRGBO(255, 255, 255, 0.16),
-                _ => Colors.transparent,
-              },
+              (material == WindChimeGlassMaterial.recessed
+                  ? glass.recessedTrackColor
+                  : Colors.transparent),
         ),
         child: child,
       ),
@@ -134,8 +134,10 @@ class WindChimeGlassContainer extends StatelessWidget {
   }
 }
 
-/// Paints exact CSS-equivalent `inset` optical shadows, skylight highlight, bottom dark refraction,
-/// volumetric lens glow, and crisp 1px ice-white rim using clipped even-odd inverted paths.
+/// GPU-native optical glass painter replicating CSS `.box_color` / `.taskbar_page_screen`
+/// inner glow, skylight highlight, bottom refraction, and crisp 1px ice-white rim using
+/// analytic clipped strokes & directional gradients — ZERO offscreen `MaskFilter.blur` passes
+/// for cards/buttons so scrolling and 120fps animations stay rock-solid!
 class _GlassOpticalPainter extends CustomPainter {
   const _GlassOpticalPainter({
     required this.material,
@@ -158,125 +160,63 @@ class _GlassOpticalPainter extends CustomPainter {
 
     switch (material) {
       case WindChimeGlassMaterial.standard:
-        // Calibrated to CSS `.box_color`:
-        // inset 0 1px 2px rgba(255,255,255,0.8), inset 0 -1px 2px rgba(0,0,0,0.1),
-        // inset 0 0 15px rgba(255,255,255,0.3), border 1px rgba(255,255,255,0.3)
-        _paintInsetShadow(
+        // Exact CSS `.box_color` analytic glow + bevel (0 offscreen render targets!):
+        // inset 0 0 15px white 0.30 + inset 0 1px 2px white 0.80 + inset 0 -1px 2px black 0.10
+        _paintAnalyticInnerGlow(canvas, rrect, intensity: 1.0);
+        _paintDirectionalBevel(
           canvas,
           rect,
           rrect,
-          offset: Offset.zero,
-          blurSigma: 5.5,
-          color: const Color.fromRGBO(255, 255, 255, 0.24),
-        );
-        _paintInsetShadow(
-          canvas,
-          rect,
-          rrect,
-          offset: const Offset(0, 1),
-          blurSigma: 0.9,
-          color: const Color.fromRGBO(255, 255, 255, 0.72),
-        );
-        _paintInsetShadow(
-          canvas,
-          rect,
-          rrect,
-          offset: const Offset(0, -1),
-          blurSigma: 0.9,
-          color: const Color.fromRGBO(0, 0, 0, 0.08),
+          topColor: const Color.fromRGBO(255, 255, 255, 0.78),
+          bottomColor: const Color.fromRGBO(0, 0, 0, 0.10),
         );
         _paintBorder(canvas, rrect, borderColor, 1.0);
         break;
 
       case WindChimeGlassMaterial.borderlessGlow:
-        _paintInsetShadow(
+        _paintAnalyticInnerGlow(canvas, rrect, intensity: 0.92);
+        _paintDirectionalBevel(
           canvas,
           rect,
           rrect,
-          offset: Offset.zero,
-          blurSigma: 5.5,
-          color: const Color.fromRGBO(255, 255, 255, 0.22),
-        );
-        _paintInsetShadow(
-          canvas,
-          rect,
-          rrect,
-          offset: const Offset(0, 1),
-          blurSigma: 0.9,
-          color: const Color.fromRGBO(255, 255, 255, 0.65),
-        );
-        _paintInsetShadow(
-          canvas,
-          rect,
-          rrect,
-          offset: const Offset(0, -1),
-          blurSigma: 0.9,
-          color: const Color.fromRGBO(0, 0, 0, 0.07),
+          topColor: const Color.fromRGBO(255, 255, 255, 0.72),
+          bottomColor: const Color.fromRGBO(0, 0, 0, 0.08),
         );
         break;
 
       case WindChimeGlassMaterial.lens:
-        // Calibrated to CSS `.taskbar_page_screen`:
-        // inset 0px 0px 10px 5px rgba(255,255,255,0.6), 0px 5px 10px rgba(0,0,0,0.2)
-        _paintInsetShadow(
+        // Exact CSS `.taskbar_page_screen` 9-layer transparent water-drop lens (`taskbar.css:99-111`):
+        // Crystal-clear transparent center with luminous white rim glow & top/bottom refraction!
+        _paintLensInnerGlow(canvas, rrect);
+        _paintDirectionalBevel(
           canvas,
           rect,
           rrect,
-          offset: Offset.zero,
-          blurSigma: 7.5,
-          color: const Color.fromRGBO(255, 255, 255, 0.56),
+          topColor: const Color.fromRGBO(255, 255, 255, 0.92),
+          bottomColor: const Color.fromRGBO(0, 0, 0, 0.14),
+          topStroke: 2.6,
+          bottomStroke: 2.2,
         );
-        _paintInsetShadow(
-          canvas,
-          rect,
-          rrect,
-          offset: Offset.zero,
-          blurSigma: 3.5,
-          color: const Color.fromRGBO(255, 255, 255, 0.34),
-        );
-        _paintInsetShadow(
-          canvas,
-          rect,
-          rrect,
-          offset: const Offset(0, 1.5),
-          blurSigma: 1.4,
-          color: const Color.fromRGBO(255, 255, 255, 0.90),
-        );
-        _paintInsetShadow(
-          canvas,
-          rect,
-          rrect,
-          offset: const Offset(0, -1.2),
-          blurSigma: 1.2,
-          color: const Color.fromRGBO(0, 0, 0, 0.08),
-        );
-        // Inner 1px glossy lip + outer 1px lens border
+        // Inner 1px glossy lip (`inset 0 0 0 1px rgba(255,255,255,0.2)`) + outer 1px lens border
         _paintBorder(
           canvas,
           rrect.deflate(1.0),
-          const Color.fromRGBO(255, 255, 255, 0.38),
+          const Color.fromRGBO(255, 255, 255, 0.24),
           1.0,
         );
         _paintBorder(canvas, rrect, borderColor, 1.0);
         break;
 
       case WindChimeGlassMaterial.recessed:
-        // Inverted top-dark / bottom-light recessed physical trough (doc/02 §2.2 Material C)
-        _paintInsetShadow(
+        // Inverted top-dark / bottom-light recessed physical trough (`files_detail..css:178-181`)
+        _paintDirectionalBevel(
           canvas,
           rect,
           rrect,
-          offset: const Offset(0, 1.5),
-          blurSigma: 2.0,
-          color: const Color.fromRGBO(0, 0, 0, 0.16),
-        );
-        _paintInsetShadow(
-          canvas,
-          rect,
-          rrect,
-          offset: const Offset(0, -1),
-          blurSigma: 0.8,
-          color: const Color.fromRGBO(255, 255, 255, 0.14),
+          topColor: const Color.fromRGBO(0, 0, 0, 0.16),
+          bottomColor: const Color.fromRGBO(255, 255, 255, 0.16),
+          topStroke: 2.4,
+          bottomStroke: 1.6,
         );
         _paintBorder(canvas, rrect, borderColor, 1.0);
         break;
@@ -285,28 +225,78 @@ class _GlassOpticalPainter extends CustomPainter {
     canvas.restore();
   }
 
-  void _paintInsetShadow(
+  /// Smooth concentric clipped inner glow approximating `inset 0 0 15px rgba(255,255,255,0.30)`
+  /// with zero `MaskFilter.blur` offscreen allocation.
+  void _paintAnalyticInnerGlow(
+    Canvas canvas,
+    RRect rrect, {
+    required double intensity,
+  }) {
+    final paint = Paint()..style = PaintingStyle.stroke;
+    // Because stroke is centered on rrect edge and clipped inside rrect, visible inset width = strokeWidth / 2
+    const rings = <(double, double)>[
+      (20.0, 0.032),
+      (13.0, 0.045),
+      (7.0, 0.068),
+      (3.0, 0.105),
+    ];
+    for (final (w, a) in rings) {
+      paint
+        ..strokeWidth = w
+        ..color = Color.fromRGBO(255, 255, 255, (a * intensity).clamp(0.0, 1.0));
+      canvas.drawRRect(rrect, paint);
+    }
+  }
+
+  /// Luminous convex water-drop inner halo matching `.taskbar_page_screen`:
+  /// `inset 0 0 30px white 0.25` + `inset 0 0 15px white 0.15`, keeping the very center crystal clear!
+  void _paintLensInnerGlow(Canvas canvas, RRect rrect) {
+    final paint = Paint()..style = PaintingStyle.stroke;
+    const rings = <(double, double)>[
+      (32.0, 0.035),
+      (22.0, 0.055),
+      (14.0, 0.085),
+      (8.0, 0.125),
+      (3.5, 0.19),
+    ];
+    for (final (w, a) in rings) {
+      paint
+        ..strokeWidth = w
+        ..color = Color.fromRGBO(255, 255, 255, a);
+      canvas.drawRRect(rrect, paint);
+    }
+  }
+
+  void _paintDirectionalBevel(
     Canvas canvas,
     Rect rect,
     RRect rrect, {
-    required Offset offset,
-    required double blurSigma,
-    required Color color,
+    required Color topColor,
+    required Color bottomColor,
+    double topStroke = 2.0,
+    double bottomStroke = 1.8,
   }) {
-    final inflate = (blurSigma * 3.0) + 12.0;
-    final outerRect = rect.inflate(inflate);
-    final shiftedInner = rrect.shift(offset);
+    final topPaint = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = topStroke
+      ..shader = LinearGradient(
+        begin: Alignment.topCenter,
+        end: Alignment.bottomCenter,
+        colors: [topColor, topColor.withValues(alpha: 0.0)],
+        stops: const [0.0, 0.34],
+      ).createShader(rect);
+    canvas.drawRRect(rrect.shift(const Offset(0, 0.9)), topPaint);
 
-    final path = Path()
-      ..fillType = PathFillType.evenOdd
-      ..addRect(outerRect)
-      ..addRRect(shiftedInner);
-
-    final paint = Paint()
-      ..color = color
-      ..maskFilter = MaskFilter.blur(BlurStyle.normal, blurSigma);
-
-    canvas.drawPath(path, paint);
+    final bottomPaint = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = bottomStroke
+      ..shader = LinearGradient(
+        begin: Alignment.bottomCenter,
+        end: Alignment.topCenter,
+        colors: [bottomColor, bottomColor.withValues(alpha: 0.0)],
+        stops: const [0.0, 0.34],
+      ).createShader(rect);
+    canvas.drawRRect(rrect.shift(const Offset(0, -0.9)), bottomPaint);
   }
 
   void _paintBorder(Canvas canvas, RRect rrect, Color color, double width) {

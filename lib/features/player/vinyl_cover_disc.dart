@@ -6,21 +6,26 @@ import 'package:windchime/app/theme/windchime_glass_theme.dart';
 import 'package:windchime/app/theme/windchime_motion.dart';
 import 'package:windchime/app/widgets/ambient_cover_backdrop.dart';
 
-/// Signature WindChime Vinyl Album Disc implementing exact `doc/02 §3.3 #2` physics:
+/// 120fps Zero-Rebuild WindChime Vinyl Album Disc implementing exact `glass_ui` physics:
 ///
-/// - Playing: morphs smoothly into a 100% circular vinyl record (`300ms`) and rotates
-///   continuously at `22.5°/s` (16s per revolution) using unbounded cumulative angle.
-/// - Paused: NEVER squares while tilted! Immediately computes nearest `360°` upright angle,
-///   decelerates cleanly (`Curves.fastOutSlowIn`, `<= 1.0s`), and ONLY after returning to
-///   upright `0°` morphs corners back to `restingRadiusFraction` (`5%` main / `25%` mini).
-/// - Resuming mid-snap immediately cancels snap-back and resumes spinning with zero glitch
-///   (permanently eliminating legacy `setTimeout` race bug `doc/06` B3).
+/// - Uses `ValueNotifier<double>` + `RepaintBoundary` + cached `child` so continuous
+///   rotation is a pure GPU matrix transform (0 widget rebuilds per frame!).
+/// - Playing: morphs smoothly into 100% circle (`300ms ease`) and rotates at `22.5°/s`.
+/// - Paused: computes nearest `360°` upright angle, decelerates cleanly (`Curves.fastOutSlowIn`,
+///   `<= 1.0s`), and ONLY after reaching `0° mod 360°` morphs corners back to `restingRadiusFraction`.
+/// - Track switch while playing (`trackKey` changes): **短暂回正特性** — stays 100% circular
+///   (never squares!), smoothly snaps upright to nearest `360°` (`<= 1.0s`), then seamlessly
+///   resumes spinning from upright!
+/// - `active`: when `false` (e.g. hidden Mini-bar vinyl on Page 1), pauses the `Ticker` so
+///   zero background vsync frames are wasted.
 class WindChimeVinylDisc extends StatefulWidget {
   const WindChimeVinylDisc({
     super.key,
     required this.coverPath,
     required this.size,
     required this.isPlaying,
+    this.trackKey,
+    this.active = true,
     this.restingRadiusFraction = 0.05,
     this.showShadow = true,
   });
@@ -28,6 +33,13 @@ class WindChimeVinylDisc extends StatefulWidget {
   final String? coverPath;
   final double size;
   final bool isPlaying;
+
+  /// Identifier of the current track (e.g. `track.id`). Changing this while `isPlaying`
+  /// triggers the signature circular brief upright snap-back (`切歌短暂回正特性`).
+  final Object? trackKey;
+
+  /// Set `false` when hidden off-screen so the rotation Ticker stops consuming frames.
+  final bool active;
   final double restingRadiusFraction;
   final bool showShadow;
 
@@ -40,11 +52,15 @@ class _WindChimeVinylDiscState extends State<WindChimeVinylDisc>
   late final Ticker _spinTicker;
   late final AnimationController _snapController;
   late final AnimationController _shapeController;
+  final ValueNotifier<double> _angleDegNotifier = ValueNotifier<double>(0.0);
 
   Duration _lastTick = Duration.zero;
-  double _angleDeg = 0.0;
   double _snapStartDeg = 0.0;
   double _snapTargetDeg = 0.0;
+  bool _isTrackSwitchSnap = false;
+
+  double get _angleDeg => _angleDegNotifier.value;
+  set _angleDeg(double v) => _angleDegNotifier.value = v;
 
   @override
   void initState() {
@@ -59,7 +75,7 @@ class _WindChimeVinylDiscState extends State<WindChimeVinylDisc>
       value: widget.isPlaying ? 1.0 : 0.0,
     );
 
-    if (widget.isPlaying) {
+    if (widget.isPlaying && widget.active) {
       _startSpinning();
     }
   }
@@ -67,19 +83,43 @@ class _WindChimeVinylDiscState extends State<WindChimeVinylDisc>
   @override
   void didUpdateWidget(covariant WindChimeVinylDisc oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.isPlaying != widget.isPlaying) {
+
+    if (oldWidget.active != widget.active) {
+      if (!widget.active) {
+        if (_spinTicker.isActive) _spinTicker.stop();
+        _snapController.stop();
+        _isTrackSwitchSnap = false;
+        return;
+      } else if (widget.isPlaying) {
+        _startSpinning();
+        return;
+      }
+    }
+
+    if (!widget.active) return;
+
+    final bool playingChanged = oldWidget.isPlaying != widget.isPlaying;
+    final bool trackChanged =
+        widget.trackKey != null &&
+        oldWidget.trackKey != null &&
+        oldWidget.trackKey != widget.trackKey;
+
+    if (playingChanged) {
       if (widget.isPlaying) {
         _startSpinning();
       } else {
-        _beginSnapBackThenSquare();
+        _beginSnapBack(forTrackSwitch: false);
       }
+    } else if (trackChanged && widget.isPlaying) {
+      // Exact original `glass_ui` track-switch upright snap while staying 100% circular!
+      _beginSnapBack(forTrackSwitch: true);
     }
   }
 
   void _startSpinning() {
-    // Cancel any in-flight snap-back without resetting current angle (zero jump!)
+    _isTrackSwitchSnap = false;
     _snapController.stop();
-    // Exact CSS `meta_img.css:44`: `transition: border-radius 0.3s ease` (smooth, zero clamp-stall!)
+    // Exact CSS `meta_img.css:44`: `transition: border-radius 0.3s ease`
     _shapeController.animateTo(1.0, curve: Curves.ease);
     if (!_spinTicker.isActive) {
       _lastTick = Duration.zero;
@@ -87,16 +127,28 @@ class _WindChimeVinylDiscState extends State<WindChimeVinylDisc>
     }
   }
 
-  void _beginSnapBackThenSquare() {
+  void _beginSnapBack({required bool forTrackSwitch}) {
     if (_spinTicker.isActive) {
       _spinTicker.stop();
     }
+    _isTrackSwitchSnap = forTrackSwitch;
+    if (forTrackSwitch) {
+      // Stay circular throughout track-switch brief upright snap!
+      _shapeController.animateTo(1.0, curve: Curves.ease);
+    }
+
     final snap = WindChimeMotion.computeVinylSnapBack(_angleDeg);
     if ((snap.snapAngleDeg - _angleDeg).abs() < 0.2) {
       _angleDeg = snap.snapAngleDeg;
-      _shapeController.animateTo(0.0, curve: Curves.ease);
+      if (forTrackSwitch && widget.isPlaying && widget.active) {
+        _isTrackSwitchSnap = false;
+        _startSpinning();
+      } else if (!widget.isPlaying) {
+        _shapeController.animateTo(0.0, curve: Curves.ease);
+      }
       return;
     }
+
     _snapStartDeg = _angleDeg;
     _snapTargetDeg = snap.snapAngleDeg;
     _snapController
@@ -113,23 +165,29 @@ class _WindChimeVinylDiscState extends State<WindChimeVinylDisc>
     final dtSec = (elapsed - _lastTick).inMicroseconds / 1_000_000.0;
     _lastTick = elapsed;
     if (dtSec > 0 && dtSec < 0.25) {
-      setState(() {
-        _angleDeg += dtSec * WindChimeMotion.vinylDegreesPerSecond;
-      });
+      _angleDeg = _angleDeg + dtSec * WindChimeMotion.vinylDegreesPerSecond;
     }
   }
 
   void _onSnapTick() {
     final t = WindChimeMotion.gracefulSnap.transform(_snapController.value);
-    setState(() {
-      _angleDeg = _snapStartDeg + (_snapTargetDeg - _snapStartDeg) * t;
-    });
+    _angleDeg = _snapStartDeg + (_snapTargetDeg - _snapStartDeg) * t;
   }
 
   void _onSnapStatus(AnimationStatus status) {
-    if (status == AnimationStatus.completed && !widget.isPlaying) {
-      _angleDeg = _snapTargetDeg;
-      // Only morph back from circle -> rounded square AFTER upright 360° alignment completes!
+    if (status != AnimationStatus.completed) return;
+    _angleDeg = _snapTargetDeg;
+    if (_isTrackSwitchSnap) {
+      _isTrackSwitchSnap = false;
+      if (widget.isPlaying && widget.active) {
+        _startSpinning();
+      } else if (!widget.isPlaying) {
+        _shapeController.animateTo(0.0, curve: Curves.ease);
+      }
+      return;
+    }
+    if (!widget.isPlaying) {
+      // Only morph circle -> rounded square AFTER upright 360° alignment completes!
       _shapeController.animateTo(0.0, curve: Curves.ease);
     }
   }
@@ -139,15 +197,16 @@ class _WindChimeVinylDiscState extends State<WindChimeVinylDisc>
     _spinTicker.dispose();
     _snapController.dispose();
     _shapeController.dispose();
+    _angleDegNotifier.dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
-    final angleRad = _angleDeg * math.pi / 180.0;
-    return AnimatedBuilder(
+    // Cache cover image subtree across 120fps angle ticks; rebuild only on shape/cover/size change!
+    final Widget discBody = AnimatedBuilder(
       animation: _shapeController,
-      builder: (context, child) {
+      builder: (context, _) {
         final circleT = _shapeController.value.clamp(0.0, 1.0);
         final restRadius = widget.size * widget.restingRadiusFraction;
         final fullCircleRadius = widget.size * 0.5;
@@ -155,32 +214,37 @@ class _WindChimeVinylDiscState extends State<WindChimeVinylDisc>
             restRadius + (fullCircleRadius - restRadius) * circleT;
         final borderRadius = BorderRadius.circular(currentRadius);
 
-        return Transform.rotate(
-          angle: angleRad,
-          child: Container(
-            width: widget.size,
-            height: widget.size,
-            decoration: BoxDecoration(
-              borderRadius: borderRadius,
-              boxShadow: widget.showShadow
-                  ? const [
-                      BoxShadow(
-                        color: Color.fromRGBO(71, 71, 71, 0.20),
-                        offset: Offset(0, 6),
-                        blurRadius: 16,
-                      ),
-                    ]
-                  : WindChimeGlassTheme.coverThumbShadows,
-            ),
-            child: WindChimeCoverImage(
-              coverPath: widget.coverPath,
-              size: widget.size,
-              borderRadius: borderRadius,
-              cacheDimension: widget.size > 140 ? 720 : 128,
-            ),
+        return Container(
+          width: widget.size,
+          height: widget.size,
+          decoration: BoxDecoration(
+            borderRadius: borderRadius,
+            // Exact CSS `meta_img.css:42`: `box-shadow: 0 4px 8px rgba(71, 71, 71, 0.2)`
+            boxShadow: widget.showShadow
+                ? WindChimeGlassTheme.coverThumbShadows
+                : WindChimeGlassTheme.coverThumbShadows,
+          ),
+          child: WindChimeCoverImage(
+            coverPath: widget.coverPath,
+            size: widget.size,
+            borderRadius: borderRadius,
+            cacheDimension: widget.size > 140 ? 720 : 128,
           ),
         );
       },
+    );
+
+    return RepaintBoundary(
+      child: ValueListenableBuilder<double>(
+        valueListenable: _angleDegNotifier,
+        child: discBody,
+        builder: (context, angleDeg, child) {
+          return Transform.rotate(
+            angle: angleDeg * math.pi / 180.0,
+            child: child,
+          );
+        },
+      ),
     );
   }
 }

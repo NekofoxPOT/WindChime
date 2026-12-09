@@ -82,11 +82,8 @@ class _WindChimeMainShellPageState
 
   @override
   Widget build(BuildContext context) {
-    final nav = ref.watch(shellNavigationProvider);
-    final pb = ref.watch(playbackProvider);
-    final prefs = ref.watch(uiPrefsProvider);
-    final toast = ref.watch(toastProvider);
-    final glass = WindChimeGlassTheme.of(context);
+    // Strictly select only discrete non-5Hz slices so 200ms progress ticks NEVER rebuild shell!
+    final isLightCover = WindChimeGlassTheme.of(context).isLightCover;
 
     // Sync PageController reactively whenever activePage changes
     ref.listen<int>(
@@ -95,7 +92,7 @@ class _WindChimeMainShellPageState
     );
 
     // Dynamic status bar icon brightness matching cover luminance (`L > 128` -> dark icons)
-    final overlayStyle = glass.isLightCover
+    final overlayStyle = isLightCover
         ? SystemUiOverlayStyle.dark.copyWith(
             statusBarColor: Colors.transparent,
             systemNavigationBarColor: Colors.transparent,
@@ -125,12 +122,8 @@ class _WindChimeMainShellPageState
           body: Stack(
             fit: StackFit.expand,
             children: [
-              // Layer 1: Fullscreen Ambient Blurred Album Cover Canvas (defaults to `CD.png`)
-              WindChimeAmbientBackdrop(
-                coverPath: pb.activeMediumCoverPath,
-                blurIntensity: prefs.blurIntensity,
-                accentColor: prefs.accentColor,
-              ),
+              // Layer 1: Isolated Fullscreen Ambient Blurred Album Cover Canvas
+              const _ShellAmbientBackdropLayer(),
 
               // Layer 2: 4-Screen Horizontal Space (blocks user swipe, allows jelly overshoot!)
               PageView(
@@ -153,18 +146,58 @@ class _WindChimeMainShellPageState
                     .setPage(index),
               ),
 
-              // Layer 4: Smooth Entry + Exit Animated Modal Host (fixes abrupt pop-out!)
-              _AnimatedModalHost(nav: nav),
+              // Layer 4: Isolated Smooth Entry + Exit Animated Modal Host
+              const _ShellModalHostLayer(),
 
-              // Layer 5: Cat-Fox Floating Liquid Glass Toast Overlay
-              WindChimeToastOverlay(
-                message: toast.message,
-                visible: toast.visible,
-              ),
+              // Layer 5: Isolated Cat-Fox Floating Liquid Glass Toast Overlay
+              const _ShellToastLayer(),
             ],
           ),
         ),
       ),
+    );
+  }
+}
+
+class _ShellAmbientBackdropLayer extends ConsumerWidget {
+  const _ShellAmbientBackdropLayer();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final coverPath = ref.watch(
+      playbackProvider.select((s) => s.activeMediumCoverPath),
+    );
+    final blurIntensity = ref.watch(
+      uiPrefsProvider.select((s) => s.blurIntensity),
+    );
+    final accentColor = ref.watch(uiPrefsProvider.select((s) => s.accentColor));
+    return WindChimeAmbientBackdrop(
+      coverPath: coverPath,
+      blurIntensity: blurIntensity,
+      accentColor: accentColor,
+    );
+  }
+}
+
+class _ShellModalHostLayer extends ConsumerWidget {
+  const _ShellModalHostLayer();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final nav = ref.watch(shellNavigationProvider);
+    return _AnimatedModalHost(nav: nav);
+  }
+}
+
+class _ShellToastLayer extends ConsumerWidget {
+  const _ShellToastLayer();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final toast = ref.watch(toastProvider);
+    return WindChimeToastOverlay(
+      message: toast.message,
+      visible: toast.visible,
     );
   }
 }

@@ -1,10 +1,14 @@
-import 'dart:async';
-
 import 'package:material_ui/material_ui.dart';
 import 'package:windchime/app/widgets/feather_mask.dart';
 
-/// Smooth native horizontal marquee that renders zero-overhead `Text` when content fits,
-/// and applies soft edge feathering + gentle loop scrolling when text overflows.
+/// 1:1 original `glass_ui` continuous one-way marquee (`title.css` & `files_slide frame.css`):
+///
+/// - Renders zero-overhead static `Text` whenever content fits inside available width.
+/// - Measures exact rendered width using `MediaQuery.textScalerOf(context)` and merged
+///   `DefaultTextStyle` so CJK/bold/scaled fonts never miss overflow detection.
+/// - When overflowing, applies soft edge feathering and scrolls continuously right-to-left
+///   (`8s linear infinite`, `+115% -> -110%`, zero pause, zero rewind) via a single GPU
+///   `Transform.translate` inside an isolated `RepaintBoundary`.
 class WindChimeMarqueeText extends StatefulWidget {
   const WindChimeMarqueeText({
     super.key,
@@ -12,134 +16,93 @@ class WindChimeMarqueeText extends StatefulWidget {
     required this.style,
     this.textAlign = TextAlign.left,
     this.featherPreset = WindChimeFeatherPreset.horizontal8,
-    this.velocityPxPerSec = 28.0,
-    this.pauseDuration = const Duration(milliseconds: 1600),
+    this.cycleDuration = const Duration(seconds: 8),
+    this.enabled = true,
   });
 
   final String text;
   final TextStyle style;
   final TextAlign textAlign;
   final WindChimeFeatherPreset featherPreset;
-  final double velocityPxPerSec;
-  final Duration pauseDuration;
+  final Duration cycleDuration;
+  final bool enabled;
 
   @override
   State<WindChimeMarqueeText> createState() => _WindChimeMarqueeTextState();
 }
 
-class _WindChimeMarqueeTextState extends State<WindChimeMarqueeText> {
-  final ScrollController _scrollController = ScrollController();
-  Timer? _loopTimer;
-  bool _running = false;
-  int _generation = 0;
+class _WindChimeMarqueeTextState extends State<WindChimeMarqueeText>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _controller;
+  bool _isAnimating = false;
 
-  void _cancelLoop() {
-    _generation++;
-    _loopTimer?.cancel();
-    _loopTimer = null;
-    _running = false;
+  @override
+  void initState() {
+    super.initState();
+    _controller = AnimationController(
+      vsync: this,
+      duration: widget.cycleDuration,
+    );
   }
 
   @override
   void didUpdateWidget(covariant WindChimeMarqueeText oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (oldWidget.cycleDuration != widget.cycleDuration) {
+      _controller.duration = widget.cycleDuration;
+    }
     if (oldWidget.text != widget.text) {
-      _cancelLoop();
-      if (_scrollController.hasClients) {
-        _scrollController.jumpTo(0);
+      _controller.reset();
+      if (_isAnimating) {
+        _controller.repeat();
       }
+    }
+  }
+
+  void _syncAnimation(bool shouldRun) {
+    if (shouldRun == _isAnimating) return;
+    _isAnimating = shouldRun;
+    if (shouldRun) {
+      _controller.repeat();
+    } else {
+      _controller
+        ..stop()
+        ..value = 0.0;
     }
   }
 
   @override
   void dispose() {
-    _cancelLoop();
-    _scrollController.dispose();
+    _controller.dispose();
     super.dispose();
-  }
-
-  void _scheduleLoop(double maxExtent) {
-    if (_running || maxExtent <= 4.0) return;
-    _running = true;
-    final token = _generation;
-    _armPauseBeforeForward(token);
-  }
-
-  void _armPauseBeforeForward(int token) {
-    _loopTimer?.cancel();
-    _loopTimer = Timer(widget.pauseDuration, () {
-      unawaited(_scrollForward(token));
-    });
-  }
-
-  Future<void> _scrollForward(int token) async {
-    if (!mounted || token != _generation || !_scrollController.hasClients) {
-      _running = false;
-      return;
-    }
-    final extent = _scrollController.position.maxScrollExtent;
-    if (extent <= 2.0) {
-      _running = false;
-      return;
-    }
-    final travelMs = ((extent / widget.velocityPxPerSec) * 1000)
-        .clamp(600, 14000)
-        .round();
-    try {
-      await _scrollController.animateTo(
-        extent,
-        duration: Duration(milliseconds: travelMs),
-        curve: Curves.linear,
-      );
-    } catch (_) {
-      _running = false;
-      return;
-    }
-    if (!mounted || token != _generation || !_scrollController.hasClients) {
-      _running = false;
-      return;
-    }
-    _loopTimer?.cancel();
-    _loopTimer = Timer(widget.pauseDuration, () {
-      unawaited(_scrollBack(token));
-    });
-  }
-
-  Future<void> _scrollBack(int token) async {
-    if (!mounted || token != _generation || !_scrollController.hasClients) {
-      _running = false;
-      return;
-    }
-    try {
-      await _scrollController.animateTo(
-        0,
-        duration: const Duration(milliseconds: 450),
-        curve: Curves.easeOut,
-      );
-    } catch (_) {
-      _running = false;
-      return;
-    }
-    if (!mounted || token != _generation || !_scrollController.hasClients) {
-      _running = false;
-      return;
-    }
-    _armPauseBeforeForward(token);
   }
 
   @override
   Widget build(BuildContext context) {
+    final TextStyle effectiveStyle =
+        DefaultTextStyle.of(context).style.merge(widget.style);
+    final TextScaler textScaler = MediaQuery.textScalerOf(context);
+    final bool disableAnimations = MediaQuery.disableAnimationsOf(context);
+
     return LayoutBuilder(
       builder: (context, constraints) {
         final painter = TextPainter(
-          text: TextSpan(text: widget.text, style: widget.style),
+          text: TextSpan(text: widget.text, style: effectiveStyle),
           maxLines: 1,
           textDirection: Directionality.of(context),
+          textScaler: textScaler,
         )..layout();
 
-        final overflows =
-            constraints.maxWidth.isFinite &&
-            painter.width > constraints.maxWidth - 2;
+        final double textWidth = painter.width;
+        final double maxW = constraints.maxWidth;
+        final bool overflows =
+            widget.enabled &&
+            !disableAnimations &&
+            maxW.isFinite &&
+            maxW > 8.0 &&
+            textWidth > maxW - 1.0;
+
+        _syncAnimation(overflows);
 
         if (!overflows) {
           return Text(
@@ -147,33 +110,47 @@ class _WindChimeMarqueeTextState extends State<WindChimeMarqueeText> {
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
             textAlign: widget.textAlign,
-            style: widget.style,
+            style: effectiveStyle,
           );
         }
 
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (mounted && _scrollController.hasClients) {
-            _scheduleLoop(_scrollController.position.maxScrollExtent);
-          }
-        });
+        // Exact CSS `@keyframes marquee`: starts just past right edge (+maxW * 1.08),
+        // travels linearly across to completely past left edge (-textWidth * 1.05).
+        final double startX = maxW * 1.05;
+        final double endX = -(textWidth + maxW * 0.08);
+        final double span = startX - endX;
 
-        final sidePad =
-            widget.featherPreset == WindChimeFeatherPreset.horizontal30
-            ? 14.0
-            : 6.0;
+        final Widget staticText = Text(
+          widget.text,
+          maxLines: 1,
+          softWrap: false,
+          overflow: TextOverflow.visible,
+          style: effectiveStyle,
+        );
 
-        return WindChimeFeatherMask(
-          preset: widget.featherPreset,
-          child: SingleChildScrollView(
-            controller: _scrollController,
-            scrollDirection: Axis.horizontal,
-            physics: const NeverScrollableScrollPhysics(),
-            padding: EdgeInsets.symmetric(horizontal: sidePad),
-            child: Text(
-              widget.text,
-              maxLines: 1,
-              softWrap: false,
-              style: widget.style,
+        return RepaintBoundary(
+          child: SizedBox(
+            width: maxW,
+            child: WindChimeFeatherMask(
+              preset: widget.featherPreset,
+              child: ClipRect(
+                child: AnimatedBuilder(
+                  animation: _controller,
+                  child: staticText,
+                  builder: (context, child) {
+                    final dx = startX - (_controller.value * span);
+                    return OverflowBox(
+                      alignment: Alignment.centerLeft,
+                      minWidth: 0,
+                      maxWidth: double.infinity,
+                      child: Transform.translate(
+                        offset: Offset(dx, 0),
+                        child: child,
+                      ),
+                    );
+                  },
+                ),
+              ),
             ),
           ),
         );

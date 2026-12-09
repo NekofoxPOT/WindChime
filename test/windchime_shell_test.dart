@@ -79,40 +79,46 @@ void main() {
       tester.view.devicePixelRatio = 1.0;
       addTearDown(tester.view.reset);
 
+      Future<void> settleFrames() async {
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 450));
+        await tester.pump();
+      }
+
       await tester.pumpWidget(const WindChimeApp(autoStartEngine: false));
-      await tester.pumpAndSettle();
+      await settleFrames();
 
       // Default landing is Page 1 Player
       expect(find.text('铃音 WindChime'), findsOneWidget);
 
       // Red Line #6: horizontal swipe on content area MUST NOT change pages!
       await tester.drag(find.byType(PageView), const Offset(-260, 0));
-      await tester.pumpAndSettle();
+      await settleFrames();
       expect(find.text('铃音 WindChime'), findsOneWidget);
 
       // Navigate via bottom Taskbar touchstart strip to Page 3 Settings
       final navSettingsTarget = find.bySemanticsLabel('设置');
       expect(navSettingsTarget, findsOneWidget);
       await tester.tap(navSettingsTarget);
-      await tester.pumpAndSettle();
+      await settleFrames();
 
       expect(find.text('UI 外观设置'), findsOneWidget);
       expect(find.text('关于铃音'), findsOneWidget);
 
       // Trigger About Easter Egg (`ヽ(=^･ω･^=)丿` + 4-line ASCII cat)
       await tester.tap(find.text('关于铃音'));
-      await tester.pumpAndSettle();
+      await settleFrames();
       expect(find.text(WindChimeCopy.asciiCat), findsOneWidget);
       expect(find.text(WindChimeCopy.pageAboutSlogan), findsOneWidget);
 
       // Return to Settings root -> menu label stays `ヽ(=^･ω･^=)丿` until leaving Settings!
       await tester.tap(find.bySemanticsLabel('返回'));
-      await tester.pumpAndSettle();
+      await settleFrames();
       expect(find.text(WindChimeCopy.menuAboutEasterEgg), findsOneWidget);
 
       // Switch to Page 2 Library -> verify Hi-Res & DSD tabs + D7 search button exist
       await tester.tap(find.bySemanticsLabel('曲库'));
-      await tester.pumpAndSettle();
+      await settleFrames();
       expect(find.text('所有歌曲'), findsOneWidget);
       expect(find.bySemanticsLabel('搜索歌曲'), findsOneWidget);
     });
