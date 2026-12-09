@@ -427,6 +427,11 @@ fn run_decode_loop<F>(
                         position_ms,
                         generation_id,
                     } => {
+                        let resume_after_seek = shared.is_playing() || pending_start_play;
+                        if resume_after_seek {
+                            shared.set_playing(false);
+                            pending_start_play = true;
+                        }
                         active_gen = generation_id;
                         shared.mark_stale_up_to(total_written_samples);
                         pending_out.clear();

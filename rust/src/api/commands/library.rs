@@ -82,7 +82,11 @@ pub fn remove_library_root(root_id: i64) -> Result<(), ApiError> {
             "library root {root_id} does not exist"
         )));
     }
-    runtime().emit_library_updated(vec![LibraryScopeDto::Roots]);
+    runtime().emit_library_updated(vec![
+        LibraryScopeDto::Roots,
+        LibraryScopeDto::Tracks,
+        LibraryScopeDto::Playlists,
+    ]);
     Ok(())
 }
 

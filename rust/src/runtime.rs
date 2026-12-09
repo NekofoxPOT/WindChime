@@ -154,7 +154,9 @@ impl EngineRuntime {
                 }
                 if let Ok(mut pos) = self.position.lock() {
                     pos.generation_id = generation_id;
-                    pos.duration_ms = duration_ms;
+                    if duration_ms > 0 {
+                        pos.duration_ms = duration_ms;
+                    }
                     self.emit_position(*pos);
                 }
             }
@@ -593,6 +595,30 @@ impl EngineRuntime {
     // ------------------------------------------------------------------------
 
     pub(crate) fn play(&'static self) -> Result<(), ApiError> {
+        let needs_reload = self
+            .playback
+            .lock()
+            .map(|s| {
+                matches!(
+                    s.status,
+                    PlaybackStatusDto::Stopped | PlaybackStatusDto::Ended
+                )
+            })
+            .unwrap_or(false)
+            || self.audio_engine.get().is_none();
+
+        if needs_reload {
+            let current_idx = self
+                .queue
+                .lock()
+                .ok()
+                .and_then(|q| q.navigator.current_index());
+            if let Some(idx) = current_idx {
+                let gen_id = self.bump_generation();
+                return self.load_queue_index_into_engine(idx, gen_id);
+            }
+        }
+
         if let Some(engine) = self.audio_engine.get() {
             engine.play();
         }
@@ -890,9 +916,18 @@ impl EngineRuntime {
                 let engine = self.ensure_audio_engine();
                 engine.load_and_play(&path, gen_id, 0);
                 self.schedule_gapless_preload();
+                self.set_playback_status(PlaybackStatusDto::Playing)?;
+            } else {
+                // Real DB track whose file is missing/unreadable: fail honestly through the
+                // circuit breaker instead of faking a silent Playing state at 0:00!
+                self.handle_audio_engine_event(AudioEngineEvent::TrackError {
+                    generation_id: gen_id,
+                    message: format!("音频文件不存在或不可读: {}", path.display()),
+                });
             }
+        } else {
+            self.set_playback_status(PlaybackStatusDto::Playing)?;
         }
-        self.set_playback_status(PlaybackStatusDto::Playing)?;
         Ok(())
     }
 
@@ -1130,15 +1165,30 @@ fn run_ticker_loop() {
         if let Some(engine) = rt.audio_engine.get() {
             let snap = engine.snapshot();
             if snap.is_playing {
-                let ev = PositionEvent {
-                    generation_id: rt.current_generation(),
-                    position_ms: snap.position_ms,
-                    duration_ms: snap.duration_ms,
+                let ev = if let Ok(mut pos) = rt.position.lock() {
+                    let dur = if snap.duration_ms > 0 {
+                        snap.duration_ms
+                    } else {
+                        pos.duration_ms
+                    };
+                    let clamped_pos = if dur > 0 {
+                        snap.position_ms.min(dur)
+                    } else {
+                        snap.position_ms
+                    };
+                    let next = PositionEvent {
+                        generation_id: rt.current_generation(),
+                        position_ms: clamped_pos,
+                        duration_ms: dur,
+                    };
+                    *pos = next;
+                    Some(next)
+                } else {
+                    None
                 };
-                if let Ok(mut pos) = rt.position.lock() {
-                    *pos = ev;
+                if let Some(ev) = ev {
+                    rt.emit_position(ev);
                 }
-                rt.emit_position(ev);
             }
         }
 

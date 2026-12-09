@@ -249,6 +249,23 @@ pub fn set_library_root_enabled(
 }
 
 pub fn remove_library_root(conn: &Connection, root_id: i64) -> Result<bool, LibraryError> {
+    let root_path: Option<String> = conn
+        .query_row(
+            "SELECT path FROM library_roots WHERE id = ?1",
+            params![root_id],
+            |row| row.get(0),
+        )
+        .optional()?;
+    let Some(path) = root_path else {
+        return Ok(false);
+    };
+    let norm_root = normalize_dir_path(&path);
+    conn.execute("DELETE FROM tracks WHERE root_dir = ?1", params![norm_root])?;
+    let like_prefix = format!("{norm_root}/%");
+    conn.execute(
+        "DELETE FROM playlists WHERE source_path IS NOT NULL AND (source_path = ?1 OR source_path LIKE ?2)",
+        params![norm_root, like_prefix],
+    )?;
     let changed = conn.execute("DELETE FROM library_roots WHERE id = ?1", params![root_id])?;
     Ok(changed > 0)
 }

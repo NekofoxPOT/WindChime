@@ -107,6 +107,7 @@ pub struct SymphoniaDecoder {
     decoder: Box<dyn Decoder>,
     track_id: u32,
     sample_rate_hz: u32,
+    time_base: Option<symphonia::core::units::TimeBase>,
     bit_depth: u16,
     duration_ms: u64,
     decoded_frames: u64,
@@ -146,6 +147,7 @@ impl SymphoniaDecoder {
         let track_id = track.id;
         let params = track.codec_params.clone();
         let sample_rate_hz = params.sample_rate.unwrap_or(44_100);
+        let time_base = params.time_base;
         let bit_depth = params.bits_per_sample.unwrap_or(16) as u16;
         let duration_ms = params
             .n_frames
@@ -164,6 +166,7 @@ impl SymphoniaDecoder {
             decoder,
             track_id,
             sample_rate_hz,
+            time_base,
             bit_depth,
             duration_ms,
             decoded_frames: 0,
@@ -279,11 +282,33 @@ impl AudioDecoder for SymphoniaDecoder {
                     track_id: Some(self.track_id),
                 },
             )
+            .or_else(|_| {
+                self.format.seek(
+                    SeekMode::Coarse,
+                    SeekTo::Time {
+                        time: target_time,
+                        track_id: Some(self.track_id),
+                    },
+                )
+            })
             .map_err(|e| AudioDecodeError::Codec(format!("seek failed: {e}")))?;
 
         self.decoder.reset();
-        self.decoded_frames = seeked.actual_ts;
-        Ok(self.position_ms())
+        let actual_ms = if let Some(tb) = self.time_base {
+            let t = tb.calc_time(seeked.actual_ts);
+            (t.seconds.saturating_mul(1_000)).saturating_add((t.frac * 1_000.0).round() as u64)
+        } else {
+            seeked
+                .actual_ts
+                .saturating_mul(1_000)
+                .checked_div(u64::from(self.sample_rate_hz))
+                .unwrap_or(clamped_ms)
+        };
+        self.decoded_frames = actual_ms
+            .saturating_mul(u64::from(self.sample_rate_hz))
+            .checked_div(1_000)
+            .unwrap_or(0);
+        Ok(actual_ms)
     }
 }
 

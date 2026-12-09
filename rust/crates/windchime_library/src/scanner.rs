@@ -81,10 +81,16 @@ where
     let enabled_roots: Vec<_> = roots.into_iter().filter(|r| r.enabled).collect();
 
     if enabled_roots.is_empty() {
+        let removed = conn.execute(
+            "DELETE FROM tracks
+             WHERE source_type != 'external'
+               AND root_dir NOT IN (SELECT path FROM library_roots WHERE enabled = 1)",
+            [],
+        )? as u32;
         return Ok(ScanReport {
             added: 0,
             updated: 0,
-            removed: 0,
+            removed,
             skipped: 0,
             decoded_count: 0,
             playlists_imported: 0,
@@ -108,12 +114,13 @@ where
         if cancel_flag.load(Ordering::Acquire) {
             return Ok(cancelled_report(started));
         }
-        let root_path = Path::new(&root.path);
-        if !root_path.exists() {
-            continue;
-        }
         let norm_root = normalize_dir_path(&root.path);
         scanned_roots.push(norm_root.clone());
+        let root_path = Path::new(&root.path);
+        if !root_path.exists() {
+            // Keep `norm_root` in `scanned_roots` so tracks from deleted folders get pruned cleanly.
+            continue;
+        }
         let source_type = match root.kind {
             LibraryRootKind::ImportedSandbox => "external",
             LibraryRootKind::UserFolder | LibraryRootKind::LegacyDownloadDir => "library",
@@ -337,7 +344,8 @@ where
         }
     }
 
-    // Remove tracks under scanned roots that were not seen in `current_gen`
+    // Remove tracks under scanned roots that were not seen in `current_gen`, plus any
+    // orphaned tracks belonging to disabled or removed non-external roots.
     // (favorites stay intact in `favorites` table via `content_fingerprint`!)
     let mut removed: u32 = 0;
     for root in &scanned_roots {
@@ -347,6 +355,13 @@ where
         )?;
         removed += deleted as u32;
     }
+    let orphaned = tx.execute(
+        "DELETE FROM tracks
+         WHERE source_type != 'external'
+           AND root_dir NOT IN (SELECT path FROM library_roots WHERE enabled = 1)",
+        [],
+    )?;
+    removed += orphaned as u32;
 
     // Import discovered .m3u / .m3u8 playlists
     let mut playlists_imported: u32 = 0;
