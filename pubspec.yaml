@@ -63,6 +63,10 @@ dev_dependencies:
 # The following section is specific to Flutter packages.
 flutter:
   uses-material-design: true
+  assets:
+    - assets/images/CD.png
+    - assets/images/icon_round.png
+    - assets/images/icon_white.png
   shaders:
     - shaders/liquid_lens.frag
 

@@ -79,7 +79,8 @@ class _WindChimeVinylDiscState extends State<WindChimeVinylDisc>
   void _startSpinning() {
     // Cancel any in-flight snap-back without resetting current angle (zero jump!)
     _snapController.stop();
-    _shapeController.animateTo(1.0, curve: WindChimeMotion.jelly);
+    // Exact CSS `meta_img.css:44`: `transition: border-radius 0.3s ease` (smooth, zero clamp-stall!)
+    _shapeController.animateTo(1.0, curve: Curves.ease);
     if (!_spinTicker.isActive) {
       _lastTick = Duration.zero;
       _spinTicker.start();
@@ -93,7 +94,7 @@ class _WindChimeVinylDiscState extends State<WindChimeVinylDisc>
     final snap = WindChimeMotion.computeVinylSnapBack(_angleDeg);
     if ((snap.snapAngleDeg - _angleDeg).abs() < 0.2) {
       _angleDeg = snap.snapAngleDeg;
-      _shapeController.animateTo(0.0, curve: WindChimeMotion.jelly);
+      _shapeController.animateTo(0.0, curve: Curves.ease);
       return;
     }
     _snapStartDeg = _angleDeg;
@@ -129,7 +130,7 @@ class _WindChimeVinylDiscState extends State<WindChimeVinylDisc>
     if (status == AnimationStatus.completed && !widget.isPlaying) {
       _angleDeg = _snapTargetDeg;
       // Only morph back from circle -> rounded square AFTER upright 360° alignment completes!
-      _shapeController.animateTo(0.0, curve: WindChimeMotion.jelly);
+      _shapeController.animateTo(0.0, curve: Curves.ease);
     }
   }
 
@@ -162,7 +163,13 @@ class _WindChimeVinylDiscState extends State<WindChimeVinylDisc>
             decoration: BoxDecoration(
               borderRadius: borderRadius,
               boxShadow: widget.showShadow
-                  ? WindChimeGlassTheme.modalShadows
+                  ? const [
+                      BoxShadow(
+                        color: Color.fromRGBO(71, 71, 71, 0.20),
+                        offset: Offset(0, 6),
+                        blurRadius: 16,
+                      ),
+                    ]
                   : WindChimeGlassTheme.coverThumbShadows,
             ),
             child: WindChimeCoverImage(

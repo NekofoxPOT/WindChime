@@ -14,7 +14,9 @@ import 'package:windchime/app/widgets/glass_toggle.dart';
 import 'package:windchime/app/widgets/tactile_glass_button.dart';
 import 'package:windchime/src/rust/api/commands/playback.dart' as rust_pb;
 
-/// 3D Cylindrical Infinite-Loop Sleep Timer Overlay (`blur(20px)`, doc/03 §2.4).
+/// 3D Cylindrical Infinite-Loop Sleep Timer Overlay reproducing `sleep_timer.css` (`ref_sleep.png`):
+/// Fullscreen `blur(20px)` glass veil + crystal `.box_color` panel scaling `0.85 -> 1.0`
+/// with `300ms` jelly elastic overshoot.
 class WindChimeSleepTimerModal extends ConsumerStatefulWidget {
   const WindChimeSleepTimerModal({super.key});
 
@@ -88,11 +90,11 @@ class _WindChimeSleepTimerModalState
         child: BackdropFilter(
           filter: ImageFilter.blur(sigmaX: 20, sigmaY: 20),
           child: Container(
-            color: Colors.black.withValues(alpha: 0.28),
+            color: Colors.transparent,
             alignment: Alignment.center,
             padding: const EdgeInsets.symmetric(horizontal: 24),
             child: GestureDetector(
-              onTap: () {}, // Prevent backdrop dismiss when tapping inside modal
+              onTap: () {},
               child: TweenAnimationBuilder<double>(
                 tween: Tween<double>(begin: 0.85, end: 1.0),
                 duration: WindChimeMotion.standard,
@@ -102,124 +104,142 @@ class _WindChimeSleepTimerModalState
                 child: WindChimeGlassContainer(
                   width: 300,
                   borderRadius: BorderRadius.circular(25),
-                  padding: const EdgeInsets.all(20),
-                  surfaceTint: glass.isLightCover
-                      ? Colors.white.withValues(alpha: 0.30)
-                      : Colors.black.withValues(alpha: 0.26),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 24,
+                    vertical: 28,
+                  ),
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      Text(
-                        '睡眠定时',
-                        style: TextStyle(
-                          fontSize: 17,
-                          fontWeight: FontWeight.w700,
-                          color: glass.foregroundStrongColor,
-                        ),
-                      ),
                       if (timerState.active) ...[
-                        const SizedBox(height: 6),
                         Text(
                           '剩余 ${formatDurationMs(timerState.remainingSec * 1000)}',
                           style: TextStyle(
                             fontSize: 13,
-                            fontWeight: FontWeight.w600,
+                            fontWeight: FontWeight.w700,
                             color: glass.accentColor,
                             fontFeatures: const [FontFeature.tabularFigures()],
                           ),
                         ),
+                        const SizedBox(height: 8),
                       ],
-                      const SizedBox(height: 14),
-                      // Dual infinite-loop cylindrical perspective wheels (doc/03 §2.4)
-                      SizedBox(
-                        height: 190,
-                        child: WindChimeFeatherMask(
-                          preset: WindChimeFeatherPreset.wheelCylinder20,
-                          child: Row(
-                            mainAxisAlignment: MainAxisAlignment.center,
+                      // Dual infinite-loop cylindrical perspective wheels (`00 : 30`)
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        crossAxisAlignment: CrossAxisAlignment.center,
+                        children: [
+                          Column(
+                            mainAxisSize: MainAxisSize.min,
                             children: [
-                              _buildLoopWheel(
-                                controller: _hourController,
-                                itemCount: 24,
-                                selectedValue: _selectedHour,
-                                glass: glass,
-                                onChanged: (v) {
-                                  HapticFeedback.selectionClick();
-                                  setState(() => _selectedHour = v);
-                                },
-                              ),
-                              Padding(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 6,
-                                ),
-                                child: Text(
-                                  '时',
-                                  style: TextStyle(
-                                    fontSize: 14,
-                                    fontWeight: FontWeight.w600,
-                                    color: glass.foregroundMutedColor,
+                              SizedBox(
+                                width: 84,
+                                height: 184,
+                                child: WindChimeFeatherMask(
+                                  preset: WindChimeFeatherPreset.wheelCylinder20,
+                                  child: _buildLoopWheel(
+                                    controller: _hourController,
+                                    itemCount: 24,
+                                    selectedValue: _selectedHour,
+                                    glass: glass,
+                                    onChanged: (v) {
+                                      HapticFeedback.selectionClick();
+                                      setState(() => _selectedHour = v);
+                                    },
                                   ),
                                 ),
                               ),
-                              _buildLoopWheel(
-                                controller: _minuteController,
-                                itemCount: 60,
-                                selectedValue: _selectedMinute,
-                                glass: glass,
-                                onChanged: (v) {
-                                  HapticFeedback.selectionClick();
-                                  setState(() => _selectedMinute = v);
-                                },
-                              ),
-                              Padding(
-                                padding: const EdgeInsets.only(left: 6),
-                                child: Text(
-                                  '分',
-                                  style: TextStyle(
-                                    fontSize: 14,
-                                    fontWeight: FontWeight.w600,
-                                    color: glass.foregroundMutedColor,
-                                  ),
+                              const SizedBox(height: 6),
+                              Text(
+                                '小时',
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w600,
+                                  color: glass.foregroundMutedColor,
                                 ),
                               ),
                             ],
                           ),
-                        ),
-                      ),
-                      const SizedBox(height: 12),
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                        children: [
-                          Text(
-                            '播完当前歌曲再停止',
-                            style: TextStyle(
-                              fontSize: 13.5,
-                              fontWeight: FontWeight.w600,
-                              color: glass.foregroundStrongColor,
+                          Padding(
+                            padding: const EdgeInsets.only(
+                              left: 8,
+                              right: 8,
+                              bottom: 22,
+                            ),
+                            child: Text(
+                              ':',
+                              style: TextStyle(
+                                fontSize: 34,
+                                fontWeight: FontWeight.w700,
+                                color: glass.foregroundColor,
+                              ),
                             ),
                           ),
-                          WindChimeGlassToggle(
-                            value: _stopAfterCurrent,
-                            onChanged: (v) =>
-                                setState(() => _stopAfterCurrent = v),
+                          Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              SizedBox(
+                                width: 84,
+                                height: 184,
+                                child: WindChimeFeatherMask(
+                                  preset: WindChimeFeatherPreset.wheelCylinder20,
+                                  child: _buildLoopWheel(
+                                    controller: _minuteController,
+                                    itemCount: 60,
+                                    selectedValue: _selectedMinute,
+                                    glass: glass,
+                                    onChanged: (v) {
+                                      HapticFeedback.selectionClick();
+                                      setState(() => _selectedMinute = v);
+                                    },
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(height: 6),
+                              Text(
+                                '分钟',
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w600,
+                                  color: glass.foregroundMutedColor,
+                                ),
+                              ),
+                            ],
                           ),
                         ],
                       ),
                       const SizedBox(height: 16),
+                      // Buttons: 开始计时 | 取消 (`sleep_timer_buttons`)
                       Row(
                         children: [
                           Expanded(
                             child: WindChimeTactileButton(
                               useGlassContainer: true,
-                              height: 44,
-                              borderRadius: BorderRadius.circular(22),
+                              height: 42,
+                              borderRadius: BorderRadius.circular(21),
+                              onTap: () => unawaited(_confirmTimer()),
+                              builder: (_, fg, _) => Text(
+                                '开始计时',
+                                style: TextStyle(
+                                  fontSize: 14,
+                                  fontWeight: FontWeight.w600,
+                                  color: fg,
+                                ),
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: WindChimeTactileButton(
+                              useGlassContainer: true,
+                              height: 42,
+                              borderRadius: BorderRadius.circular(21),
                               onTap: timerState.active
                                   ? () => unawaited(_cancelTimer())
                                   : () => ref
                                         .read(shellNavigationProvider.notifier)
                                         .closeModal(),
                               builder: (_, fg, _) => Text(
-                                timerState.active ? '取消定时' : '关闭',
+                                timerState.active ? '取消定时' : '取消',
                                 style: TextStyle(
                                   fontSize: 14,
                                   fontWeight: FontWeight.w600,
@@ -230,22 +250,25 @@ class _WindChimeSleepTimerModalState
                               ),
                             ),
                           ),
-                          const SizedBox(width: 12),
-                          Expanded(
-                            child: WindChimeTactileButton(
-                              useGlassContainer: true,
-                              height: 44,
-                              borderRadius: BorderRadius.circular(22),
-                              isActive: true,
-                              onTap: () => unawaited(_confirmTimer()),
-                              builder: (_, fg, _) => Text(
-                                '启动定时',
-                                style: TextStyle(
-                                  fontSize: 14,
-                                  fontWeight: FontWeight.w700,
-                                  color: fg,
-                                ),
-                              ),
+                        ],
+                      ),
+                      const SizedBox(height: 18),
+                      // Recessed toggle + label (`sleep_timer_checkbox`)
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          WindChimeGlassToggle(
+                            value: _stopAfterCurrent,
+                            onChanged: (v) =>
+                                setState(() => _stopAfterCurrent = v),
+                          ),
+                          const SizedBox(width: 10),
+                          Text(
+                            '播放完最后一首歌后再停止。',
+                            style: TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w500,
+                              color: glass.foregroundColor,
                             ),
                           ),
                         ],
@@ -268,36 +291,33 @@ class _WindChimeSleepTimerModalState
     required WindChimeGlassTheme glass,
     required ValueChanged<int> onChanged,
   }) {
-    return SizedBox(
-      width: 82,
-      child: ListWheelScrollView.useDelegate(
-        controller: controller,
-        itemExtent: 46,
-        perspective: 0.004,
-        diameterRatio: 1.5,
-        physics: const FixedExtentScrollPhysics(),
-        onSelectedItemChanged: (idx) {
-          final normalized = ((idx % itemCount) + itemCount) % itemCount;
-          onChanged(normalized);
-        },
-        childDelegate: ListWheelChildLoopingListDelegate(
-          children: List.generate(itemCount, (i) {
-            final isCenter = i == selectedValue;
-            return Center(
-              child: Text(
-                i.toString().padLeft(2, '0'),
-                style: TextStyle(
-                  fontSize: isCenter ? 36 : 24,
-                  fontWeight: FontWeight.w700,
-                  color: isCenter
-                      ? glass.accentColor
-                      : glass.foregroundMutedColor,
-                  fontFeatures: const [FontFeature.tabularFigures()],
-                ),
+    return ListWheelScrollView.useDelegate(
+      controller: controller,
+      itemExtent: 56,
+      perspective: 0.004,
+      diameterRatio: 1.5,
+      physics: const FixedExtentScrollPhysics(),
+      onSelectedItemChanged: (idx) {
+        final normalized = ((idx % itemCount) + itemCount) % itemCount;
+        onChanged(normalized);
+      },
+      childDelegate: ListWheelChildLoopingListDelegate(
+        children: List.generate(itemCount, (i) {
+          final isCenter = i == selectedValue;
+          return Center(
+            child: Text(
+              i.toString().padLeft(2, '0'),
+              style: TextStyle(
+                fontSize: isCenter ? 42 : 24,
+                fontWeight: FontWeight.w700,
+                color: isCenter
+                    ? glass.foregroundStrongColor
+                    : glass.foregroundMutedColor,
+                fontFeatures: const [FontFeature.tabularFigures()],
               ),
-            );
-          }),
-        ),
+            ),
+          );
+        }),
       ),
     );
   }

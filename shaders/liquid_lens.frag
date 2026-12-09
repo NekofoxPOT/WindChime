@@ -49,11 +49,11 @@ void main() {
     rimBand * (0.22 + 0.38 * uFocus) * smoothstep(-0.6, 0.8, uv.x)
   );
 
-  // Blend pure ice-white optical brilliance with a whisper of theme accent
-  vec3 tint = mix(vec3(1.0), uAccent.rgb, 0.16 + 0.14 * uFocus);
-  vec3 color = tint * (0.14 + 0.42 * fresnel + 0.48 * topArc + 0.20 * bottomBounce)
-             + dispersion * 0.45;
+  // Blend subtle pure ice-white rim brilliance so the lens stays crystal-transparent
+  vec3 tint = mix(vec3(1.0), uAccent.rgb, 0.08 + 0.10 * uFocus);
+  vec3 color = tint * (0.04 + 0.26 * fresnel + 0.30 * topArc + 0.10 * bottomBounce)
+             + dispersion * (0.12 + 0.24 * uFocus);
 
-  float alpha = clamp((0.08 + 0.32 * fresnel + 0.36 * topArc + 0.14 * uFocus) * edgeMask, 0.0, 0.72);
+  float alpha = clamp((0.02 + 0.14 * fresnel + 0.16 * topArc + 0.08 * uFocus) * edgeMask, 0.0, 0.26);
   fragColor = vec4(color * alpha, alpha);
 }

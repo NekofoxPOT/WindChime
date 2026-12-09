@@ -116,7 +116,8 @@ class PlaybackViewState {
   final bool isScrubbing;
 
   bool get isPlaying => status == PlaybackStatusDto.playing;
-  bool get isLightCover => coverPalette?.isLight ?? false;
+  // Default `CD.png` backdrop has high pearl luminance (L > 128), so idle defaults to light cover!
+  bool get isLightCover => coverPalette?.isLight ?? true;
 
   /// Best high-res cover path for Page 1 vinyl & ambient backdrop.
   String? get activeMediumCoverPath =>

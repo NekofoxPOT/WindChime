@@ -57,7 +57,7 @@ class _WindChimeTactileButtonState extends State<WindChimeTactileButton> {
     final glass = WindChimeGlassTheme.of(context);
     final bool highlightOnPress = _pressed && glass.buttonHighlightEnabled;
     final Color fg = (widget.isActive || highlightOnPress)
-        ? glass.readableAccentColor
+        ? glass.accentColor
         : glass.foregroundStrongColor;
 
     Widget content = widget.builder(context, fg, _pressed);
@@ -70,14 +70,6 @@ class _WindChimeTactileButtonState extends State<WindChimeTactileButton> {
         height: widget.height,
         alignment: Alignment.center,
         forceBackdropBlur: widget.forceBackdropBlur,
-        accentBorderColor: widget.isActive
-            ? glass.readableAccentColor.withValues(alpha: 0.65)
-            : null,
-        surfaceTint: widget.isActive
-            ? glass.accentColor.withValues(
-                alpha: glass.isLightCover ? 0.24 : 0.16,
-              )
-            : null,
         child: content,
       );
     } else if (widget.width != null ||
@@ -111,8 +103,8 @@ class _WindChimeTactileButtonState extends State<WindChimeTactileButton> {
           heightFactor: widget.height == null ? 1.0 : null,
           child: AnimatedScale(
             scale: _pressed ? widget.pressedScale : 1.0,
-            duration: WindChimeMotion.fast,
-            curve: WindChimeMotion.snappyPress,
+            duration: WindChimeMotion.standard,
+            curve: WindChimeMotion.jelly,
             child: content,
           ),
         ),

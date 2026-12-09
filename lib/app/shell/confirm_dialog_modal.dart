@@ -23,26 +23,23 @@ class WindChimeConfirmDialogModal extends ConsumerWidget {
         behavior: HitTestBehavior.opaque,
         onTap: () => ref.read(shellNavigationProvider.notifier).closeModal(),
         child: BackdropFilter(
-          filter: ImageFilter.blur(sigmaX: 16, sigmaY: 16),
+          filter: ImageFilter.blur(sigmaX: 20, sigmaY: 20),
           child: Container(
-            color: Colors.black.withValues(alpha: 0.34),
+            color: Colors.transparent,
             alignment: Alignment.center,
             padding: const EdgeInsets.symmetric(horizontal: 28),
             child: GestureDetector(
               onTap: () {},
               child: TweenAnimationBuilder<double>(
-                tween: Tween<double>(begin: 0.88, end: 1.0),
-                duration: WindChimeMotion.medium,
+                tween: Tween<double>(begin: 0.85, end: 1.0),
+                duration: WindChimeMotion.standard,
                 curve: WindChimeMotion.jelly,
                 builder: (_, scale, child) =>
                     Transform.scale(scale: scale, child: child),
                 child: WindChimeGlassContainer(
                   width: 310,
-                  borderRadius: BorderRadius.circular(24),
-                  padding: const EdgeInsets.all(20),
-                  surfaceTint: glass.isLightCover
-                      ? Colors.white.withValues(alpha: 0.35)
-                      : Colors.black.withValues(alpha: 0.32),
+                  borderRadius: BorderRadius.circular(25),
+                  padding: const EdgeInsets.all(22),
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
                     children: [

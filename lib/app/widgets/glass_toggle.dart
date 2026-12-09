@@ -35,12 +35,12 @@ class WindChimeGlassToggle extends StatelessWidget {
             material: WindChimeGlassMaterial.recessed,
             borderRadius: BorderRadius.circular(height / 2),
             surfaceTint: value
-                ? glass.accentColor.withValues(alpha: 0.55)
+                ? glass.accentColor.withValues(alpha: 0.85)
                 : glass.recessedTrackColor,
             padding: const EdgeInsets.all(3),
             child: AnimatedAlign(
               alignment: value ? Alignment.centerRight : Alignment.centerLeft,
-              duration: WindChimeMotion.medium,
+              duration: WindChimeMotion.standard,
               curve: WindChimeMotion.jelly,
               child: WindChimeGlassContainer(
                 width: thumbSize,

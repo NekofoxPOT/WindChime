@@ -5,6 +5,7 @@ import 'package:windchime/app/shell/main_shell_page.dart';
 import 'package:windchime/app/shell/navigation_state.dart';
 import 'package:windchime/app/state/windchime_state.dart';
 import 'package:windchime/app/theme/windchime_glass_theme.dart';
+import 'package:windchime/app/widgets/windchime_icons.dart';
 import 'package:windchime/features/onboarding/onboarding_overlay.dart';
 import 'package:windchime/features/player/play_pause_morph_icon.dart';
 import 'package:windchime/features/player/vinyl_cover_disc.dart';
@@ -89,8 +90,18 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      expect(find.byIcon(Icons.play_arrow_rounded), findsOneWidget);
-      expect(find.byIcon(Icons.pause_rounded), findsOneWidget);
+      expect(
+        find.byWidgetPredicate(
+          (w) => w is WindChimeIcon && w.icon == WindChimeIconData.play,
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.byWidgetPredicate(
+          (w) => w is WindChimeIcon && w.icon == WindChimeIconData.pause,
+        ),
+        findsOneWidget,
+      );
     });
   });
 

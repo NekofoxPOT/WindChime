@@ -33,13 +33,18 @@ class _WindChimeMarqueeTextState extends State<WindChimeMarqueeText> {
   bool _running = false;
   int _generation = 0;
 
+  void _cancelLoop() {
+    _generation++;
+    _loopTimer?.cancel();
+    _loopTimer = null;
+    _running = false;
+  }
+
   @override
   void didUpdateWidget(covariant WindChimeMarqueeText oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.text != widget.text) {
-      _generation++;
-      _loopTimer?.cancel();
-      _running = false;
+      _cancelLoop();
       if (_scrollController.hasClients) {
         _scrollController.jumpTo(0);
       }
@@ -48,8 +53,7 @@ class _WindChimeMarqueeTextState extends State<WindChimeMarqueeText> {
 
   @override
   void dispose() {
-    _generation++;
-    _loopTimer?.cancel();
+    _cancelLoop();
     _scrollController.dispose();
     super.dispose();
   }
@@ -58,46 +62,69 @@ class _WindChimeMarqueeTextState extends State<WindChimeMarqueeText> {
     if (_running || maxExtent <= 4.0) return;
     _running = true;
     final token = _generation;
+    _armPauseBeforeForward(token);
+  }
 
-    Future<void> runCycle() async {
-      while (mounted && token == _generation) {
-        await Future<void>.delayed(widget.pauseDuration);
-        if (!mounted || token != _generation || !_scrollController.hasClients) {
-          break;
-        }
-        final extent = _scrollController.position.maxScrollExtent;
-        if (extent <= 2.0) break;
-        final travelMs = ((extent / widget.velocityPxPerSec) * 1000)
-            .clamp(600, 14000)
-            .round();
-        try {
-          await _scrollController.animateTo(
-            extent,
-            duration: Duration(milliseconds: travelMs),
-            curve: Curves.linear,
-          );
-        } catch (_) {
-          break;
-        }
-        await Future<void>.delayed(widget.pauseDuration);
-        if (!mounted || token != _generation || !_scrollController.hasClients) {
-          break;
-        }
-        try {
-          await _scrollController.animateTo(
-            0,
-            duration: const Duration(milliseconds: 450),
-            curve: Curves.easeOut,
-          );
-        } catch (_) {
-          break;
-        }
-      }
-      _running = false;
-    }
-
+  void _armPauseBeforeForward(int token) {
     _loopTimer?.cancel();
-    _loopTimer = Timer(Duration.zero, runCycle);
+    _loopTimer = Timer(widget.pauseDuration, () {
+      unawaited(_scrollForward(token));
+    });
+  }
+
+  Future<void> _scrollForward(int token) async {
+    if (!mounted || token != _generation || !_scrollController.hasClients) {
+      _running = false;
+      return;
+    }
+    final extent = _scrollController.position.maxScrollExtent;
+    if (extent <= 2.0) {
+      _running = false;
+      return;
+    }
+    final travelMs = ((extent / widget.velocityPxPerSec) * 1000)
+        .clamp(600, 14000)
+        .round();
+    try {
+      await _scrollController.animateTo(
+        extent,
+        duration: Duration(milliseconds: travelMs),
+        curve: Curves.linear,
+      );
+    } catch (_) {
+      _running = false;
+      return;
+    }
+    if (!mounted || token != _generation || !_scrollController.hasClients) {
+      _running = false;
+      return;
+    }
+    _loopTimer?.cancel();
+    _loopTimer = Timer(widget.pauseDuration, () {
+      unawaited(_scrollBack(token));
+    });
+  }
+
+  Future<void> _scrollBack(int token) async {
+    if (!mounted || token != _generation || !_scrollController.hasClients) {
+      _running = false;
+      return;
+    }
+    try {
+      await _scrollController.animateTo(
+        0,
+        duration: const Duration(milliseconds: 450),
+        curve: Curves.easeOut,
+      );
+    } catch (_) {
+      _running = false;
+      return;
+    }
+    if (!mounted || token != _generation || !_scrollController.hasClients) {
+      _running = false;
+      return;
+    }
+    _armPauseBeforeForward(token);
   }
 
   @override

@@ -12,6 +12,7 @@ import 'package:windchime/app/widgets/feather_mask.dart';
 import 'package:windchime/app/widgets/glass_container.dart';
 import 'package:windchime/app/widgets/marquee_text.dart';
 import 'package:windchime/app/widgets/tactile_glass_button.dart';
+import 'package:windchime/app/widgets/windchime_icons.dart';
 import 'package:windchime/src/rust/api/commands/playback.dart' as rust_pb;
 import 'package:windchime/src/rust/api/dto.dart';
 
@@ -78,17 +79,17 @@ class _WindChimeQueuePageState extends ConsumerState<WindChimeQueuePage> {
           width: contentWidth,
           child: Column(
             children: [
-              // Top frosted counter bar (`queue_show`)
+              // Top frosted counter bar (`queue_show.css`: 50px height, 12.5px radius)
               WindChimeGlassContainer(
                 forceBackdropBlur: true,
-                backdropSigma: 12,
-                height: 46,
-                borderRadius: BorderRadius.circular(23),
+                backdropSigma: 10,
+                height: 50,
+                borderRadius: BorderRadius.circular(12.5),
                 padding: const EdgeInsets.symmetric(horizontal: 16),
                 child: Row(
                   children: [
-                    Icon(
-                      Icons.queue_music_rounded,
+                    WindChimeIcon(
+                      WindChimeIconData.queue,
                       size: 19,
                       color: glass.accentColor,
                     ),
@@ -96,7 +97,7 @@ class _WindChimeQueuePageState extends ConsumerState<WindChimeQueuePage> {
                     Text(
                       '播放队列',
                       style: TextStyle(
-                        fontSize: 15,
+                        fontSize: 14.5,
                         fontWeight: FontWeight.w700,
                         color: glass.foregroundStrongColor,
                       ),
@@ -105,7 +106,7 @@ class _WindChimeQueuePageState extends ConsumerState<WindChimeQueuePage> {
                     Text(
                       total == 0 ? '空空如也' : '$displayIndex / $total',
                       style: TextStyle(
-                        fontSize: 12.5,
+                        fontSize: 13,
                         fontWeight: FontWeight.w700,
                         color: glass.foregroundColor,
                         fontFeatures: const [FontFeature.tabularFigures()],
@@ -367,13 +368,7 @@ class _QueueItemRowState extends State<_QueueItemRow> {
                 curve: WindChimeMotion.snappyPress,
                 child: WindChimeGlassContainer(
                   height: 54,
-                  borderRadius: BorderRadius.circular(22),
-                  accentBorderColor: widget.isCurrent
-                      ? glass.accentColor.withValues(alpha: 0.75)
-                      : null,
-                  surfaceTint: widget.isCurrent
-                      ? glass.accentColor.withValues(alpha: 0.14)
-                      : null,
+                  borderRadius: BorderRadius.circular(25),
                   child: Row(
                     children: [
                       // Tappable track body (isolated from drag handle!)
@@ -406,7 +401,7 @@ class _QueueItemRowState extends State<_QueueItemRow> {
                                           fontSize: 13,
                                           fontWeight: FontWeight.w700,
                                           color: widget.isCurrent
-                                              ? glass.accentColor
+                                              ? glass.readableAccentColor
                                               : glass.foregroundStrongColor,
                                         ),
                                       ),

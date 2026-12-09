@@ -63,14 +63,16 @@ class WindChimeGlassContainer extends StatelessWidget {
     final List<BoxShadow> outerShadows = switch (material) {
       WindChimeGlassMaterial.lens => const [
         BoxShadow(
-          color: Color.fromRGBO(0, 0, 0, 0.15),
+          color: Color.fromRGBO(0, 0, 0, 0.18),
           offset: Offset(0, 4),
-          blurRadius: 20,
+          blurRadius: 12,
+          blurStyle: BlurStyle.outer,
         ),
         BoxShadow(
-          color: Color.fromRGBO(0, 0, 0, 0.10),
+          color: Color.fromRGBO(0, 0, 0, 0.08),
           offset: Offset(0, 2),
-          blurRadius: 10,
+          blurRadius: 6,
+          blurStyle: BlurStyle.outer,
         ),
       ],
       _ => const [],
@@ -93,9 +95,12 @@ class WindChimeGlassContainer extends StatelessWidget {
         decoration: BoxDecoration(
           borderRadius: borderRadius,
           color: surfaceTint ??
-              (material == WindChimeGlassMaterial.recessed
-                  ? glass.recessedTrackColor
-                  : Colors.transparent),
+              switch (material) {
+                WindChimeGlassMaterial.recessed => glass.recessedTrackColor,
+                WindChimeGlassMaterial.lens =>
+                  const Color.fromRGBO(255, 255, 255, 0.16),
+                _ => Colors.transparent,
+              },
         ),
         child: child,
       ),
@@ -153,29 +158,32 @@ class _GlassOpticalPainter extends CustomPainter {
 
     switch (material) {
       case WindChimeGlassMaterial.standard:
+        // Calibrated to CSS `.box_color`:
+        // inset 0 1px 2px rgba(255,255,255,0.8), inset 0 -1px 2px rgba(0,0,0,0.1),
+        // inset 0 0 15px rgba(255,255,255,0.3), border 1px rgba(255,255,255,0.3)
         _paintInsetShadow(
           canvas,
           rect,
           rrect,
           offset: Offset.zero,
-          blurSigma: 7.5,
-          color: const Color.fromRGBO(255, 255, 255, 0.30),
+          blurSigma: 5.5,
+          color: const Color.fromRGBO(255, 255, 255, 0.24),
         );
         _paintInsetShadow(
           canvas,
           rect,
           rrect,
           offset: const Offset(0, 1),
-          blurSigma: 1.2,
-          color: const Color.fromRGBO(255, 255, 255, 0.80),
+          blurSigma: 0.9,
+          color: const Color.fromRGBO(255, 255, 255, 0.72),
         );
         _paintInsetShadow(
           canvas,
           rect,
           rrect,
           offset: const Offset(0, -1),
-          blurSigma: 1.2,
-          color: const Color.fromRGBO(0, 0, 0, 0.12),
+          blurSigma: 0.9,
+          color: const Color.fromRGBO(0, 0, 0, 0.08),
         );
         _paintBorder(canvas, rrect, borderColor, 1.0);
         break;
@@ -186,82 +194,67 @@ class _GlassOpticalPainter extends CustomPainter {
           rect,
           rrect,
           offset: Offset.zero,
-          blurSigma: 7.5,
-          color: const Color.fromRGBO(255, 255, 255, 0.28),
+          blurSigma: 5.5,
+          color: const Color.fromRGBO(255, 255, 255, 0.22),
         );
         _paintInsetShadow(
           canvas,
           rect,
           rrect,
           offset: const Offset(0, 1),
-          blurSigma: 1.2,
-          color: const Color.fromRGBO(255, 255, 255, 0.72),
+          blurSigma: 0.9,
+          color: const Color.fromRGBO(255, 255, 255, 0.65),
         );
         _paintInsetShadow(
           canvas,
           rect,
           rrect,
           offset: const Offset(0, -1),
-          blurSigma: 1.2,
-          color: const Color.fromRGBO(0, 0, 0, 0.10),
+          blurSigma: 0.9,
+          color: const Color.fromRGBO(0, 0, 0, 0.07),
         );
         break;
 
       case WindChimeGlassMaterial.lens:
-        // 9-layer convex water-drop optical recipe (doc/02 §2.2 Material B)
+        // Calibrated to CSS `.taskbar_page_screen`:
+        // inset 0px 0px 10px 5px rgba(255,255,255,0.6), 0px 5px 10px rgba(0,0,0,0.2)
         _paintInsetShadow(
           canvas,
           rect,
           rrect,
           offset: Offset.zero,
-          blurSigma: 14.0,
-          color: const Color.fromRGBO(255, 255, 255, 0.25),
+          blurSigma: 7.5,
+          color: const Color.fromRGBO(255, 255, 255, 0.56),
         );
         _paintInsetShadow(
           canvas,
           rect,
           rrect,
           offset: Offset.zero,
-          blurSigma: 7.0,
-          color: const Color.fromRGBO(255, 255, 255, 0.16),
+          blurSigma: 3.5,
+          color: const Color.fromRGBO(255, 255, 255, 0.34),
         );
         _paintInsetShadow(
           canvas,
           rect,
           rrect,
-          offset: const Offset(0, 2),
-          blurSigma: 2.2,
+          offset: const Offset(0, 1.5),
+          blurSigma: 1.4,
           color: const Color.fromRGBO(255, 255, 255, 0.90),
         );
         _paintInsetShadow(
           canvas,
           rect,
           rrect,
-          offset: const Offset(0, 1),
-          blurSigma: 1.0,
-          color: const Color.fromRGBO(255, 255, 255, 0.80),
-        );
-        _paintInsetShadow(
-          canvas,
-          rect,
-          rrect,
-          offset: const Offset(0, -2),
-          blurSigma: 2.2,
-          color: const Color.fromRGBO(0, 0, 0, 0.15),
-        );
-        _paintInsetShadow(
-          canvas,
-          rect,
-          rrect,
-          offset: const Offset(0, -1),
-          blurSigma: 1.0,
-          color: const Color.fromRGBO(0, 0, 0, 0.10),
+          offset: const Offset(0, -1.2),
+          blurSigma: 1.2,
+          color: const Color.fromRGBO(0, 0, 0, 0.08),
         );
         // Inner 1px glossy lip + outer 1px lens border
         _paintBorder(
           canvas,
           rrect.deflate(1.0),
-          const Color.fromRGBO(255, 255, 255, 0.20),
+          const Color.fromRGBO(255, 255, 255, 0.38),
           1.0,
         );
         _paintBorder(canvas, rrect, borderColor, 1.0);

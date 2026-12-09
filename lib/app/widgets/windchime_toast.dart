@@ -34,15 +34,12 @@ class WindChimeToastOverlay extends StatelessWidget {
               duration: WindChimeMotion.fast,
               child: WindChimeGlassContainer(
                 forceBackdropBlur: true,
-                backdropSigma: 12,
+                backdropSigma: 10,
                 borderRadius: BorderRadius.circular(22),
                 padding: const EdgeInsets.symmetric(
                   horizontal: 18,
                   vertical: 10,
                 ),
-                surfaceTint: glass.isLightCover
-                    ? Colors.white.withValues(alpha: 0.35)
-                    : Colors.black.withValues(alpha: 0.28),
                 child: Text(
                   message ?? '',
                   maxLines: 2,

@@ -45,11 +45,11 @@ class WindChimeGlassTheme extends ThemeExtension<WindChimeGlassTheme> {
         ? const Color.fromRGBO(0, 0, 0, 0.55)
         : const Color.fromRGBO(255, 255, 255, 0.72);
     final fgStrong = isLightCover
-        ? const Color.fromRGBO(0, 0, 0, 0.76)
-        : const Color.fromRGBO(255, 255, 255, 0.90);
+        ? const Color.fromRGBO(0, 0, 0, 0.62)
+        : const Color.fromRGBO(255, 255, 255, 0.88);
     final fgMuted = isLightCover
-        ? const Color.fromRGBO(0, 0, 0, 0.40)
-        : const Color.fromRGBO(255, 255, 255, 0.52);
+        ? const Color.fromRGBO(0, 0, 0, 0.38)
+        : const Color.fromRGBO(255, 255, 255, 0.50);
 
     return WindChimeGlassTheme(
       accentColor: accentColor,
@@ -90,16 +90,16 @@ class WindChimeGlassTheme extends ThemeExtension<WindChimeGlassTheme> {
   final Color recessedTrackColor;
   final Color warningColor;
 
-  /// High-legibility accent color for text & icons on light covers (`L > 128`).
-  /// Keeps pastel Sakura Pink (#F4C6CE) intact for liquid fills & dark covers while
-  /// deepening bright accents on bright covers so active labels stay crisp.
+  /// Soft dusty-sakura accent for small text/specs/CTAs on bright covers (`L > 128`)
+  /// keeping legible contrast without turning pastel `#F4C6CE` into harsh red.
+  /// Icons, hearts, progress bars, and toggles continue to use pure `accentColor`.
   Color get readableAccentColor {
     if (!isLightCover) return accentColor;
     if (accentColor.computeLuminance() <= 0.48) return accentColor;
     final hsl = HSLColor.fromColor(accentColor);
     return hsl
-        .withSaturation((hsl.saturation + 0.16).clamp(0.0, 1.0))
-        .withLightness(0.38)
+        .withSaturation((hsl.saturation * 0.72).clamp(0.32, 0.54))
+        .withLightness(0.55)
         .toColor();
   }
 
@@ -117,12 +117,14 @@ class WindChimeGlassTheme extends ThemeExtension<WindChimeGlassTheme> {
     ),
   ];
 
-  /// Elevated shadow for floating modals / color picker / confirm sheets.
+  /// Elevated outer shadow for floating modals / color picker / confirm sheets
+  /// (`BlurStyle.outer` keeps transparent glass interiors crystal clear).
   static const List<BoxShadow> modalShadows = [
     BoxShadow(
-      color: Color.fromRGBO(0, 0, 0, 0.30),
+      color: Color.fromRGBO(0, 0, 0, 0.22),
       offset: Offset(0, 10),
-      blurRadius: 30,
+      blurRadius: 24,
+      blurStyle: BlurStyle.outer,
     ),
   ];
 

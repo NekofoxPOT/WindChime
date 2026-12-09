@@ -25,11 +25,10 @@ import 'package:windchime/features/settings/settings_page.dart';
 /// Root 4-Screen Liquid Glass Horizontal Shell (doc/03 & AGENTS.md Red Line #6):
 ///
 /// - Page 0: Queue | Page 1: Player (default landing) | Page 2: Library | Page 3: Settings.
-/// - STRICTLY uses `NeverScrollableScrollPhysics` on the content `PageView` so horizontal
-///   swipes in content area never conflict with queue swipe-to-delete or category tabs;
-///   all page navigation happens via the bottom Taskbar touchstart absolute-snap strip!
-/// - Hosts the 12-state hierarchical `PopScope` Back Gesture consumer (moving to background
-///   at Page 1 root without killing background playback).
+/// - STRICTLY uses `NeverScrollableScrollPhysics(parent: BouncingScrollPhysics())` on the
+///   content `PageView`: user touch swipes in content area are 100% blocked, while
+///   programmatic Taskbar tab switches glide with exact `300ms` jelly elastic overshoot!
+/// - Hosts smooth entry+exit modal transitions and the 12-state hierarchical `PopScope`.
 class WindChimeMainShellPage extends ConsumerStatefulWidget {
   const WindChimeMainShellPage({super.key, this.autoStartEngine = true});
 
@@ -70,11 +69,12 @@ class _WindChimeMainShellPageState
     if (_lastAnimatedPage == page) return;
     _lastAnimatedPage = page;
     if (_pageController.hasClients) {
+      // Exact CSS `page.css:16`: `transition: transform 0.3s cubic-bezier(0.175, 0.885, 0.32, 1.275)`
       unawaited(
         _pageController.animateToPage(
           page,
           duration: WindChimeMotion.standard,
-          curve: Curves.easeOutCubic,
+          curve: WindChimeMotion.jelly,
         ),
       );
     }
@@ -120,22 +120,24 @@ class _WindChimeMainShellPageState
           }
         },
         child: Scaffold(
-          backgroundColor: const Color(0xFF14131C),
+          backgroundColor: const Color(0xFFEAEAEA),
           resizeToAvoidBottomInset: false,
           body: Stack(
             fit: StackFit.expand,
             children: [
-              // Layer 1: Fullscreen Ambient Blurred Album Cover Canvas
+              // Layer 1: Fullscreen Ambient Blurred Album Cover Canvas (defaults to `CD.png`)
               WindChimeAmbientBackdrop(
                 coverPath: pb.activeMediumCoverPath,
                 blurIntensity: prefs.blurIntensity,
                 accentColor: prefs.accentColor,
               ),
 
-              // Layer 2: 4-Screen Horizontal Space (NO content-area swipe per Red Line #6!)
+              // Layer 2: 4-Screen Horizontal Space (blocks user swipe, allows jelly overshoot!)
               PageView(
                 controller: _pageController,
-                physics: const NeverScrollableScrollPhysics(),
+                physics: const NeverScrollableScrollPhysics(
+                  parent: BouncingScrollPhysics(),
+                ),
                 children: const [
                   WindChimeQueuePage(),
                   WindChimePlayerPage(),
@@ -151,24 +153,8 @@ class _WindChimeMainShellPageState
                     .setPage(index),
               ),
 
-              // Layer 4: Top-Most Modals (Sleep Timer / Color Picker / Track Detail / Tab Editor / Confirm)
-              if (nav.activeModal == ActiveModalKind.sleepTimer)
-                const WindChimeSleepTimerModal(),
-              if (nav.activeModal == ActiveModalKind.colorPicker)
-                const WindChimeColorPickerModal(),
-              if (nav.activeModal == ActiveModalKind.trackDetail &&
-                  nav.detailTrackId != null)
-                WindChimeTrackDetailModal(trackId: nav.detailTrackId!),
-              if (nav.activeModal == ActiveModalKind.tabEditor)
-                const WindChimeTabEditorModal(),
-              if (nav.activeModal == ActiveModalKind.confirmDialog &&
-                  nav.confirmDialog != null)
-                WindChimeConfirmDialogModal(payload: nav.confirmDialog!),
-              if (nav.activeModal == ActiveModalKind.onboarding)
-                WindChimeOnboardingOverlay(
-                  onFinished: () =>
-                      ref.read(shellNavigationProvider.notifier).closeModal(),
-                ),
+              // Layer 4: Smooth Entry + Exit Animated Modal Host (fixes abrupt pop-out!)
+              _AnimatedModalHost(nav: nav),
 
               // Layer 5: Cat-Fox Floating Liquid Glass Toast Overlay
               WindChimeToastOverlay(
@@ -177,6 +163,123 @@ class _WindChimeMainShellPageState
               ),
             ],
           ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Retains the outgoing modal widget during its 240ms fade/scale-down exit animation so
+/// closing Sleep Timer, Color Picker, Track Detail, Tab Editor, or Confirm Dialog never
+/// flashes or snaps out abruptly.
+class _AnimatedModalHost extends StatefulWidget {
+  const _AnimatedModalHost({required this.nav});
+
+  final ShellNavigationState nav;
+
+  @override
+  State<_AnimatedModalHost> createState() => _AnimatedModalHostState();
+}
+
+class _AnimatedModalHostState extends State<_AnimatedModalHost>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _controller;
+  ActiveModalKind _renderedModal = ActiveModalKind.none;
+  int? _cachedDetailTrackId;
+  ConfirmDialogPayload? _cachedConfirmPayload;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = AnimationController(
+      vsync: this,
+      duration: WindChimeMotion.standard,
+      reverseDuration: const Duration(milliseconds: 220),
+    )..addStatusListener(_onAnimStatus);
+    _syncFromNav(widget.nav, animate: false);
+  }
+
+  @override
+  void didUpdateWidget(covariant _AnimatedModalHost oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.nav.activeModal != widget.nav.activeModal ||
+        oldWidget.nav.detailTrackId != widget.nav.detailTrackId ||
+        oldWidget.nav.confirmDialog != widget.nav.confirmDialog) {
+      _syncFromNav(widget.nav, animate: true);
+    }
+  }
+
+  void _syncFromNav(ShellNavigationState nav, {required bool animate}) {
+    if (nav.activeModal != ActiveModalKind.none) {
+      _renderedModal = nav.activeModal;
+      _cachedDetailTrackId = nav.detailTrackId;
+      _cachedConfirmPayload = nav.confirmDialog;
+      if (animate) {
+        _controller.forward();
+      } else {
+        _controller.value = 1.0;
+      }
+    } else if (_renderedModal != ActiveModalKind.none) {
+      if (animate) {
+        _controller.reverse();
+      } else {
+        _controller.value = 0.0;
+        _renderedModal = ActiveModalKind.none;
+      }
+    }
+  }
+
+  void _onAnimStatus(AnimationStatus status) {
+    if (status == AnimationStatus.dismissed &&
+        widget.nav.activeModal == ActiveModalKind.none &&
+        mounted) {
+      setState(() => _renderedModal = ActiveModalKind.none);
+    }
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_renderedModal == ActiveModalKind.none) {
+      return const SizedBox.shrink();
+    }
+
+    final Widget? modalChild = switch (_renderedModal) {
+      ActiveModalKind.sleepTimer => const WindChimeSleepTimerModal(),
+      ActiveModalKind.colorPicker => const WindChimeColorPickerModal(),
+      ActiveModalKind.trackDetail when _cachedDetailTrackId != null =>
+        WindChimeTrackDetailModal(trackId: _cachedDetailTrackId!),
+      ActiveModalKind.tabEditor => const WindChimeTabEditorModal(),
+      ActiveModalKind.confirmDialog when _cachedConfirmPayload != null =>
+        WindChimeConfirmDialogModal(payload: _cachedConfirmPayload!),
+      ActiveModalKind.onboarding => Consumer(
+        builder: (context, ref, _) => WindChimeOnboardingOverlay(
+          onFinished: () =>
+              ref.read(shellNavigationProvider.notifier).closeModal(),
+        ),
+      ),
+      _ => null,
+    };
+
+    if (modalChild == null) return const SizedBox.shrink();
+
+    final isInteractive = widget.nav.activeModal != ActiveModalKind.none;
+
+    return Positioned.fill(
+      child: IgnorePointer(
+        ignoring: !isInteractive,
+        child: AnimatedBuilder(
+          animation: _controller,
+          builder: (context, child) {
+            final t = Curves.ease.transform(_controller.value);
+            return Opacity(opacity: t.clamp(0.0, 1.0), child: child);
+          },
+          child: Stack(fit: StackFit.expand, children: [modalChild]),
         ),
       ),
     );

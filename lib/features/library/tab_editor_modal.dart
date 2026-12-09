@@ -28,9 +28,9 @@ class WindChimeTabEditorModal extends ConsumerWidget {
         behavior: HitTestBehavior.opaque,
         onTap: () => ref.read(shellNavigationProvider.notifier).closeModal(),
         child: BackdropFilter(
-          filter: ImageFilter.blur(sigmaX: 16, sigmaY: 16),
+          filter: ImageFilter.blur(sigmaX: 20, sigmaY: 20),
           child: Container(
-            color: Colors.black.withValues(alpha: 0.30),
+            color: Colors.transparent,
             alignment: Alignment.center,
             padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 44),
             child: GestureDetector(
@@ -40,9 +40,6 @@ class WindChimeTabEditorModal extends ConsumerWidget {
                 height: (size.height * 0.78).clamp(360.0, 660.0),
                 borderRadius: BorderRadius.circular(25),
                 padding: const EdgeInsets.all(18),
-                surfaceTint: glass.isLightCover
-                    ? Colors.white.withValues(alpha: 0.34)
-                    : Colors.black.withValues(alpha: 0.30),
                 child: Column(
                   children: [
                     Row(

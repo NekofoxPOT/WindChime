@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:windchime/app/shell/navigation_state.dart';
 import 'package:windchime/app/state/windchime_state.dart';
 import 'package:windchime/app/theme/windchime_glass_theme.dart';
+import 'package:windchime/app/theme/windchime_motion.dart';
 import 'package:windchime/app/widgets/glass_container.dart';
 import 'package:windchime/app/widgets/tactile_glass_button.dart';
 
@@ -93,20 +94,23 @@ class _WindChimeColorPickerModalState
         behavior: HitTestBehavior.opaque,
         onTap: () => ref.read(shellNavigationProvider.notifier).closeModal(),
         child: BackdropFilter(
-          filter: ImageFilter.blur(sigmaX: 18, sigmaY: 18),
+          filter: ImageFilter.blur(sigmaX: 20, sigmaY: 20),
           child: Container(
-            color: Colors.black.withValues(alpha: 0.34),
+            color: Colors.transparent,
             alignment: Alignment.center,
             padding: const EdgeInsets.symmetric(horizontal: 20),
             child: GestureDetector(
               onTap: () {},
-              child: WindChimeGlassContainer(
-                width: 320,
-                borderRadius: BorderRadius.circular(25),
-                padding: const EdgeInsets.all(18),
-                surfaceTint: glass.isLightCover
-                    ? Colors.white.withValues(alpha: 0.35)
-                    : Colors.black.withValues(alpha: 0.30),
+              child: TweenAnimationBuilder<double>(
+                tween: Tween<double>(begin: 0.85, end: 1.0),
+                duration: WindChimeMotion.standard,
+                curve: WindChimeMotion.jelly,
+                builder: (_, scale, child) =>
+                    Transform.scale(scale: scale, child: child),
+                child: WindChimeGlassContainer(
+                  width: 320,
+                  borderRadius: BorderRadius.circular(25),
+                  padding: const EdgeInsets.all(18),
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   children: [
@@ -383,6 +387,7 @@ class _WindChimeColorPickerModalState
                     ),
                   ],
                 ),
+              ),
               ),
             ),
           ),
