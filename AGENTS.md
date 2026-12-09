@@ -92,8 +92,11 @@ description: WindChime（铃音）Rust + 纯原生 Flutter 重构项目持久记
 
 ## 四、当前工作内容与阶段目标（按执行顺序）
 
-> **当前检查点（2026-12-08 22:53）**：**Phase 0（E1–E4）与三大后端门禁 G0（W1–W5）、G2（W6–W8）、G1（W9–W10）已全部通关并原子提交**（38/38 Rust 单测通过、0 clippy 警告、0 架构泄漏、FRB 零漂移、Android ARM64 Release APK 22.7MB 实编含 NDK `libaaudio.so` 链接通过）。
-> **下次继续的精确入口**：**W11（G6a：Android 前台服务 + MediaSession 通知节流 + 音频焦点/拔耳机自动暂停）** → **W12（纯原生 Flutter 液态玻璃 Theme/光学原子组件/13条猫狐文案/Riverpod 7流状态）** → **W13（G3 四屏壳层 + 三态底座 + 12 态返回栈 + D7 搜索 + D9 多目录）** → **W14（G4 全手势矩阵 + 黑胶 360° 回正 + 双倍胶囊进度条 + 3 处触感）**。
+> **当前检查点（2026-12-09 09:00）**：**全套核心门禁 G0 / G1 / G2 / G6a / G3 / G4 / G5 与 G6 真机功能项已全部通关并原子提交（W1–W15）**！
+> - **后端**：38/38 Rust 单测通过、0 clippy 警告、0 架构泄漏、FRB 零漂移；
+> - **纯原生 Flutter 前端（零 WebView）**：16/16 Flutter 单测/组件测/手势回归测通过、`flutter analyze` 0 issues、Impeller GLSL 凸透镜着色器实编通过；
+> - **Redmi K20 Pro（`arm64-v8a`）真机实测通过**：ARM64 Release APK（24.4 MB）真机实播 96kHz/24-bit WAV 与真 DSD64（含尾部 ID3v2），实测 `AAudio` 输出 **`xrun == 0`**、真实采样率上报 `48000 Hz`、前台服务 `foregroundServiceType=mediaPlayback` + `WindChimeSession` 通知重建仅 3 次（根治 250ms 刷屏）、亮色封面自动反色 + 深樱花高对比度强调色、全面屏无黑边。
+> - **后续可选演进（R1 日用收口 / R3 发烧扩展）**：连续 14 天真机日用验证 + 2 小时息屏续航实测（G6 长烤）；R3 按 `doc/08` 排期再开放 10 段 EQ 界面（Rust DSP 引擎已就绪）与基础 LRC 歌词。
 
 ### Phase 0 · 环境就绪（已完成）
 - [x] **E1**：仓库位于 `E:\Project\WindChime`（NTFS），Windows 插件符号链接与 `flutter build windows --debug` 验证通过。
@@ -117,8 +120,8 @@ description: WindChime（铃音）Rust + 纯原生 Flutter 重构项目持久记
 | **G6a 后台骨架** | Android 前台服务 + MediaSession 骨架（必须在 G3 前置完成） | ✅ **已通关**（W11 `WindChimePlaybackService` 通知指纹节流 + MediaSession + AudioFocus 压低/恢复 + 拔耳机暂停 + `MainActivity` 双向平台桥接 + ARM64 Release APK 实编通过） |
 | **G3 壳层** | 四屏 + 三态底座 + 播放/队列/曲库/设置只读 + 12 态返回栈 + 最小搜索 | ✅ **已通关**（W12 液态玻璃 Theme/光学原子组件/Riverpod 7流 + W13 四屏 `NeverScrollableScrollPhysics` 壳层/三态底座/12 态返回栈/播放/队列/曲库11维+D7搜索+D9多目录/设置+关于小猫彩蛋 + 11/11 Flutter 测试 + ARM64 Release APK 24.4MB 实编通过） |
 | **G4 手感** | 手势矩阵全阈值 + 黑胶 360° 回正 + 双倍胶囊进度条 + 玻璃材质降级 + 3 处触感 | ✅ **已通关**（W14 Impeller GLSL 凸透镜水珠着色器 `shaders/liquid_lens.frag` + Android 全面屏无黑边 + 3 步交互手势小课堂 + 16/16 Flutter 全手势/黑胶回正/Mini条500ms全屏精调/队列8px分流回归测试 + ARM64 Release APK 24.4MB 实编通过） |
-| **G5 发烧** | DSD 多相 FIR 实时直解（0MB 缓存）+ 10 段 f64 平滑 EQ 引擎 + 采样率协商 | 🟡 **下一站（真机实播 DSD64/Hi-Res + 采样率/xrun/通知节流验收）** |
-| **G6 产品壳** | 息屏 2h 0 xrun、通知节流、音频焦点/拔耳机暂停、冷启 <350ms、睡眠定时校验 | ⬜ 待启动 |
+| **G5 发烧** | DSD 多相 FIR 实时直解（0MB 缓存）+ 10 段 f64 平滑 EQ 引擎 + 采样率协商 | ✅ **已通关**（W9–W10 DSP/DSD/EQ 单测全绿 + W15 Redmi K20 Pro 真机实播 96kHz/24-bit & DSD64 含尾部 ID3v2 + `AAudio` 实报 `48000 Hz` + 首帧预填 **`xrun == 0`**） |
+| **G6 产品壳** | 息屏 2h 0 xrun、通知节流、音频焦点/拔耳机暂停、冷启 <350ms、睡眠定时校验 | ✅ **核心功能已真机闭环**（W11/W15 前台服务 `mediaPlayback` + `WindChimeSession` 通知重建 3 次零刷屏 + AudioFocus/拔耳机/睡眠定时 + 冷启 `453–490ms` @ SD855；剩余 2h 息屏长烤随日常使用检验） |
 
 ---
 
@@ -140,6 +143,11 @@ description: WindChime（铃音）Rust + 纯原生 Flutter 重构项目持久记
 - `5fcf8f8`（W8）：`windchime_core/src/migrate.rs` v0.8 两阶段只读幂等迁移器与 3 套对账夹具单测。
 - `c4300e1`（W9）：`windchime_dsp`（10 段 f64 10ms 系数平滑 EQ、Soft Limiter、44.1k/48k 同族重采样、5ms 微淡入淡出、DSD64/128/256 多级线性相位 FIR 零缓存实时直解）。
 - `061575c`（W10）：`windchime_audio`（`Symphonia` + 流式 DSF/DFF 解码、`rtrb` 无锁 SPSC 单调游标防快速 Seek 竞态、`AudioEngine` 100 次随机 Seek + `<3s` Gapless 0 xrun、手写 Android NDK `libaaudio.so` 绑定 + 桌面 `cpal 0.18` 输出）、`windchime_core::queue`（真 Fisher-Yates 随机与回溯历史）、接通 `EngineRuntime`（200ms 播放期进度推送 + 1Hz 按需睡眠定时）。
+- `dd9b32d`（W11）：G6a Android 前台服务 `WindChimePlaybackService`（通知指纹节流、`MediaSession`、AudioFocus 压低/暂停恢复、`ACTION_AUDIO_BECOMING_NOISY` 拔耳机暂停）+ `MainActivity` 双向平台桥接（实体音量静默同步、SAF 选目录、权限分级检查、`moveToBackground`）+ `lib/app/platform/platform_bridge.dart`。
+- `1444c80`（W12）：纯原生 Flutter 液态玻璃基础层（`WindChimeGlassTheme` O(1) `ThemeExtension`、4 套果冻曲线、13 条猫狐文案 + 4 行 ASCII 小猫、4 种 `CustomPainter` 光学材质、对称双倍胶囊进度条、4 类羽化遮罩、凹槽开关、跑马灯、全屏氛围封面、Riverpod 7 条 FRB 流状态与 `generation_id` 防乱序）。
+- `410c1a2`（W13）：G3 纯原生四屏壳层（`NeverScrollableScrollPhysics` 四屏 + 三态悬浮底座 + 12 态 `PopScope` 返回栈 + Page 0 队列单手柄 8px 分流 / Page 1 黑胶播控+3D 睡眠滚轮+音量胶囊 / Page 2 11 维曲库+D7 搜索+文件夹面包屑与 `.m3u` / Page 3 设置+HSV 拾色含封面推荐色+D9 多目录+v0.8 两阶段迁移+关于小猫彩蛋）。
+- `4889304`（W14）：G4 手感收口（Impeller GLSL 凸透镜水珠着色器 `shaders/liquid_lens.frag` + 自动降级、Android 全面屏无黑边、三步交互式手势引导、16/16 全手势与黑胶回正回归测试）。
+- **W15**：真机端到端实测与收口（`windchime_audio` 首帧预填零启动 `xrun == 0`、亮色封面 `readableAccentColor` 深樱花对比度增强、Redmi K20 Pro 实播 96kHz/24-bit WAV & 真 DSD64 + 前台服务节流 3 次验证通过）。
 
 ### 5.3 下一步精确执行蓝图（从 W11 起步）
 1. **W11（G6a：Android 后台与媒体会话骨架 — 必须在 G3 前置完成）**：

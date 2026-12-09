@@ -299,6 +299,7 @@ fn run_decode_loop<F>(
     let mut eq = TenBandEqChain::new_flat(out_sr);
     let mut decoder: Option<Box<dyn AudioDecoder>> = None;
     let mut decoder_eof = false;
+    let mut pending_start_play = false;
     let mut resampler = StereoResampler::new(out_sr, out_sr);
     let mut active_gen: u64 = 0;
 
@@ -315,7 +316,9 @@ fn run_decode_loop<F>(
         // Process all pending control commands without blocking when actively decoding
         let mut drain_cmds = || -> bool {
             loop {
-                let actively_decoding = decoder.is_some() && !decoder_eof && shared.is_playing();
+                let actively_decoding = decoder.is_some()
+                    && !decoder_eof
+                    && (shared.is_playing() || pending_start_play);
                 let cmd = if actively_decoding {
                     match cmd_rx.try_recv() {
                         Ok(c) => c,
@@ -338,9 +341,16 @@ fn run_decode_loop<F>(
                     EngineCommand::SetEqBand { index, kind, band } => {
                         eq.set_band(index, kind, band);
                     }
-                    EngineCommand::Play => shared.set_playing(true),
-                    EngineCommand::Pause => shared.set_playing(false),
+                    EngineCommand::Play => {
+                        pending_start_play = false;
+                        shared.set_playing(true);
+                    }
+                    EngineCommand::Pause => {
+                        pending_start_play = false;
+                        shared.set_playing(false);
+                    }
                     EngineCommand::Stop => {
+                        pending_start_play = false;
                         shared.set_playing(false);
                         shared.mark_stale_up_to(total_written_samples);
                         shared.reset_played_frames(0);
@@ -390,7 +400,10 @@ fn run_decode_loop<F>(
                                 duration_ms.store(dur, Ordering::Release);
                                 base_position_ms.store(actual_start, Ordering::Release);
                                 shared.reset_played_frames(0);
-                                shared.set_playing(true);
+                                // Wait for the first decoded PCM block to enter `rtrb` before
+                                // opening the RT gate so AAudio never sees startup xruns.
+                                shared.set_playing(false);
+                                pending_start_play = true;
 
                                 decoder = Some(dec);
                                 on_event(AudioEngineEvent::TrackStarted {
@@ -454,6 +467,10 @@ fn run_decode_loop<F>(
                     chunk.commit_all();
                     pending_offset += to_write;
                     total_written_samples += to_write as u64;
+                    if pending_start_play {
+                        pending_start_play = false;
+                        shared.set_playing(true);
+                    }
                 }
             }
             if pending_offset >= pending_out.len() {

@@ -90,6 +90,19 @@ class WindChimeGlassTheme extends ThemeExtension<WindChimeGlassTheme> {
   final Color recessedTrackColor;
   final Color warningColor;
 
+  /// High-legibility accent color for text & icons on light covers (`L > 128`).
+  /// Keeps pastel Sakura Pink (#F4C6CE) intact for liquid fills & dark covers while
+  /// deepening bright accents on bright covers so active labels stay crisp.
+  Color get readableAccentColor {
+    if (!isLightCover) return accentColor;
+    if (accentColor.computeLuminance() <= 0.48) return accentColor;
+    final hsl = HSLColor.fromColor(accentColor);
+    return hsl
+        .withSaturation((hsl.saturation + 0.16).clamp(0.0, 1.0))
+        .withLightness(0.38)
+        .toColor();
+  }
+
   /// Material D adaptive frosted glass rule (doc/02 §2.2):
   /// When background blur drops to <= 10px, album artwork details sharpen, so regular
   /// glass capsules automatically enable local 10px `BackdropFilter` for legibility.

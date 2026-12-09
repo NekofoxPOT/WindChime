@@ -310,7 +310,7 @@ class _WindChimeLibraryPageState extends ConsumerState<WindChimeLibraryPage> {
                                           ? FontWeight.w700
                                           : FontWeight.w600,
                                       color: selected
-                                          ? glass.accentColor
+                                          ? glass.readableAccentColor
                                           : glass.foregroundStrongColor,
                                     ),
                                   ),

@@ -520,7 +520,9 @@ class _WindChimeFloatingTaskbarState
               child: Icon(
                 _navIcons[index],
                 size: 23,
-                color: selected ? glass.accentColor : glass.foregroundColor,
+                color: selected
+                    ? glass.readableAccentColor
+                    : glass.foregroundColor,
               ),
             ),
           );

@@ -429,7 +429,7 @@ class _WindChimePlayerPageState extends ConsumerState<WindChimePlayerPage> {
                 style: TextStyle(
                   fontSize: 11,
                   fontWeight: FontWeight.w700,
-                  color: glass.accentColor,
+                  color: glass.readableAccentColor,
                   letterSpacing: 0.6,
                 ),
               ),
