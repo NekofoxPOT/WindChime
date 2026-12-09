@@ -8,7 +8,6 @@ import 'package:windchime/app/state/windchime_state.dart';
 import 'package:windchime/app/theme/windchime_glass_theme.dart';
 import 'package:windchime/app/theme/windchime_motion.dart';
 import 'package:windchime/app/widgets/ambient_cover_backdrop.dart';
-import 'package:windchime/app/widgets/feather_mask.dart';
 import 'package:windchime/app/widgets/glass_container.dart';
 import 'package:windchime/app/widgets/marquee_text.dart';
 import 'package:windchime/app/widgets/tactile_glass_button.dart';
@@ -16,8 +15,19 @@ import 'package:windchime/app/widgets/windchime_icons.dart';
 import 'package:windchime/src/rust/api/commands/playback.dart' as rust_pb;
 import 'package:windchime/src/rust/api/dto.dart';
 
-/// Page 0: Virtualized Play Queue with Single-Handle 8px Axis-Disambiguation Gesture
-/// (left swipe >= 65px haptic trash delete / vertical drag FLIP reorder, doc/03 §2.3).
+/// Page 0: 1:1 Native Virtualized Play Queue reproducing `play_list/`:
+///
+/// - Top frosted header (`queue_show.css`): `90% × 50px`, `border-radius: 12.5px`,
+///   `blur(10px)`, strictly centered `current / total` (NO left/right icons), clickable
+///   to smoothly center the currently playing track!
+/// - Auto-updates highlight & smooth-centers when switching songs from anywhere.
+/// - Queue rows (`slide.css`): `50px` tall pill capsules (`radius 25`), `25×25` cover,
+///   unified pure `active_color` title highlight, 3-line neutral right-aligned audio specs,
+///   2-dot right drag handle with 8px axis lock:
+///   - Horizontal left swipe: independent `50×50` circular glass trash button at `right: -70px`
+///     (20px gap) follows 1:1 in lockstep, turns `active_color` + haptic at `>= 65px`, and
+///     spring-snaps back right with the row on cancel (`300ms jelly`).
+///   - Vertical drag: live swap reorder (`150ms` cooldown + haptic).
 class WindChimeQueuePage extends ConsumerStatefulWidget {
   const WindChimeQueuePage({super.key});
 
@@ -26,9 +36,13 @@ class WindChimeQueuePage extends ConsumerStatefulWidget {
 }
 
 class _WindChimeQueuePageState extends ConsumerState<WindChimeQueuePage> {
-  static const double _rowExtent = 62.0;
+  static const double _rowHeight = 50.0;
+  static const double _rowBottomMargin = 12.5;
+  static const double _rowExtent = _rowHeight + _rowBottomMargin;
+
   final ScrollController _scrollController = ScrollController();
   int _lastHandledScrollSeq = 0;
+  int? _lastSyncedIndex;
 
   @override
   void dispose() {
@@ -36,12 +50,12 @@ class _WindChimeQueuePageState extends ConsumerState<WindChimeQueuePage> {
     super.dispose();
   }
 
-  void _scrollToCurrentTrack() {
+  void _scrollToCurrentTrack({int? overrideIndex}) {
     final queue = ref.read(queueProvider);
-    final idx = queue.currentIndex;
+    final idx = overrideIndex ?? queue.currentIndex;
     if (idx == null || !_scrollController.hasClients) return;
     final viewport = _scrollController.position.viewportDimension;
-    final target = ((idx * _rowExtent) - (viewport * 0.4)).clamp(
+    final target = ((idx * _rowExtent) + 50.0 - (viewport * 0.42)).clamp(
       0.0,
       _scrollController.position.maxScrollExtent,
     );
@@ -55,16 +69,30 @@ class _WindChimeQueuePageState extends ConsumerState<WindChimeQueuePage> {
   @override
   Widget build(BuildContext context) {
     final queue = ref.watch(queueProvider);
-    final nav = ref.watch(shellNavigationProvider);
+    final scrollSeq = ref.watch(
+      shellNavigationProvider.select((s) => s.queueScrollRequestSeq),
+    );
     final glass = WindChimeGlassTheme.of(context);
     final media = MediaQuery.of(context);
-    final contentWidth = (media.size.width * 0.90).clamp(280.0, 520.0);
+    final screenWidth = media.size.width;
+    final contentWidth = (screenWidth * 0.90).clamp(280.0, 520.0);
+    final sideMargin = ((screenWidth - contentWidth) * 0.5).clamp(
+      12.0,
+      double.infinity,
+    );
 
-    if (nav.queueScrollRequestSeq != _lastHandledScrollSeq) {
-      _lastHandledScrollSeq = nav.queueScrollRequestSeq;
+    if (scrollSeq != _lastHandledScrollSeq) {
+      _lastHandledScrollSeq = scrollSeq;
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) _scrollToCurrentTrack();
       });
+    } else if (queue.currentIndex != _lastSyncedIndex) {
+      _lastSyncedIndex = queue.currentIndex;
+      if (queue.currentIndex != null && queue.items.isNotEmpty) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) _scrollToCurrentTrack(overrideIndex: queue.currentIndex);
+        });
+      }
     }
 
     final total = queue.items.length;
@@ -73,129 +101,111 @@ class _WindChimeQueuePageState extends ConsumerState<WindChimeQueuePage> {
         : 0;
 
     return Padding(
-      padding: EdgeInsets.only(top: media.padding.top + 12),
-      child: Center(
-        child: SizedBox(
-          width: contentWidth,
-          child: Column(
-            children: [
-              // Top frosted counter bar (`queue_show.css`: 50px height, 12.5px radius)
-              WindChimeGlassContainer(
-                forceBackdropBlur: true,
-                backdropSigma: 10,
-                height: 50,
-                borderRadius: BorderRadius.circular(12.5),
-                padding: const EdgeInsets.symmetric(horizontal: 16),
-                child: Row(
-                  children: [
-                    WindChimeIcon(
-                      WindChimeIconData.queue,
-                      size: 19,
-                      color: glass.accentColor,
-                    ),
-                    const SizedBox(width: 8),
-                    Text(
-                      '播放队列',
+      padding: EdgeInsets.only(top: media.padding.top + 10),
+      child: Stack(
+        children: [
+          // Full-width scroll viewport so the right-side `-70px` spring-following trash
+          // bubble renders smoothly inside the right 5% gutter without clipping!
+          Positioned.fill(
+            top: 25,
+            child: total == 0
+                ? Center(
+                    child: Text(
+                      '队列里还没有歌曲，去曲库挑一首吧 ~',
                       style: TextStyle(
-                        fontSize: 14.5,
-                        fontWeight: FontWeight.w700,
-                        color: glass.foregroundStrongColor,
+                        fontSize: 14,
+                        color: glass.foregroundMutedColor,
                       ),
                     ),
-                    const Spacer(),
-                    Text(
-                      total == 0 ? '空空如也' : '$displayIndex / $total',
-                      style: TextStyle(
-                        fontSize: 13,
-                        fontWeight: FontWeight.w700,
-                        color: glass.foregroundColor,
-                        fontFeatures: const [FontFeature.tabularFigures()],
-                      ),
+                  )
+                : CustomScrollView(
+                    controller: _scrollController,
+                    physics: const BouncingScrollPhysics(
+                      parent: AlwaysScrollableScrollPhysics(),
                     ),
-                    if (total > 0) ...[
-                      const SizedBox(width: 8),
-                      WindChimeTactileButton(
-                        minTouchSize: 36,
-                        pressedScale: WindChimeMotion.scaleIconPress,
-                        semanticLabel: '定位当前播放',
-                        onTap: _scrollToCurrentTrack,
-                        builder: (_, fg, _) => Icon(
-                          Icons.my_location_rounded,
-                          size: 18,
-                          color: fg,
+                    slivers: [
+                      SliverPadding(
+                        padding: EdgeInsets.only(
+                          top: 50, // Exact `play_list/index.html:38` 50px top spacer
+                          bottom: media.padding.bottom + 145,
                         ),
-                      ),
-                    ],
-                  ],
-                ),
-              ),
-              const SizedBox(height: 10),
-              Expanded(
-                child: total == 0
-                    ? Center(
-                        child: Text(
-                          '队列里还没有歌曲，去曲库挑一首吧 ~',
-                          style: TextStyle(
-                            fontSize: 14,
-                            color: glass.foregroundMutedColor,
-                          ),
-                        ),
-                      )
-                    : WindChimeFeatherMask(
-                        preset: WindChimeFeatherPreset.vertical25,
-                        child: CustomScrollView(
-                          controller: _scrollController,
-                          physics: const BouncingScrollPhysics(
-                            parent: AlwaysScrollableScrollPhysics(),
-                          ),
-                          slivers: [
-                            SliverPadding(
-                              padding: EdgeInsets.only(
-                                top: 6,
-                                bottom: media.padding.bottom + 140,
+                        sliver: SliverFixedExtentList.builder(
+                          itemExtent: _rowExtent,
+                          itemCount: total,
+                          itemBuilder: (context, index) {
+                            final item = queue.items[index];
+                            final isCurrent = queue.currentIndex == index;
+                            return Padding(
+                              padding: EdgeInsets.symmetric(
+                                horizontal: sideMargin,
                               ),
-                              sliver: SliverFixedExtentList.builder(
-                                itemExtent: _rowExtent,
-                                itemCount: total,
-                                itemBuilder: (context, index) {
-                                  final item = queue.items[index];
-                                  final isCurrent = queue.currentIndex == index;
-                                  return _QueueItemRow(
-                                    key: ValueKey<String>(
-                                      'q_${item.trackId}_$index',
+                              child: _QueueItemRow(
+                                key: ValueKey<String>(
+                                  'q_${item.trackId}_$index',
+                                ),
+                                item: item,
+                                index: index,
+                                totalCount: total,
+                                isCurrent: isCurrent,
+                                onTapPlay: () => unawaited(
+                                  rust_pb.playQueueIndex(index: index),
+                                ),
+                                onRemove: () => unawaited(
+                                  rust_pb.removeQueueItem(index: index),
+                                ),
+                                onSwapAdjacent: (targetIndex) {
+                                  ref
+                                      .read(queueProvider.notifier)
+                                      .reorderOptimistic(index, targetIndex);
+                                  unawaited(
+                                    rust_pb.reorderQueueItem(
+                                      fromIndex: index,
+                                      toIndex: targetIndex,
                                     ),
-                                    item: item,
-                                    index: index,
-                                    totalCount: total,
-                                    isCurrent: isCurrent,
-                                    onTapPlay: () => unawaited(
-                                      rust_pb.playQueueIndex(index: index),
-                                    ),
-                                    onRemove: () => unawaited(
-                                      rust_pb.removeQueueItem(index: index),
-                                    ),
-                                    onSwapAdjacent: (targetIndex) {
-                                      ref
-                                          .read(queueProvider.notifier)
-                                          .reorderOptimistic(index, targetIndex);
-                                      unawaited(
-                                        rust_pb.reorderQueueItem(
-                                          fromIndex: index,
-                                          toIndex: targetIndex,
-                                        ),
-                                      );
-                                    },
                                   );
                                 },
                               ),
-                            ),
-                          ],
+                            );
+                          },
                         ),
                       ),
-              ),
-            ],
+                    ],
+                  ),
           ),
-        ),
+
+          // Top frosted counter bar (`queue_show.css`: 90% × 50px, radius 12.5px, blur 10px)
+          // Pure centered `current / total` (NO icons); tapping smoothly locates playing song!
+          Positioned(
+            top: 0,
+            left: sideMargin,
+            right: sideMargin,
+            child: WindChimeTactileButton(
+              useGlassContainer: true,
+              forceBackdropBlur: true,
+              width: contentWidth,
+              height: 50,
+              minTouchSize: 50,
+              borderRadius: BorderRadius.circular(12.5),
+              pressedScale: 0.96,
+              semanticLabel: '定位当前播放歌曲',
+              onTap: total > 0
+                  ? () {
+                      HapticFeedback.selectionClick();
+                      _scrollToCurrentTrack();
+                    }
+                  : null,
+              builder: (_, _, _) => Text(
+                total == 0 ? '0 / 0' : '$displayIndex / $total',
+                style: TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w700,
+                  color: glass.foregroundStrongColor,
+                  fontFeatures: const [FontFeature.tabularFigures()],
+                ),
+              ),
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -234,6 +244,8 @@ class _QueueItemRowState extends State<_QueueItemRow> {
   _HandleAxisLock _axisLock = _HandleAxisLock.none;
   Offset _dragOrigin = Offset.zero;
   double _swipeLeftDx = 0.0;
+  double _frozenTrashDx = 0.0;
+  bool _trashVisible = false;
   bool _crossedDeleteThreshold = false;
   double _verticalAccumDy = 0.0;
   DateTime _lastSwapTime = DateTime.fromMillisecondsSinceEpoch(0);
@@ -252,23 +264,29 @@ class _QueueItemRowState extends State<_QueueItemRow> {
     final delta = e.position - _dragOrigin;
     if (_axisLock == _HandleAxisLock.none) {
       if (delta.distance < _axisDeadzonePx) return;
-      // Exact 8px axis disambiguation (doc/03 §2.3)
+      final nextLock = delta.dx.abs() > delta.dy.abs()
+          ? _HandleAxisLock.horizontalDelete
+          : _HandleAxisLock.verticalReorder;
       setState(() {
-        _axisLock = delta.dx.abs() > delta.dy.abs()
-            ? _HandleAxisLock.horizontalDelete
-            : _HandleAxisLock.verticalReorder;
+        _axisLock = nextLock;
+        if (nextLock == _HandleAxisLock.horizontalDelete) {
+          _trashVisible = true;
+        }
       });
     }
 
     if (_axisLock == _HandleAxisLock.horizontalDelete) {
-      final clamped = delta.dx.clamp(-110.0, 0.0);
+      // Exact `play_list/js/function.js:94`: 1:1 leftward follow clamped <= 0
+      final clamped = delta.dx.clamp(-140.0, 0.0);
       final crossed = clamped.abs() >= _deleteThresholdPx;
       if (crossed != _crossedDeleteThreshold) {
-        // Tactile confirmation at exact 65px delete threshold (doc/03 §2.3 & B6)
         HapticFeedback.mediumImpact();
         _crossedDeleteThreshold = crossed;
       }
-      setState(() => _swipeLeftDx = clamped);
+      setState(() {
+        _swipeLeftDx = clamped;
+        _trashVisible = true;
+      });
     } else if (_axisLock == _HandleAxisLock.verticalReorder) {
       _verticalAccumDy += e.delta.dy;
       final now = DateTime.now();
@@ -292,18 +310,24 @@ class _QueueItemRowState extends State<_QueueItemRow> {
         _swipeLeftDx.abs() >= _deleteThresholdPx;
 
     if (shouldDelete) {
+      // Freeze trash bubble in place while fading out (`function.js:194-209`),
+      // while row slides off left (`-120%`) and fades out!
       setState(() {
+        _frozenTrashDx = _swipeLeftDx;
         _deletingOut = true;
-        _swipeLeftDx = -400.0;
+        _trashVisible = false;
+        _swipeLeftDx = -420.0;
       });
-      await Future<void>.delayed(const Duration(milliseconds: 220));
+      await Future<void>.delayed(const Duration(milliseconds: 240));
       widget.onRemove();
       return;
     }
 
+    // Cancel: both row AND trash bubble spring-snap back right together (`300ms jelly`)!
     setState(() {
       _axisLock = _HandleAxisLock.none;
       _swipeLeftDx = 0.0;
+      _trashVisible = false;
       _crossedDeleteThreshold = false;
       _verticalAccumDy = 0.0;
     });
@@ -312,141 +336,194 @@ class _QueueItemRowState extends State<_QueueItemRow> {
   @override
   Widget build(BuildContext context) {
     final glass = WindChimeGlassTheme.of(context);
-    final trashProgress = (_swipeLeftDx.abs() / _deleteThresholdPx).clamp(
-      0.0,
-      1.0,
+    final specs = formatAudioSpecLines(
+      sampleRateHz: widget.item.sampleRateHz,
+      bitDepth: widget.item.bitDepth,
+      bitrateBps: widget.item.bitrateBps,
+      badge: widget.item.qualityBadge,
     );
+    final bool isDraggingHoriz =
+        _axisLock == _HandleAxisLock.horizontalDelete && !_deletingOut;
+    final double trashTx = _deletingOut ? _frozenTrashDx : _swipeLeftDx;
 
     return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 4),
+      padding: const EdgeInsets.only(bottom: 12.5),
       child: Stack(
-        alignment: Alignment.centerRight,
+        clipBehavior: Clip.none,
+        alignment: Alignment.centerLeft,
         children: [
-          // Circular 50×50 liquid-glass trash icon emerging on left swipe
-          if (_swipeLeftDx < -4)
-            Opacity(
-              opacity: trashProgress,
-              child: Transform.scale(
-                scale: 0.7 + 0.3 * trashProgress,
-                child: WindChimeGlassContainer(
-                  width: 48,
-                  height: 48,
-                  borderRadius: BorderRadius.circular(24),
-                  accentBorderColor: _crossedDeleteThreshold
-                      ? glass.accentColor
-                      : null,
+          // Exact `play_list/js/function.js:36-63`: independent 50×50 circular glass trash
+          // indicator at `right: -70` (20px gap behind row) following 1:1 with spring snap-back!
+          Positioned(
+            right: -70.0,
+            top: 0,
+            bottom: 0,
+            child: IgnorePointer(
+              child: AnimatedContainer(
+                duration: isDraggingHoriz
+                    ? Duration.zero
+                    : WindChimeMotion.standard,
+                curve: WindChimeMotion.jelly,
+                transform: Matrix4.translationValues(trashTx, 0, 0),
+                child: AnimatedOpacity(
+                  opacity: _trashVisible ? 1.0 : 0.0,
+                  duration: const Duration(milliseconds: 160),
+                  curve: Curves.ease,
                   child: Center(
-                    child: Icon(
-                      Icons.delete_outline_rounded,
-                      size: 22,
-                      color: _crossedDeleteThreshold
-                          ? glass.accentColor
-                          : glass.foregroundStrongColor,
+                    child: WindChimeGlassContainer(
+                      width: 50,
+                      height: 50,
+                      borderRadius: BorderRadius.circular(25),
+                      alignment: Alignment.center,
+                      child: TweenAnimationBuilder<Color?>(
+                        tween: ColorTween(
+                          end: _crossedDeleteThreshold
+                              ? glass.accentColor
+                              : glass.foregroundColor,
+                        ),
+                        duration: WindChimeMotion.standard,
+                        curve: Curves.ease,
+                        builder: (_, color, _) => WindChimeIcon(
+                          WindChimeIconData.trash,
+                          size: 22,
+                          color: color ?? glass.foregroundColor,
+                        ),
+                      ),
                     ),
                   ),
                 ),
               ),
             ),
+          ),
 
-          // Sliding glass row body
+          // Sliding 50px pill row body (`slide.css`: radius 50px, 25×25 cover, 3-line specs, 2-dot handle)
           AnimatedContainer(
-            duration: _axisLock == _HandleAxisLock.horizontalDelete && !_deletingOut
+            duration: isDraggingHoriz
                 ? Duration.zero
-                : WindChimeMotion.medium,
-            curve: WindChimeMotion.jelly,
+                : WindChimeMotion.standard,
+            curve: _deletingOut ? Curves.ease : WindChimeMotion.jelly,
             transform: Matrix4.translationValues(_swipeLeftDx, 0, 0),
             child: AnimatedOpacity(
               opacity: _deletingOut ? 0.0 : 1.0,
-              duration: const Duration(milliseconds: 200),
+              duration: const Duration(milliseconds: 220),
               child: AnimatedScale(
                 scale: _rowPressed
                     ? WindChimeMotion.scaleContainerPress
                     : (_axisLock == _HandleAxisLock.verticalReorder
-                          ? 1.03
+                          ? 1.02
                           : 1.0),
-                duration: WindChimeMotion.fast,
-                curve: WindChimeMotion.snappyPress,
-                child: WindChimeGlassContainer(
-                  height: 54,
-                  borderRadius: BorderRadius.circular(25),
-                  child: Row(
-                    children: [
-                      // Tappable track body (isolated from drag handle!)
-                      Expanded(
-                        child: GestureDetector(
-                          behavior: HitTestBehavior.opaque,
-                          onTapDown: (_) => setState(() => _rowPressed = true),
-                          onTapUp: (_) => setState(() => _rowPressed = false),
-                          onTapCancel: () => setState(() => _rowPressed = false),
-                          onTap: widget.onTapPlay,
-                          child: Padding(
-                            padding: const EdgeInsets.only(left: 8, right: 6),
-                            child: Row(
-                              children: [
-                                WindChimeCoverImage(
-                                  coverPath: widget.item.thumbCoverPath,
-                                  size: 38,
-                                  borderRadius: BorderRadius.circular(10),
-                                  cacheDimension: 96,
-                                ),
-                                const SizedBox(width: 10),
-                                Expanded(
-                                  child: Column(
-                                    mainAxisAlignment: MainAxisAlignment.center,
-                                    crossAxisAlignment: CrossAxisAlignment.start,
-                                    children: [
-                                      WindChimeMarqueeText(
-                                        text: widget.item.title,
-                                        style: TextStyle(
-                                          fontSize: 13,
-                                          fontWeight: FontWeight.w700,
-                                          color: widget.isCurrent
-                                              ? glass.readableAccentColor
-                                              : glass.foregroundStrongColor,
-                                        ),
-                                      ),
-                                      const SizedBox(height: 1),
-                                      Text(
-                                        widget.item.artistDisplay,
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                        style: TextStyle(
-                                          fontSize: 11,
-                                          color: glass.foregroundMutedColor,
-                                        ),
-                                      ),
-                                    ],
+                duration: WindChimeMotion.medium,
+                curve: WindChimeMotion.jelly,
+                child: RepaintBoundary(
+                  child: WindChimeGlassContainer(
+                    height: 50,
+                    borderRadius: BorderRadius.circular(25),
+                    child: Row(
+                      children: [
+                        // Tappable track body (isolated from 2-dot drag handle!)
+                        Expanded(
+                          child: Listener(
+                            behavior: HitTestBehavior.opaque,
+                            onPointerDown: (_) =>
+                                setState(() => _rowPressed = true),
+                            onPointerUp: (_) {
+                              setState(() => _rowPressed = false);
+                              widget.onTapPlay();
+                            },
+                            onPointerCancel: (_) =>
+                                setState(() => _rowPressed = false),
+                            child: Padding(
+                              padding: const EdgeInsets.only(left: 12, right: 4),
+                              child: Row(
+                                children: [
+                                  Container(
+                                    decoration: BoxDecoration(
+                                      borderRadius: BorderRadius.circular(6.5),
+                                      boxShadow:
+                                          WindChimeGlassTheme.coverThumbShadows,
+                                    ),
+                                    child: WindChimeCoverImage(
+                                      coverPath: widget.item.thumbCoverPath,
+                                      size: 26,
+                                      borderRadius: BorderRadius.circular(6.5),
+                                      cacheDimension: 96,
+                                    ),
                                   ),
-                                ),
-                              ],
+                                  const SizedBox(width: 10),
+                                  Expanded(
+                                    child: Column(
+                                      mainAxisAlignment:
+                                          MainAxisAlignment.center,
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
+                                        WindChimeMarqueeText(
+                                          text: widget.item.title,
+                                          style: TextStyle(
+                                            fontSize: 13,
+                                            fontWeight: FontWeight.w700,
+                                            height: 1.15,
+                                            // Unified pure `active_color` (D13)!
+                                            color: widget.isCurrent
+                                                ? glass.accentColor
+                                                : glass.foregroundStrongColor,
+                                          ),
+                                        ),
+                                        const SizedBox(height: 1),
+                                        Text(
+                                          widget.item.artistDisplay,
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: TextStyle(
+                                            fontSize: 10,
+                                            height: 1.15,
+                                            color: glass.foregroundColor,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                  const SizedBox(width: 6),
+                                  // 3-line right-aligned neutral specs (`48khz / 24bit / 1668.5kbps`)
+                                  if (widget.item.sampleRateHz > 0)
+                                    Column(
+                                      mainAxisAlignment:
+                                          MainAxisAlignment.center,
+                                      crossAxisAlignment: CrossAxisAlignment.end,
+                                      children: [
+                                        _specLine(specs.line1, glass),
+                                        _specLine(specs.line2, glass),
+                                        _specLine(specs.line3, glass),
+                                      ],
+                                    ),
+                                ],
+                              ),
                             ),
                           ),
                         ),
-                      ),
 
-                      // Isolated 48×48 right double-dot single handle (blocks parent row scale!)
-                      Listener(
-                        behavior: HitTestBehavior.opaque,
-                        onPointerDown: _onHandlePointerDown,
-                        onPointerMove: _onHandlePointerMove,
-                        onPointerUp: (_) => unawaited(_onHandlePointerUp()),
-                        onPointerCancel: (_) => unawaited(_onHandlePointerUp()),
-                        child: SizedBox(
-                          width: 48,
-                          height: 48,
-                          child: Center(
-                            child: Column(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                _dot(glass.foregroundMutedColor),
-                                const SizedBox(height: 4),
-                                _dot(glass.foregroundMutedColor),
-                              ],
+                        // Isolated 2-dot drag handle (original `play_list/js/ark_update.js`)
+                        Listener(
+                          behavior: HitTestBehavior.opaque,
+                          onPointerDown: _onHandlePointerDown,
+                          onPointerMove: _onHandlePointerMove,
+                          onPointerUp: (_) => unawaited(_onHandlePointerUp()),
+                          onPointerCancel: (_) =>
+                              unawaited(_onHandlePointerUp()),
+                          child: SizedBox(
+                            width: 44,
+                            height: 50,
+                            child: Center(
+                              child: WindChimeIcon(
+                                WindChimeIconData.dragHandle,
+                                size: 22,
+                                color: glass.foregroundColor,
+                              ),
                             ),
                           ),
                         ),
-                      ),
-                    ],
+                      ],
+                    ),
                   ),
                 ),
               ),
@@ -457,11 +534,16 @@ class _QueueItemRowState extends State<_QueueItemRow> {
     );
   }
 
-  Widget _dot(Color color) {
-    return Container(
-      width: 4.5,
-      height: 4.5,
-      decoration: BoxDecoration(color: color, shape: BoxShape.circle),
+  Widget _specLine(String text, WindChimeGlassTheme glass) {
+    return Text(
+      text,
+      style: TextStyle(
+        fontSize: 8.2,
+        height: 1.15,
+        fontWeight: FontWeight.w500,
+        color: glass.foregroundColor,
+        fontFeatures: const [FontFeature.tabularFigures()],
+      ),
     );
   }
 }

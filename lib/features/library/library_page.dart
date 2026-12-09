@@ -15,13 +15,24 @@ import 'package:windchime/app/widgets/glass_container.dart';
 import 'package:windchime/app/widgets/marquee_text.dart';
 import 'package:windchime/app/widgets/tactile_glass_button.dart';
 import 'package:windchime/app/widgets/windchime_icons.dart';
+import 'package:windchime/features/library/tab_editor_modal.dart';
+import 'package:windchime/features/library/track_detail_modal.dart';
 import 'package:windchime/src/rust/api/commands/library.dart' as rust_lib;
 import 'package:windchime/src/rust/api/commands/playback.dart' as rust_pb;
 import 'package:windchime/src/rust/api/dto.dart';
 
-/// Page 2: Local Music Library (11 dimensions including Hi-Res & DSD, true
-/// `SliverFixedExtentList` virtualization, D7 minimal LIKE search, clickable folder
-/// breadcrumbs with `.m3u` support, and audiophile 3-line right-aligned specs).
+/// Page 2: 1:1 Native Local Music Library reproducing `files/` (`ref2_all_songs.png`,
+/// `ref2_p2.png`, `ref2_list_options.png`, `ref2_track_detail_real.png`) + D13 rules:
+///
+/// - Search button shielded for upcoming redesign; `外部歌曲` & `音乐目录` removed.
+/// - Top-right 4-dot button morphs **in-place** (`300ms jelly`) into Stage 1 small menu
+///   (`列表选项`) and Stage 2 (`列表选项` in-place FLIP reorder editor).
+/// - Category bar (`.choice_bar`): double-layered press bounce (`0.95` whole bar + `0.95` tab)
+///   with pure `active_color` highlight & `30px` horizontal feather.
+/// - Main card (`.files_main_bar`): simultaneous dual-card vertical bottom-sheet swap
+///   (`300ms cubic-bezier(0.34, 1.56, 0.64, 1)`, zero fade!), flat `62px` track rows without
+///   per-row glass borders (120fps!), `28×28` circular glass 3-dot button, and card-scoped
+///   blurred minimalist Track Detail popup.
 class WindChimeLibraryPage extends ConsumerStatefulWidget {
   const WindChimeLibraryPage({super.key});
 
@@ -31,12 +42,9 @@ class WindChimeLibraryPage extends ConsumerStatefulWidget {
 }
 
 class _WindChimeLibraryPageState extends ConsumerState<WindChimeLibraryPage> {
-  static const double _trackRowExtent = 70.0;
-  static const double _groupRowExtent = 66.0;
+  static const double _trackRowExtent = 65.0; // 62px height + 3px margin-bottom
+  static const double _groupRowExtent = 62.5; // 50px height + 12.5px margin-bottom
   static const int _pageSize = 200;
-
-  final TextEditingController _searchController = TextEditingController();
-  Timer? _searchDebounce;
 
   bool _loading = false;
   String? _error;
@@ -49,12 +57,16 @@ class _WindChimeLibraryPageState extends ConsumerState<WindChimeLibraryPage> {
   FolderListingDto? _folderListing;
 
   String _lastLoadKey = '';
-  bool _detailMenuOpen = false;
+  bool _choiceBarPressed = false;
+  bool _fourDotPressed = false;
+
+  // Keeps backdrop mounted during 300ms ease fade-out when closing 4-dot morph menu
+  bool _menuBackdropMounted = false;
+  Timer? _menuBackdropTimer;
 
   @override
   void dispose() {
-    _searchDebounce?.cancel();
-    _searchController.dispose();
+    _menuBackdropTimer?.cancel();
     super.dispose();
   }
 
@@ -67,8 +79,6 @@ class _WindChimeLibraryPageState extends ConsumerState<WindChimeLibraryPage> {
     return [
       engineReady,
       nav.activeLibraryTab.key,
-      nav.librarySearchOpen,
-      nav.librarySearchQuery.trim(),
       drill?.groupId ?? '',
       drill?.folderStack.join('|') ?? '',
       sync.tracksRevision,
@@ -91,29 +101,10 @@ class _WindChimeLibraryPageState extends ConsumerState<WindChimeLibraryPage> {
     }
 
     try {
-      // 1. D7 Minimal Search mode (single-field LIKE across title / artist / album)
-      if (nav.librarySearchOpen && nav.librarySearchQuery.trim().isNotEmpty) {
-        final offset = append ? _tracks.length : 0;
-        final page = await rust_lib.searchTracks(
-          query: nav.librarySearchQuery.trim(),
-          page: PageRequestDto(offset: offset, limit: _pageSize),
-        );
-        if (!mounted) return;
-        setState(() {
-          _tracks = append ? [..._tracks, ...page.items] : page.items;
-          _totalTrackCount = page.totalCount;
-          _hasMoreTracks = page.hasMore;
-          _groups = const [];
-          _folderListing = null;
-          _loading = false;
-        });
-        return;
-      }
-
       final tab = nav.activeLibraryTab;
       final drill = nav.libraryDrillDown;
 
-      // 2. Folder browser mode with breadcrumbs & `.m3u` listings
+      // 1. Folder browser mode with breadcrumbs & `.m3u` listings
       if (tab == LibraryTabId.folders) {
         final currentDir = (drill != null && drill.folderStack.isNotEmpty)
             ? drill.folderStack.last
@@ -131,7 +122,7 @@ class _WindChimeLibraryPageState extends ConsumerState<WindChimeLibraryPage> {
         return;
       }
 
-      // 3. First-level group tabs (Artist / Album / AlbumArtist / Genre / Playlist)
+      // 2. First-level group tabs (Artist / Album / AlbumArtist / Genre / Playlist)
       final groupKind = _groupKindForTab(tab);
       if (groupKind != null && drill == null) {
         final page = await rust_lib.queryGroups(
@@ -150,7 +141,7 @@ class _WindChimeLibraryPageState extends ConsumerState<WindChimeLibraryPage> {
         return;
       }
 
-      // 4. Flat or drilled-down track list
+      // 3. Flat or drilled-down track list
       final filter = _trackFilterFor(tab, drill);
       final offset = append ? _tracks.length : 0;
       final page = await rust_lib.queryTracks(
@@ -209,7 +200,6 @@ class _WindChimeLibraryPageState extends ConsumerState<WindChimeLibraryPage> {
       LibraryTabId.favorites => const TrackFilterDto.favorites(),
       LibraryTabId.hiRes => const TrackFilterDto.hiRes(),
       LibraryTabId.dsd => const TrackFilterDto.dsd(),
-      LibraryTabId.externalTracks => const TrackFilterDto.external_(),
       _ => const TrackFilterDto.all(),
     };
   }
@@ -221,17 +211,33 @@ class _WindChimeLibraryPageState extends ConsumerState<WindChimeLibraryPage> {
     await rust_pb.setQueueAndPlay(trackIds: ids, startIndex: index);
   }
 
+  void _syncMenuBackdrop(bool open) {
+    if (open) {
+      _menuBackdropTimer?.cancel();
+      _menuBackdropMounted = true;
+    } else if (_menuBackdropMounted && _menuBackdropTimer == null) {
+      _menuBackdropTimer = Timer(WindChimeMotion.standard, () {
+        _menuBackdropTimer = null;
+        if (!mounted) return;
+        setState(() => _menuBackdropMounted = false);
+      });
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final nav = ref.watch(shellNavigationProvider);
-    final prefs = ref.watch(uiPrefsProvider);
+    final visibleTabs = ref.watch(
+      uiPrefsProvider.select((s) => s.visibleTabs),
+    );
     final sync = ref.watch(librarySyncProvider);
-    final bootstrap = ref.watch(engineBootstrapProvider);
-    final activeTrackId = ref.watch(playbackProvider.select((s) => s.track?.id));
+    final engineReady = ref.watch(
+      engineBootstrapProvider.select((s) => s.ready),
+    );
     final glass = WindChimeGlassTheme.of(context);
 
-    final nextKey = _computeLoadKey(nav, sync, bootstrap.ready);
-    if (bootstrap.ready && nextKey != _lastLoadKey) {
+    final nextKey = _computeLoadKey(nav, sync, engineReady);
+    if (engineReady && nextKey != _lastLoadKey) {
       _lastLoadKey = nextKey;
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) unawaited(_loadCurrentView());
@@ -239,366 +245,367 @@ class _WindChimeLibraryPageState extends ConsumerState<WindChimeLibraryPage> {
     }
 
     final media = MediaQuery.of(context);
-    final contentWidth = (media.size.width * 0.90).clamp(280.0, 520.0);
-    final visibleTabs = prefs.visibleTabs;
+    final screenW = media.size.width;
+    final screenH = media.size.height;
+    final contentWidth = (screenW * 0.90).clamp(280.0, 520.0);
+    final sideMargin = ((screenW - contentWidth) * 0.5).clamp(
+      12.0,
+      double.infinity,
+    );
+    final headerTop = media.padding.top + 22.0;
+
+    final bool isMenuStage1 = nav.activeModal == ActiveModalKind.libraryMenu;
+    final bool isMenuStage2 = nav.activeModal == ActiveModalKind.tabEditor;
+    final bool isMorphOpen = isMenuStage1 || isMenuStage2;
+    _syncMenuBackdrop(isMorphOpen);
+
+    final int? detailTrackId = nav.activeModal == ActiveModalKind.trackDetail
+        ? nav.detailTrackId
+        : null;
+
+    // Exact `#files_detail` 3-stage morph geometry (`files_detail..css:1-41`)
+    final double morphRight = isMenuStage2
+        ? sideMargin
+        : (isMenuStage1 ? screenW * 0.20 : sideMargin);
+    final double morphTop = isMenuStage2
+        ? (media.padding.top + screenH * 0.06)
+        : (isMenuStage1 ? screenH * 0.25 : headerTop - 6.0);
+    final double morphWidth = isMenuStage2
+        ? contentWidth
+        : (isMenuStage1 ? screenW * 0.60 : 50.0);
+    final double morphHeight = isMenuStage2
+        ? (screenH * 0.66).clamp(320.0, 620.0)
+        : (isMenuStage1 ? 114.0 : 50.0);
+    final double morphRadius = isMenuStage2 ? 25.0 : (isMenuStage1 ? 20.0 : 25.0);
 
     return Stack(
       fit: StackFit.expand,
       children: [
+        // Main Library Column
         Padding(
-          padding: EdgeInsets.only(top: media.padding.top + 14),
+          padding: EdgeInsets.only(top: headerTop),
           child: Center(
             child: SizedBox(
               width: contentWidth,
               child: Column(
                 children: [
-                  // Header Row matching `files/index.html` (`ref_p2.png`): `文件浏览` + Search + 4-Dot Morph Menu
-                  Row(
-                    children: [
-                      Text(
+                  // Header Row (`files/index.html:33`): `文件浏览` left (4-dot floats on top!)
+                  SizedBox(
+                    height: 38,
+                    child: Align(
+                      alignment: Alignment.centerLeft,
+                      child: Text(
                         '文件浏览',
                         style: TextStyle(
-                          fontSize: 24,
+                          fontSize: 28,
                           fontWeight: FontWeight.w700,
+                          height: 1.1,
                           color: glass.foregroundStrongColor,
                         ),
                       ),
-                      const Spacer(),
-                      // D7 Search Toggle Button
-                      WindChimeTactileButton(
-                        useGlassContainer: true,
-                        forceBackdropBlur: true,
-                        width: 44,
-                        height: 44,
-                        borderRadius: BorderRadius.circular(22),
-                        isActive: nav.librarySearchOpen,
-                        semanticLabel: '搜索歌曲',
-                        onTap: () {
-                          final nextOpen = !nav.librarySearchOpen;
-                          if (!nextOpen) _searchController.clear();
-                          ref
-                              .read(shellNavigationProvider.notifier)
-                              .setLibrarySearchOpen(nextOpen);
-                        },
-                        builder: (_, fg, _) => WindChimeIcon(
-                          nav.librarySearchOpen
-                              ? WindChimeIconData.close
-                              : WindChimeIconData.search,
-                          size: 20,
-                          color: fg,
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      // Right-top 4-dot Morph Menu Button (`#files_detail`, `ref_p2.png`)
-                      WindChimeTactileButton(
-                        useGlassContainer: true,
-                        forceBackdropBlur: true,
-                        width: 48,
-                        height: 48,
-                        borderRadius: BorderRadius.circular(24),
-                        semanticLabel: '分类栏设置',
-                        onTap: () => setState(() => _detailMenuOpen = true),
-                        builder: (_, fg, _) => WindChimeIcon(
-                          WindChimeIconData.fourDots,
-                          size: 24,
-                          color: fg,
-                        ),
-                      ),
-                    ],
+                    ),
                   ),
-                  const SizedBox(height: 14),
+                  const SizedBox(height: 22),
 
-                  // Full-width Horizontal Bouncing Category Bar (`choice_bar.css`: 50px height, horizontal30 feather)
-                  WindChimeGlassContainer(
-                    forceBackdropBlur: true,
-                    backdropSigma: 10,
-                    height: 50,
-                    borderRadius: BorderRadius.circular(25),
-                    child: WindChimeFeatherMask(
-                      preset: WindChimeFeatherPreset.horizontal30,
-                      child: ListView.separated(
-                        scrollDirection: Axis.horizontal,
-                        physics: const BouncingScrollPhysics(),
-                        padding: const EdgeInsets.symmetric(horizontal: 15),
-                        itemCount: visibleTabs.length,
-                        separatorBuilder: (_, _) => Center(
-                          child: Container(
-                            width: 2,
-                            height: 20,
-                            margin: const EdgeInsets.symmetric(horizontal: 3),
-                            decoration: BoxDecoration(
-                              color: glass.dividerColor,
-                              borderRadius: BorderRadius.circular(1),
-                            ),
-                          ),
-                        ),
-                        itemBuilder: (context, index) {
-                          final tab = visibleTabs[index];
-                          final selected =
-                              !nav.librarySearchOpen &&
-                              nav.activeLibraryTab == tab;
-                          return Center(
-                            child: GestureDetector(
-                              behavior: HitTestBehavior.opaque,
-                              onTap: () {
-                                HapticFeedback.selectionClick();
-                                if (nav.librarySearchOpen) {
-                                  ref
-                                      .read(shellNavigationProvider.notifier)
-                                      .setLibrarySearchOpen(false);
-                                  _searchController.clear();
-                                }
-                                ref
-                                    .read(shellNavigationProvider.notifier)
-                                    .selectLibraryTab(tab);
-                              },
-                              child: AnimatedContainer(
-                                duration: const Duration(milliseconds: 200),
-                                curve: Curves.ease,
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 15,
-                                  vertical: 8,
+                  // Category Bar (`.choice_bar`: 90% × 50px, double-layered 0.95 press bounce!)
+                  Listener(
+                    onPointerDown: (_) =>
+                        setState(() => _choiceBarPressed = true),
+                    onPointerUp: (_) =>
+                        setState(() => _choiceBarPressed = false),
+                    onPointerCancel: (_) =>
+                        setState(() => _choiceBarPressed = false),
+                    child: AnimatedScale(
+                      scale: _choiceBarPressed
+                          ? WindChimeMotion.scaleContainerPress
+                          : 1.0,
+                      duration: WindChimeMotion.fast,
+                      curve: Curves.ease,
+                      child: WindChimeGlassContainer(
+                        forceBackdropBlur: true,
+                        backdropSigma: 10,
+                        height: 50,
+                        borderRadius: BorderRadius.circular(25),
+                        child: WindChimeFeatherMask(
+                          preset: WindChimeFeatherPreset.horizontal30,
+                          child: ListView.separated(
+                            scrollDirection: Axis.horizontal,
+                            physics: const BouncingScrollPhysics(),
+                            padding: const EdgeInsets.symmetric(horizontal: 15),
+                            itemCount: visibleTabs.length,
+                            separatorBuilder: (_, _) => Center(
+                              child: Container(
+                                width: 2,
+                                height: 20,
+                                margin: const EdgeInsets.symmetric(
+                                  horizontal: 3,
                                 ),
                                 decoration: BoxDecoration(
-                                  borderRadius: BorderRadius.circular(20),
-                                  color: selected
-                                      ? glass.activeChipSurfaceColor
-                                      : Colors.transparent,
-                                ),
-                                child: Text(
-                                  tab.label,
-                                  style: TextStyle(
-                                    fontSize: 14,
-                                    fontWeight: FontWeight.w600,
-                                    color: selected
-                                        ? glass.accentColor
-                                        : glass.foregroundStrongColor,
-                                  ),
+                                  color: glass.dividerColor,
+                                  borderRadius: BorderRadius.circular(1),
                                 ),
                               ),
                             ),
-                          );
-                        },
+                            itemBuilder: (context, index) {
+                              final tab = visibleTabs[index];
+                              final selected = nav.activeLibraryTab == tab;
+                              return _ChoiceTabItem(
+                                label: tab.label,
+                                selected: selected,
+                                glass: glass,
+                                onTap: () {
+                                  HapticFeedback.selectionClick();
+                                  ref
+                                      .read(shellNavigationProvider.notifier)
+                                      .selectLibraryTab(tab);
+                                },
+                              );
+                            },
+                          ),
+                        ),
                       ),
                     ),
                   ),
 
-              // D7 Minimal Search Input Capsule
-              if (nav.librarySearchOpen) ...[
-                const SizedBox(height: 8),
-                WindChimeGlassContainer(
-                  forceBackdropBlur: true,
-                  backdropSigma: 12,
-                  height: 44,
-                  borderRadius: BorderRadius.circular(22),
-                  padding: const EdgeInsets.symmetric(horizontal: 14),
-                  child: Row(
-                    children: [
-                      Icon(
-                        Icons.search_rounded,
-                        size: 18,
-                        color: glass.foregroundMutedColor,
-                      ),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: TextField(
-                          controller: _searchController,
-                          autofocus: true,
-                          style: TextStyle(
-                            fontSize: 14,
-                            color: glass.foregroundStrongColor,
-                          ),
-                          decoration: InputDecoration(
-                            isDense: true,
-                            border: InputBorder.none,
-                            hintText: '搜索标题、歌手或专辑...',
-                            hintStyle: TextStyle(
-                              fontSize: 13.5,
-                              color: glass.foregroundMutedColor,
+                  // Breadcrumb bar for group drill-down or folder navigation
+                  if (nav.libraryDrillDown != null ||
+                      nav.activeLibraryTab == LibraryTabId.folders) ...[
+                    const SizedBox(height: 8),
+                    _buildBreadcrumbBar(nav, glass),
+                  ],
+
+                  // Scan progress banner while Rust background scanner runs
+                  if (sync.scanning) ...[
+                    const SizedBox(height: 8),
+                    WindChimeGlassContainer(
+                      height: 36,
+                      borderRadius: BorderRadius.circular(18),
+                      padding: const EdgeInsets.symmetric(horizontal: 14),
+                      child: Row(
+                        children: [
+                          SizedBox(
+                            width: 14,
+                            height: 14,
+                            child: CircularProgressIndicator(
+                              strokeWidth: 2,
+                              color: glass.accentColor,
                             ),
                           ),
-                          onChanged: (value) {
-                            _searchDebounce?.cancel();
-                            _searchDebounce = Timer(
-                              const Duration(milliseconds: 160),
-                              () {
-                                if (!mounted) return;
-                                ref
-                                    .read(shellNavigationProvider.notifier)
-                                    .setLibrarySearchQuery(value);
-                              },
-                            );
-                          },
-                        ),
-                      ),
-                      if (_searchController.text.isNotEmpty)
-                        GestureDetector(
-                          onTap: () {
-                            _searchController.clear();
-                            ref
-                                .read(shellNavigationProvider.notifier)
-                                .setLibrarySearchQuery('');
-                          },
-                          child: Icon(
-                            Icons.clear_rounded,
-                            size: 18,
-                            color: glass.foregroundMutedColor,
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Text(
+                              '扫描中 ${sync.scanned}/${sync.total > 0 ? sync.total : "?"}  ${sync.currentFile}',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 11.5,
+                                color: glass.foregroundColor,
+                              ),
+                            ),
                           ),
-                        ),
-                    ],
-                  ),
-                ),
-              ],
-
-              // Breadcrumb bar for group drill-down or folder navigation
-              if (!nav.librarySearchOpen &&
-                  (nav.libraryDrillDown != null ||
-                      nav.activeLibraryTab == LibraryTabId.folders)) ...[
-                const SizedBox(height: 8),
-                _buildBreadcrumbBar(nav, glass),
-              ],
-
-              // Scan progress banner while Rust background scanner runs
-              if (sync.scanning) ...[
-                const SizedBox(height: 8),
-                WindChimeGlassContainer(
-                  height: 36,
-                  borderRadius: BorderRadius.circular(18),
-                  padding: const EdgeInsets.symmetric(horizontal: 14),
-                  child: Row(
-                    children: [
-                      SizedBox(
-                        width: 14,
-                        height: 14,
-                        child: CircularProgressIndicator(
-                          strokeWidth: 2,
-                          color: glass.accentColor,
-                        ),
+                        ],
                       ),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: Text(
-                          '扫描中 ${sync.scanned}/${sync.total > 0 ? sync.total : "?"}  ${sync.currentFile}',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            fontSize: 11.5,
-                            color: glass.foregroundColor,
+                    ),
+                  ],
+
+                  const SizedBox(height: 18),
+
+                  // Exact `.files_main_bar` Dual-Card Vertical Bottom-Sheet Swap!
+                  // Outgoing card slides DOWN off viewport while incoming card springs UP
+                  // simultaneously (`300ms cubic-bezier(0.34, 1.56, 0.64, 1)`, ZERO opacity fade!)
+                  Expanded(
+                    child: Padding(
+                      padding: EdgeInsets.only(
+                        bottom: media.padding.bottom + 140,
+                      ),
+                      child: AnimatedSwitcher(
+                        duration: WindChimeMotion.standard,
+                        switchInCurve: WindChimeMotion.snappyPress,
+                        switchOutCurve: WindChimeMotion.snappyPress,
+                        layoutBuilder: (currentChild, previousChildren) =>
+                            Stack(
+                              fit: StackFit.expand,
+                              clipBehavior: Clip.none,
+                              children: [
+                                ...previousChildren,
+                                ?currentChild,
+                              ],
+                            ),
+                        transitionBuilder: (child, animation) =>
+                            SlideTransition(
+                              position: Tween<Offset>(
+                                begin: const Offset(0, 1.12),
+                                end: Offset.zero,
+                              ).animate(animation),
+                              child: child,
+                            ),
+                        child: KeyedSubtree(
+                          key: ValueKey<String>(
+                            'card_${nav.activeLibraryTab.key}_${nav.libraryDrillDown?.groupId ?? ""}',
                           ),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ],
-
-              const SizedBox(height: 14),
-
-              // Main Liquid Glass Panel (`files_main_bar.css`, `ref_p2.png`) with slide-up tab switch!
-              Expanded(
-                child: Padding(
-                  padding: EdgeInsets.only(bottom: media.padding.bottom + 140),
-                  child: WindChimeGlassContainer(
-                    borderRadius: BorderRadius.circular(25),
-                    padding: const EdgeInsets.symmetric(horizontal: 10),
-                    child: AnimatedSwitcher(
-                      duration: WindChimeMotion.standard,
-                      switchInCurve: WindChimeMotion.snappyPress,
-                      switchOutCurve: Curves.easeOut,
-                      transitionBuilder: (child, anim) => SlideTransition(
-                        position: Tween<Offset>(
-                          begin: const Offset(0, 0.14),
-                          end: Offset.zero,
-                        ).animate(anim),
-                        child: FadeTransition(opacity: anim, child: child),
-                      ),
-                      child: KeyedSubtree(
-                        key: ValueKey<String>(
-                          '${nav.activeLibraryTab.key}_${nav.librarySearchOpen}_${nav.libraryDrillDown?.groupId ?? ""}',
-                        ),
-                        child: _buildMainContent(
-                          nav: nav,
-                          glass: glass,
-                          bottomPad: 20,
-                          activeTrackId: activeTrackId,
+                          child: WindChimeGlassContainer(
+                            borderRadius: BorderRadius.circular(25),
+                            child: Stack(
+                              fit: StackFit.expand,
+                              children: [
+                                Padding(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 14,
+                                  ),
+                                  child: _buildMainContent(
+                                    nav: nav,
+                                    glass: glass,
+                                    bottomPad: 20,
+                                  ),
+                                ),
+                                // Scoped Card-Only Blurred Minimalist Track Detail (`ref2_track_detail_real.png`)!
+                                WindChimeTrackDetailCardOverlay(
+                                  trackId: detailTrackId,
+                                  onClose: () => ref
+                                      .read(shellNavigationProvider.notifier)
+                                      .closeModal(),
+                                ),
+                              ],
+                            ),
+                          ),
                         ),
                       ),
                     ),
                   ),
-                ),
+                ],
               ),
-            ],
+            ),
           ),
         ),
-      ),
-    ),
 
-    // Morphing Detail Menu Overlay (`#files_detail.active`, `ref_lib_menu.png`)
-    if (_detailMenuOpen)
-      Positioned.fill(
-        child: GestureDetector(
-          behavior: HitTestBehavior.opaque,
-          onTap: () => setState(() => _detailMenuOpen = false),
-          child: BackdropFilter(
-            filter: ImageFilter.blur(sigmaX: 14, sigmaY: 14),
-            child: Container(
-              color: Colors.transparent,
-              alignment: const Alignment(0, -0.22),
+        // Fullscreen Backdrop behind in-place morphing `#files_detail` menu (`300ms ease`)
+        if (_menuBackdropMounted)
+          Positioned.fill(
+            child: IgnorePointer(
+              ignoring: !isMorphOpen,
               child: GestureDetector(
-                onTap: () {},
-                child: TweenAnimationBuilder<double>(
-                  tween: Tween<double>(begin: 0.72, end: 1.0),
+                behavior: HitTestBehavior.opaque,
+                onTap: () =>
+                    ref.read(shellNavigationProvider.notifier).closeModal(),
+                child: AnimatedOpacity(
+                  opacity: isMorphOpen ? 1.0 : 0.0,
                   duration: WindChimeMotion.standard,
-                  curve: WindChimeMotion.jelly,
-                  builder: (_, scale, child) =>
-                      Transform.scale(scale: scale, child: child),
-                  child: WindChimeGlassContainer(
-                    width: contentWidth * 0.72,
-                    borderRadius: BorderRadius.circular(22),
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 20,
-                      vertical: 22,
-                    ),
-                    child: Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-                      children: [
-                        _buildDetailMenuOption(
-                          glass: glass,
-                          icon: WindChimeIconData.listOptions,
-                          label: '列表选项',
-                          onTap: () {
-                            setState(() => _detailMenuOpen = false);
-                            ref
-                                .read(shellNavigationProvider.notifier)
-                                .openModal(ActiveModalKind.tabEditor);
-                          },
-                        ),
-                        _buildDetailMenuOption(
-                          glass: glass,
-                          icon: WindChimeIconData.plus,
-                          label: '音乐目录',
-                          onTap: () {
-                            setState(() => _detailMenuOpen = false);
-                            final navNotifier = ref.read(
-                              shellNavigationProvider.notifier,
-                            );
-                            navNotifier.setPage(ShellPageIndex.settings);
-                            navNotifier.openSettingsSubPage(
-                              SettingsSubPage.folderManager,
-                            );
-                          },
-                        ),
-                      ],
-                    ),
+                  curve: Curves.ease,
+                  child: BackdropFilter(
+                    filter: ImageFilter.blur(sigmaX: 10, sigmaY: 10),
+                    child: const ColoredBox(color: Colors.transparent),
                   ),
                 ),
               ),
             ),
           ),
+
+        // 1:1 In-Place Morphing `#files_detail` Container:
+        // Collapsed 50×50 4-dot circle -> Stage 1 Small Menu (`列表选项`) -> Stage 2 FLIP Editor!
+        AnimatedPositioned(
+          duration: WindChimeMotion.standard,
+          curve: WindChimeMotion.jelly,
+          right: morphRight,
+          top: morphTop,
+          width: morphWidth,
+          height: morphHeight,
+          child: AnimatedScale(
+            scale: (!isMorphOpen && _fourDotPressed)
+                ? WindChimeMotion.scaleButtonPress
+                : 1.0,
+            duration: _fourDotPressed
+                ? const Duration(milliseconds: 110)
+                : WindChimeMotion.standard,
+            curve: _fourDotPressed
+                ? Curves.easeOutCubic
+                : WindChimeMotion.jelly,
+            child: WindChimeGlassContainer(
+              forceBackdropBlur: true,
+              backdropSigma: 10,
+              borderRadius: BorderRadius.circular(morphRadius),
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  // Stage 0: 4-dot icon (`right: 0 <-> -50`, `300ms jelly`)
+                  AnimatedPositioned(
+                    duration: WindChimeMotion.standard,
+                    curve: WindChimeMotion.jelly,
+                    right: isMorphOpen ? -50.0 : 0.0,
+                    top: 0,
+                    width: 50,
+                    height: 50,
+                    child: IgnorePointer(
+                      ignoring: isMorphOpen,
+                      child: Semantics(
+                        container: true,
+                        button: true,
+                        label: '分类栏设置',
+                        child: Listener(
+                          behavior: HitTestBehavior.opaque,
+                          onPointerDown: (_) =>
+                              setState(() => _fourDotPressed = true),
+                          onPointerUp: (_) {
+                            setState(() => _fourDotPressed = false);
+                            ref
+                                .read(shellNavigationProvider.notifier)
+                                .openModal(ActiveModalKind.libraryMenu);
+                          },
+                          onPointerCancel: (_) =>
+                              setState(() => _fourDotPressed = false),
+                          child: Center(
+                            child: TweenAnimationBuilder<Color?>(
+                              tween: ColorTween(
+                                end:
+                                    (_fourDotPressed &&
+                                        glass.buttonHighlightEnabled)
+                                    ? glass.accentColor
+                                    : glass.foregroundStrongColor,
+                              ),
+                              duration: WindChimeMotion.standard,
+                              curve: Curves.ease,
+                              builder: (_, color, _) => WindChimeIcon(
+                                WindChimeIconData.fourDots,
+                                size: 26,
+                                color: color ?? glass.foregroundStrongColor,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+
+                  // Stage 1: Small Menu (`列表选项` centered, ready for future actions!)
+                  if (isMenuStage1)
+                    AnimatedOpacity(
+                      opacity: isMenuStage1 ? 1.0 : 0.0,
+                      duration: const Duration(milliseconds: 220),
+                      child: Center(
+                        child: _buildDetailMenuOption(
+                          glass: glass,
+                          icon: WindChimeIconData.listOptions,
+                          label: '列表选项',
+                          onTap: () => ref
+                              .read(shellNavigationProvider.notifier)
+                              .openModal(ActiveModalKind.tabEditor),
+                        ),
+                      ),
+                    ),
+
+                  // Stage 2: List Options FLIP Reorder Editor
+                  if (isMenuStage2)
+                    WindChimeTabEditorContent(
+                      onBack: () => ref
+                          .read(shellNavigationProvider.notifier)
+                          .openModal(ActiveModalKind.libraryMenu),
+                    ),
+                ],
+              ),
+            ),
+          ),
         ),
-      ),
-  ],
-);
+      ],
+    );
   }
 
   Widget _buildDetailMenuOption({
@@ -614,9 +621,9 @@ class _WindChimeLibraryPageState extends ConsumerState<WindChimeLibraryPage> {
         mainAxisSize: MainAxisSize.min,
         children: [
           WindChimeGlassContainer(
-            width: 46,
-            height: 46,
-            borderRadius: BorderRadius.circular(23),
+            width: 44,
+            height: 44,
+            borderRadius: BorderRadius.circular(22),
             alignment: Alignment.center,
             child: WindChimeIcon(icon, size: 22, color: fg),
           ),
@@ -624,7 +631,7 @@ class _WindChimeLibraryPageState extends ConsumerState<WindChimeLibraryPage> {
           Text(
             label,
             style: TextStyle(
-              fontSize: 12,
+              fontSize: 11.5,
               fontWeight: FontWeight.w600,
               color: glass.foregroundColor,
             ),
@@ -690,14 +697,15 @@ class _WindChimeLibraryPageState extends ConsumerState<WindChimeLibraryPage> {
       child: Row(
         children: [
           GestureDetector(
-            onTap: () => ref.read(shellNavigationProvider.notifier).consumeBack(),
+            onTap: () =>
+                ref.read(shellNavigationProvider.notifier).consumeBack(),
             child: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
-                Icon(
-                  Icons.arrow_back_ios_new_rounded,
-                  size: 14,
-                  color: glass.readableAccentColor,
+                WindChimeIcon(
+                  WindChimeIconData.chevronBack,
+                  size: 16,
+                  color: glass.foregroundStrongColor,
                 ),
                 const SizedBox(width: 4),
                 Text(
@@ -705,7 +713,7 @@ class _WindChimeLibraryPageState extends ConsumerState<WindChimeLibraryPage> {
                   style: TextStyle(
                     fontSize: 12.5,
                     fontWeight: FontWeight.w600,
-                    color: glass.readableAccentColor,
+                    color: glass.foregroundStrongColor,
                   ),
                 ),
               ],
@@ -749,7 +757,7 @@ class _WindChimeLibraryPageState extends ConsumerState<WindChimeLibraryPage> {
             style: TextStyle(
               fontSize: 12.5,
               fontWeight: active ? FontWeight.w700 : FontWeight.w500,
-              color: active ? glass.readableAccentColor : glass.foregroundColor,
+              color: active ? glass.accentColor : glass.foregroundColor,
             ),
           ),
         ),
@@ -761,7 +769,6 @@ class _WindChimeLibraryPageState extends ConsumerState<WindChimeLibraryPage> {
     required ShellNavigationState nav,
     required WindChimeGlassTheme glass,
     required double bottomPad,
-    required int? activeTrackId,
   }) {
     if (_loading) {
       return Center(child: CircularProgressIndicator(color: glass.accentColor));
@@ -777,8 +784,7 @@ class _WindChimeLibraryPageState extends ConsumerState<WindChimeLibraryPage> {
     }
 
     // Folder View (subfolders + `.m3u` playlists + direct tracks)
-    if (!nav.librarySearchOpen &&
-        nav.activeLibraryTab == LibraryTabId.folders &&
+    if (nav.activeLibraryTab == LibraryTabId.folders &&
         _folderListing != null) {
       final listing = _folderListing!;
       final empty =
@@ -795,23 +801,20 @@ class _WindChimeLibraryPageState extends ConsumerState<WindChimeLibraryPage> {
             parent: AlwaysScrollableScrollPhysics(),
           ),
           slivers: [
+            const SliverToBoxAdapter(child: SizedBox(height: 16)),
             if (listing.folders.isNotEmpty)
               SliverFixedExtentList.builder(
                 itemExtent: _groupRowExtent,
                 itemCount: listing.folders.length,
-                itemBuilder: (context, index) {
-                  final f = listing.folders[index];
-                  return _buildFolderRow(f, glass);
-                },
+                itemBuilder: (context, index) =>
+                    _buildFolderRow(listing.folders[index], glass),
               ),
             if (listing.playlists.isNotEmpty)
               SliverFixedExtentList.builder(
                 itemExtent: _groupRowExtent,
                 itemCount: listing.playlists.length,
-                itemBuilder: (context, index) {
-                  final pl = listing.playlists[index];
-                  return _buildFolderPlaylistRow(pl, glass);
-                },
+                itemBuilder: (context, index) =>
+                    _buildFolderPlaylistRow(listing.playlists[index], glass),
               ),
             if (listing.tracks.isNotEmpty)
               SliverFixedExtentList.builder(
@@ -821,21 +824,21 @@ class _WindChimeLibraryPageState extends ConsumerState<WindChimeLibraryPage> {
                   final track = listing.tracks[index];
                   return _LibraryTrackRow(
                     track: track,
-                    isActive: activeTrackId == track.id,
-                    onTapPlay: () => unawaited(_playFromList(listing.tracks, index)),
+                    onTapPlay: () =>
+                        unawaited(_playFromList(listing.tracks, index)),
                     onTapDetail: () => ref
                         .read(shellNavigationProvider.notifier)
                         .openTrackDetail(track.id),
                   );
                 },
               ),
-            SliverPadding(padding: EdgeInsets.only(bottom: bottomPad)),
+            SliverToBoxAdapter(child: SizedBox(height: bottomPad)),
           ],
         ),
       );
     }
 
-    // Group View (Artist / Album / AlbumArtist / Genre / Playlist)
+    // Grouped Dimension View (Artist / Album / AlbumArtist / Genre / Playlist)
     if (_groups.isNotEmpty) {
       return WindChimeFeatherMask(
         preset: WindChimeFeatherPreset.vertical25,
@@ -845,7 +848,7 @@ class _WindChimeLibraryPageState extends ConsumerState<WindChimeLibraryPage> {
           ),
           slivers: [
             SliverPadding(
-              padding: EdgeInsets.only(top: 4, bottom: bottomPad),
+              padding: EdgeInsets.only(top: 16, bottom: bottomPad),
               sliver: SliverFixedExtentList.builder(
                 itemExtent: _groupRowExtent,
                 itemCount: _groups.length,
@@ -860,33 +863,23 @@ class _WindChimeLibraryPageState extends ConsumerState<WindChimeLibraryPage> {
       );
     }
 
-    // Empty State
     if (_tracks.isEmpty) {
-      if (nav.librarySearchOpen) {
-        return Center(
-          child: Text(
-            nav.librarySearchQuery.trim().isEmpty
-                ? '输入关键词查找曲库中的歌曲'
-                : '没有找到与「${nav.librarySearchQuery.trim()}」匹配的歌曲',
-            style: TextStyle(fontSize: 13.5, color: glass.foregroundMutedColor),
-          ),
-        );
-      }
       return _buildEmptyLibraryPrompt(glass);
     }
 
-    // True O(1) Virtualized Track List (`SliverFixedExtentList`)
-    return WindChimeFeatherMask(
-      preset: WindChimeFeatherPreset.vertical25,
-      child: NotificationListener<ScrollNotification>(
-        onNotification: (notif) {
-          if (_hasMoreTracks &&
-              !_loading &&
-              notif.metrics.pixels >= notif.metrics.maxScrollExtent - 320) {
-            unawaited(_loadCurrentView(append: true));
-          }
-          return false;
-        },
+    // Virtualized Flat Track List (`SliverFixedExtentList`, NO per-row glass borders!)
+    return NotificationListener<ScrollNotification>(
+      onNotification: (notification) {
+        if (_hasMoreTracks &&
+            !_loading &&
+            notification.metrics.pixels >=
+                notification.metrics.maxScrollExtent - 320) {
+          unawaited(_loadCurrentView(append: true));
+        }
+        return false;
+      },
+      child: WindChimeFeatherMask(
+        preset: WindChimeFeatherPreset.vertical25,
         child: CustomScrollView(
           key: PageStorageKey<String>(
             'tracks_${nav.activeLibraryTab.key}_${nav.libraryDrillDown?.groupId ?? "root"}',
@@ -896,7 +889,7 @@ class _WindChimeLibraryPageState extends ConsumerState<WindChimeLibraryPage> {
           ),
           slivers: [
             SliverPadding(
-              padding: EdgeInsets.only(top: 4, bottom: bottomPad),
+              padding: EdgeInsets.only(top: 16, bottom: bottomPad),
               sliver: SliverFixedExtentList.builder(
                 itemExtent: _trackRowExtent,
                 itemCount: _tracks.length,
@@ -904,7 +897,6 @@ class _WindChimeLibraryPageState extends ConsumerState<WindChimeLibraryPage> {
                   final track = _tracks[index];
                   return _LibraryTrackRow(
                     track: track,
-                    isActive: activeTrackId == track.id,
                     onTapPlay: () => unawaited(_playFromList(_tracks, index)),
                     onTapDetail: () => ref
                         .read(shellNavigationProvider.notifier)
@@ -924,26 +916,25 @@ class _WindChimeLibraryPageState extends ConsumerState<WindChimeLibraryPage> {
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(
-            Icons.library_music_outlined,
-            size: 46,
-            color: glass.foregroundMutedColor,
-          ),
-          const SizedBox(height: 12),
           Text(
-            '这里还没有音乐哦',
+            '暂无歌曲',
             style: TextStyle(
               fontSize: 15,
               fontWeight: FontWeight.w600,
               color: glass.foregroundStrongColor,
             ),
           ),
-          const SizedBox(height: 6),
+          const SizedBox(height: 10),
           Text(
-            '去设置页添加本地音乐文件夹并扫描即可聆听',
-            style: TextStyle(fontSize: 12.5, color: glass.foregroundMutedColor),
+            '请先在设置页添加本地音乐文件夹\n并进行一次数据库扫描',
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              fontSize: 13,
+              height: 1.5,
+              color: glass.foregroundMutedColor,
+            ),
           ),
-          const SizedBox(height: 16),
+          const SizedBox(height: 18),
           WindChimeTactileButton(
             useGlassContainer: true,
             padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 10),
@@ -956,12 +947,12 @@ class _WindChimeLibraryPageState extends ConsumerState<WindChimeLibraryPage> {
                   .read(shellNavigationProvider.notifier)
                   .openSettingsSubPage(SettingsSubPage.folderManager);
             },
-            builder: (_, _, _) => Text(
+            builder: (_, fg, _) => Text(
               '前往添加音乐文件夹',
               style: TextStyle(
-                fontSize: 13.5,
+                fontSize: 13,
                 fontWeight: FontWeight.w700,
-                color: glass.readableAccentColor,
+                color: fg,
               ),
             ),
           ),
@@ -970,74 +961,77 @@ class _WindChimeLibraryPageState extends ConsumerState<WindChimeLibraryPage> {
     );
   }
 
+  /// Exact flat group/playlist row (`ref2_p2.png`, `get_play_list_songs.js`):
+  /// `height: 50`, `25×25` circular cover or subtle circular badge + `13px w700` title.
   Widget _buildGroupRow(
     GroupSummaryDto group,
     LibraryTabId tab,
     WindChimeGlassTheme glass,
   ) {
+    final bool isPlaylist = tab == LibraryTabId.playlists;
     return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 4),
-      child: WindChimeTactileButton(
-        useGlassContainer: true,
-        pressedScale: WindChimeMotion.scaleContainerPress,
-        borderRadius: BorderRadius.circular(22),
-        padding: const EdgeInsets.symmetric(horizontal: 10),
+      padding: const EdgeInsets.only(bottom: 12.5),
+      child: _FlatPressRow(
+        height: 50,
         onTap: () => ref
             .read(shellNavigationProvider.notifier)
             .pushLibraryGroup(tab, group.id, group.title),
-        builder: (_, _, _) => Row(
-          children: [
-            WindChimeCoverImage(
-              coverPath: group.thumbCoverPath,
-              size: 42,
-              borderRadius: BorderRadius.circular(11),
-              cacheDimension: 96,
-            ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Column(
-                mainAxisAlignment: MainAxisAlignment.center,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    group.title,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontSize: 14,
-                      fontWeight: FontWeight.w700,
-                      color: glass.foregroundStrongColor,
-                    ),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 10),
+          child: Row(
+            children: [
+              if (group.thumbCoverPath != null &&
+                  group.thumbCoverPath!.isNotEmpty &&
+                  !isPlaylist)
+                WindChimeCoverImage(
+                  coverPath: group.thumbCoverPath,
+                  size: 28,
+                  borderRadius: BorderRadius.circular(14),
+                  cacheDimension: 96,
+                )
+              else
+                Container(
+                  width: 28,
+                  height: 28,
+                  decoration: BoxDecoration(
+                    color: glass.isLightCover
+                        ? const Color.fromRGBO(115, 115, 120, 0.85)
+                        : const Color.fromRGBO(255, 255, 255, 0.25),
+                    shape: BoxShape.circle,
                   ),
-                  if (group.subtitle != null && group.subtitle!.isNotEmpty)
-                    Text(
-                      group.subtitle!,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 11.5,
-                        color: glass.foregroundMutedColor,
-                      ),
-                    ),
-                ],
+                  alignment: Alignment.center,
+                  child: WindChimeIcon(
+                    isPlaylist
+                        ? WindChimeIconData.queue
+                        : WindChimeIconData.folder,
+                    size: 14,
+                    color: Colors.white.withValues(alpha: 0.92),
+                  ),
+                ),
+              const SizedBox(width: 12.5),
+              Expanded(
+                child: Text(
+                  group.title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 13.5,
+                    fontWeight: FontWeight.w700,
+                    color: glass.foregroundStrongColor,
+                  ),
+                ),
               ),
-            ),
-            Text(
-              '${group.trackCount} 首',
-              style: TextStyle(
-                fontSize: 12,
-                fontWeight: FontWeight.w600,
-                color: glass.foregroundMutedColor,
-                fontFeatures: const [FontFeature.tabularFigures()],
+              Text(
+                '${group.trackCount}',
+                style: TextStyle(
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.w600,
+                  color: glass.foregroundMutedColor,
+                  fontFeatures: const [FontFeature.tabularFigures()],
+                ),
               ),
-            ),
-            const SizedBox(width: 4),
-            Icon(
-              Icons.chevron_right_rounded,
-              size: 18,
-              color: glass.foregroundMutedColor,
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );
@@ -1045,46 +1039,55 @@ class _WindChimeLibraryPageState extends ConsumerState<WindChimeLibraryPage> {
 
   Widget _buildFolderRow(FolderEntryDto folder, WindChimeGlassTheme glass) {
     return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 4),
-      child: WindChimeTactileButton(
-        useGlassContainer: true,
-        pressedScale: WindChimeMotion.scaleContainerPress,
-        borderRadius: BorderRadius.circular(22),
-        padding: const EdgeInsets.symmetric(horizontal: 14),
+      padding: const EdgeInsets.only(bottom: 12.5),
+      child: _FlatPressRow(
+        height: 50,
         onTap: () => ref
             .read(shellNavigationProvider.notifier)
             .pushFolderPath(folder.path, folder.name),
-        builder: (_, _, _) => Row(
-          children: [
-            Icon(Icons.folder_rounded, size: 26, color: glass.accentColor),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Text(
-                folder.name,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  fontSize: 14,
-                  fontWeight: FontWeight.w700,
-                  color: glass.foregroundStrongColor,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 10),
+          child: Row(
+            children: [
+              Container(
+                width: 28,
+                height: 28,
+                decoration: BoxDecoration(
+                  color: glass.isLightCover
+                      ? const Color.fromRGBO(115, 115, 120, 0.85)
+                      : const Color.fromRGBO(255, 255, 255, 0.25),
+                  shape: BoxShape.circle,
+                ),
+                alignment: Alignment.center,
+                child: WindChimeIcon(
+                  WindChimeIconData.folder,
+                  size: 14,
+                  color: Colors.white.withValues(alpha: 0.92),
                 ),
               ),
-            ),
-            Text(
-              '${folder.trackCount} 首',
-              style: TextStyle(
-                fontSize: 12,
-                color: glass.foregroundMutedColor,
-                fontFeatures: const [FontFeature.tabularFigures()],
+              const SizedBox(width: 12.5),
+              Expanded(
+                child: Text(
+                  folder.name,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 13.5,
+                    fontWeight: FontWeight.w700,
+                    color: glass.foregroundStrongColor,
+                  ),
+                ),
               ),
-            ),
-            const SizedBox(width: 4),
-            Icon(
-              Icons.chevron_right_rounded,
-              size: 18,
-              color: glass.foregroundMutedColor,
-            ),
-          ],
+              Text(
+                '${folder.trackCount}',
+                style: TextStyle(
+                  fontSize: 11.5,
+                  color: glass.foregroundMutedColor,
+                  fontFeatures: const [FontFeature.tabularFigures()],
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );
@@ -1095,12 +1098,9 @@ class _WindChimeLibraryPageState extends ConsumerState<WindChimeLibraryPage> {
     WindChimeGlassTheme glass,
   ) {
     return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 4),
-      child: WindChimeTactileButton(
-        useGlassContainer: true,
-        pressedScale: WindChimeMotion.scaleContainerPress,
-        borderRadius: BorderRadius.circular(22),
-        padding: const EdgeInsets.symmetric(horizontal: 14),
+      padding: const EdgeInsets.only(bottom: 12.5),
+      child: _FlatPressRow(
+        height: 50,
         onTap: () => ref
             .read(shellNavigationProvider.notifier)
             .pushLibraryGroup(
@@ -1108,49 +1108,179 @@ class _WindChimeLibraryPageState extends ConsumerState<WindChimeLibraryPage> {
               playlist.playlistId.toString(),
               playlist.name,
             ),
-        builder: (_, _, _) => Row(
-          children: [
-            Icon(
-              Icons.playlist_play_rounded,
-              size: 26,
-              color: glass.accentColor,
-            ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Text(
-                '${playlist.name} (.m3u)',
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  fontSize: 14,
-                  fontWeight: FontWeight.w700,
-                  color: glass.foregroundStrongColor,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 10),
+          child: Row(
+            children: [
+              Container(
+                width: 28,
+                height: 28,
+                decoration: BoxDecoration(
+                  color: glass.isLightCover
+                      ? const Color.fromRGBO(115, 115, 120, 0.85)
+                      : const Color.fromRGBO(255, 255, 255, 0.25),
+                  shape: BoxShape.circle,
+                ),
+                alignment: Alignment.center,
+                child: WindChimeIcon(
+                  WindChimeIconData.queue,
+                  size: 14,
+                  color: Colors.white.withValues(alpha: 0.92),
                 ),
               ),
-            ),
-            Text(
-              '${playlist.trackCount} 首',
-              style: TextStyle(fontSize: 12, color: glass.foregroundMutedColor),
-            ),
-          ],
+              const SizedBox(width: 12.5),
+              Expanded(
+                child: Text(
+                  playlist.name,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 13.5,
+                    fontWeight: FontWeight.w700,
+                    color: glass.foregroundStrongColor,
+                  ),
+                ),
+              ),
+              Text(
+                '${playlist.trackCount}',
+                style: TextStyle(
+                  fontSize: 11.5,
+                  color: glass.foregroundMutedColor,
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );
   }
 }
 
-/// 62px Liquid Glass Track Row with 3-line right-aligned audiophile micro-specs
-/// (`96khz / 24bit / 3104kbps`) and isolated 3-dot detail button preventing parent row scale.
+/// Individual `.choice_bar_item` with tactile `scale(0.95)` (`200ms ease`) press bounce
+/// and pure `active_color` (`300ms ease`) highlight (`choice_bar.css:67-93`).
+class _ChoiceTabItem extends StatefulWidget {
+  const _ChoiceTabItem({
+    required this.label,
+    required this.selected,
+    required this.glass,
+    required this.onTap,
+  });
+
+  final String label;
+  final bool selected;
+  final WindChimeGlassTheme glass;
+  final VoidCallback onTap;
+
+  @override
+  State<_ChoiceTabItem> createState() => _ChoiceTabItemState();
+}
+
+class _ChoiceTabItemState extends State<_ChoiceTabItem> {
+  bool _pressed = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final targetColor = widget.selected
+        ? widget.glass.accentColor
+        : widget.glass.foregroundStrongColor;
+
+    return Center(
+      child: Listener(
+        behavior: HitTestBehavior.opaque,
+        onPointerDown: (_) => setState(() => _pressed = true),
+        onPointerUp: (_) => setState(() => _pressed = false),
+        onPointerCancel: (_) => setState(() => _pressed = false),
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: widget.onTap,
+          child: AnimatedScale(
+            scale: _pressed ? WindChimeMotion.scaleContainerPress : 1.0,
+            duration: const Duration(milliseconds: 200),
+            curve: Curves.ease,
+            child: AnimatedContainer(
+              duration: const Duration(milliseconds: 200),
+              curve: Curves.ease,
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(20),
+                color: widget.selected
+                    ? widget.glass.activeChipSurfaceColor
+                    : Colors.transparent,
+              ),
+              child: TweenAnimationBuilder<Color?>(
+                tween: ColorTween(end: targetColor),
+                duration: WindChimeMotion.standard,
+                curve: Curves.ease,
+                builder: (_, color, _) => Text(
+                  widget.label,
+                  style: TextStyle(
+                    fontSize: 14.2,
+                    fontWeight: FontWeight.w600,
+                    color: color ?? targetColor,
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Lightweight borderless press-scaled row (`scale(0.95)`, `250ms jelly`) for Library
+/// folders, playlists, and groups — zero per-row glass box overhead!
+class _FlatPressRow extends StatefulWidget {
+  const _FlatPressRow({
+    required this.height,
+    required this.onTap,
+    required this.child,
+  });
+
+  final double height;
+  final VoidCallback onTap;
+  final Widget child;
+
+  @override
+  State<_FlatPressRow> createState() => _FlatPressRowState();
+}
+
+class _FlatPressRowState extends State<_FlatPressRow> {
+  bool _pressed = false;
+
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: widget.onTap,
+      child: Listener(
+        onPointerDown: (_) => setState(() => _pressed = true),
+        onPointerUp: (_) => setState(() => _pressed = false),
+        onPointerCancel: (_) => setState(() => _pressed = false),
+        child: AnimatedScale(
+          scale: _pressed ? WindChimeMotion.scaleContainerPress : 1.0,
+          duration: WindChimeMotion.medium,
+          curve: WindChimeMotion.jelly,
+          child: SizedBox(height: widget.height, child: widget.child),
+        ),
+      ),
+    );
+  }
+}
+
+/// 1:1 original `ref2_all_songs.png` & `get_all_songs.js` Flat 62px Track Row:
+/// - **NO glass border around individual track rows** (120fps scrolling!).
+/// - `31×31` cover (`25%` radius + `0 4px 8px` shadow), `13px w700` title, `10px w400` artist,
+///   3-line right-aligned neutral micro-specs (`48khz / 24bit / 1490.4kbps`), and an isolated
+///   `28×28` circular `.box_color` 3-dot detail button (`scale(0.85)` suppressing parent scale).
 class _LibraryTrackRow extends StatefulWidget {
   const _LibraryTrackRow({
     required this.track,
-    required this.isActive,
     required this.onTapPlay,
     required this.onTapDetail,
   });
 
   final TrackSummaryDto track;
-  final bool isActive;
   final VoidCallback onTapPlay;
   final VoidCallback onTapDetail;
 
@@ -1170,107 +1300,112 @@ class _LibraryTrackRowState extends State<_LibraryTrackRow> {
       bitrateBps: widget.track.bitrateBps,
       badge: widget.track.qualityBadge,
     );
-    final isAudiophile = widget.track.qualityBadge != QualityBadgeDto.standard;
 
     return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 4),
+      padding: const EdgeInsets.only(bottom: 3),
       child: AnimatedScale(
         scale: _rowPressed ? WindChimeMotion.scaleContainerPress : 1.0,
-        duration: WindChimeMotion.fast,
-        curve: WindChimeMotion.snappyPress,
-        child: WindChimeGlassContainer(
+        duration: WindChimeMotion.medium,
+        curve: WindChimeMotion.jelly,
+        child: SizedBox(
           height: 62,
-          borderRadius: BorderRadius.circular(25),
           child: Row(
             children: [
-              // Main play hit area (isolated from right 3-dot button -> `.no_active`!)
+              // Main play hit area (isolated from right circular 3-dot button!)
               Expanded(
                 child: GestureDetector(
                   behavior: HitTestBehavior.opaque,
-                  onTapDown: (_) => setState(() => _rowPressed = true),
-                  onTapUp: (_) => setState(() => _rowPressed = false),
-                  onTapCancel: () => setState(() => _rowPressed = false),
                   onTap: widget.onTapPlay,
-                  child: Padding(
-                    padding: const EdgeInsets.only(left: 8, right: 4),
-                    child: Row(
-                      children: [
-                        Container(
-                          decoration: BoxDecoration(
-                            borderRadius: BorderRadius.circular(11),
-                            boxShadow: WindChimeGlassTheme.coverThumbShadows,
+                  child: Listener(
+                    onPointerDown: (_) => setState(() => _rowPressed = true),
+                    onPointerUp: (_) => setState(() => _rowPressed = false),
+                    onPointerCancel: (_) => setState(() => _rowPressed = false),
+                    child: Padding(
+                      padding: const EdgeInsets.only(left: 6, right: 6),
+                      child: Row(
+                        children: [
+                          Container(
+                            decoration: BoxDecoration(
+                              borderRadius: BorderRadius.circular(8),
+                              boxShadow: WindChimeGlassTheme.coverThumbShadows,
+                            ),
+                            child: WindChimeCoverImage(
+                              coverPath: widget.track.thumbCoverPath,
+                              size: 32,
+                              borderRadius: BorderRadius.circular(8),
+                              cacheDimension: 96,
+                            ),
                           ),
-                          child: WindChimeCoverImage(
-                            coverPath: widget.track.thumbCoverPath,
-                            size: 44,
-                            borderRadius: BorderRadius.circular(11),
-                            cacheDimension: 96,
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Column(
+                              mainAxisAlignment: MainAxisAlignment.center,
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                WindChimeMarqueeText(
+                                  text: widget.track.title,
+                                  style: TextStyle(
+                                    fontSize: 13.2,
+                                    fontWeight: FontWeight.w700,
+                                    height: 1.15,
+                                    color: glass.foregroundStrongColor,
+                                  ),
+                                ),
+                                const SizedBox(height: 1.5),
+                                Text(
+                                  widget.track.artistDisplay,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontSize: 10,
+                                    height: 1.15,
+                                    color: glass.foregroundColor,
+                                  ),
+                                ),
+                              ],
+                            ),
                           ),
-                        ),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: Column(
+                          const SizedBox(width: 6),
+                          // 3-line right-aligned neutral audio specs (`ref2_all_songs.png`)
+                          Column(
                             mainAxisAlignment: MainAxisAlignment.center,
-                            crossAxisAlignment: CrossAxisAlignment.start,
+                            crossAxisAlignment: CrossAxisAlignment.end,
                             children: [
-                              WindChimeMarqueeText(
-                                text: widget.track.title,
-                                style: TextStyle(
-                                  fontSize: 13.5,
-                                  fontWeight: FontWeight.w700,
-                                  height: 1.15,
-                                  color: widget.isActive
-                                      ? glass.readableAccentColor
-                                      : glass.foregroundStrongColor,
-                                ),
-                              ),
-                              const SizedBox(height: 2),
-                              Text(
-                                widget.track.artistDisplay,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
-                                  fontSize: 11,
-                                  color: glass.foregroundMutedColor,
-                                ),
-                              ),
+                              _microSpec(specs.line1, glass.foregroundColor),
+                              _microSpec(specs.line2, glass.foregroundColor),
+                              _microSpec(specs.line3, glass.foregroundColor),
                             ],
                           ),
-                        ),
-                        const SizedBox(width: 6),
-                        // 3-line right-aligned audiophile micro-typography (doc/01 §2.1 & doc/02 §2.3)
-                        Column(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          crossAxisAlignment: CrossAxisAlignment.end,
-                          children: [
-                            _microSpec(
-                              specs.line1,
-                              isAudiophile
-                                  ? glass.readableAccentColor
-                                  : glass.foregroundMutedColor,
-                            ),
-                            _microSpec(specs.line2, glass.foregroundMutedColor),
-                            _microSpec(specs.line3, glass.foregroundMutedColor),
-                          ],
-                        ),
-                      ],
+                        ],
+                      ),
                     ),
                   ),
                 ),
               ),
 
-              // Isolated 3-dot detail button (does NOT shrink parent row!)
-              WindChimeTactileButton(
-                width: 40,
-                height: 54,
-                minTouchSize: 40,
-                pressedScale: WindChimeMotion.scaleIconPress,
-                semanticLabel: '曲目详情',
-                onTap: widget.onTapDetail,
-                builder: (_, fg, _) => Icon(
-                  Icons.more_vert_rounded,
-                  size: 19,
-                  color: fg.withValues(alpha: 0.8),
+              // Isolated `28×28` circular glass 3-dot button (`ref2_all_songs.png`, `.box_color`)
+              Padding(
+                padding: const EdgeInsets.only(right: 4),
+                child: WindChimeTactileButton(
+                  useGlassContainer: true,
+                  width: 30,
+                  height: 30,
+                  minTouchSize: 36,
+                  circularHitTest: true,
+                  borderRadius: BorderRadius.circular(15),
+                  pressedScale: WindChimeMotion.scaleIconPress,
+                  semanticLabel: '曲目详情',
+                  onTap: widget.onTapDetail,
+                  builder: (_, fg, _) => Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      _tinyDot(fg),
+                      const SizedBox(height: 2.5),
+                      _tinyDot(fg),
+                      const SizedBox(height: 2.5),
+                      _tinyDot(fg),
+                    ],
+                  ),
                 ),
               ),
             ],
@@ -1280,13 +1415,21 @@ class _LibraryTrackRowState extends State<_LibraryTrackRow> {
     );
   }
 
+  Widget _tinyDot(Color color) {
+    return Container(
+      width: 2.8,
+      height: 2.8,
+      decoration: BoxDecoration(color: color, shape: BoxShape.circle),
+    );
+  }
+
   Widget _microSpec(String text, Color color) {
     return Text(
       text,
       style: TextStyle(
-        fontSize: 8.8,
+        fontSize: 8.2,
         height: 1.18,
-        fontWeight: FontWeight.w600,
+        fontWeight: FontWeight.w500,
         color: color,
         fontFeatures: const [FontFeature.tabularFigures()],
       ),

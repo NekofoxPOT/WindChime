@@ -2467,15 +2467,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   QueueItemDto dco_decode_queue_item_dto(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 6)
-      throw Exception('unexpected arr length: expect 6 but see ${arr.length}');
+    if (arr.length != 9)
+      throw Exception('unexpected arr length: expect 9 but see ${arr.length}');
     return QueueItemDto(
       trackId: dco_decode_i_64(arr[0]),
       title: dco_decode_String(arr[1]),
       artistDisplay: dco_decode_String(arr[2]),
       durationMs: dco_decode_u_64(arr[3]),
       qualityBadge: dco_decode_quality_badge_dto(arr[4]),
-      thumbCoverPath: dco_decode_opt_String(arr[5]),
+      sampleRateHz: dco_decode_u_32(arr[5]),
+      bitDepth: dco_decode_u_16(arr[6]),
+      bitrateBps: dco_decode_u_32(arr[7]),
+      thumbCoverPath: dco_decode_opt_String(arr[8]),
     );
   }
 
@@ -3536,6 +3539,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_artistDisplay = sse_decode_String(deserializer);
     var var_durationMs = sse_decode_u_64(deserializer);
     var var_qualityBadge = sse_decode_quality_badge_dto(deserializer);
+    var var_sampleRateHz = sse_decode_u_32(deserializer);
+    var var_bitDepth = sse_decode_u_16(deserializer);
+    var var_bitrateBps = sse_decode_u_32(deserializer);
     var var_thumbCoverPath = sse_decode_opt_String(deserializer);
     return QueueItemDto(
       trackId: var_trackId,
@@ -3543,6 +3549,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       artistDisplay: var_artistDisplay,
       durationMs: var_durationMs,
       qualityBadge: var_qualityBadge,
+      sampleRateHz: var_sampleRateHz,
+      bitDepth: var_bitDepth,
+      bitrateBps: var_bitrateBps,
       thumbCoverPath: var_thumbCoverPath,
     );
   }
@@ -4624,6 +4633,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_String(self.artistDisplay, serializer);
     sse_encode_u_64(self.durationMs, serializer);
     sse_encode_quality_badge_dto(self.qualityBadge, serializer);
+    sse_encode_u_32(self.sampleRateHz, serializer);
+    sse_encode_u_16(self.bitDepth, serializer);
+    sse_encode_u_32(self.bitrateBps, serializer);
     sse_encode_opt_String(self.thumbCoverPath, serializer);
   }
 

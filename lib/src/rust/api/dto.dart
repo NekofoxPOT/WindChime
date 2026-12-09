@@ -676,6 +676,9 @@ class QueueItemDto {
   final String artistDisplay;
   final BigInt durationMs;
   final QualityBadgeDto qualityBadge;
+  final int sampleRateHz;
+  final int bitDepth;
+  final int bitrateBps;
   final String? thumbCoverPath;
 
   const QueueItemDto({
@@ -684,6 +687,9 @@ class QueueItemDto {
     required this.artistDisplay,
     required this.durationMs,
     required this.qualityBadge,
+    required this.sampleRateHz,
+    required this.bitDepth,
+    required this.bitrateBps,
     this.thumbCoverPath,
   });
 
@@ -694,6 +700,9 @@ class QueueItemDto {
       artistDisplay.hashCode ^
       durationMs.hashCode ^
       qualityBadge.hashCode ^
+      sampleRateHz.hashCode ^
+      bitDepth.hashCode ^
+      bitrateBps.hashCode ^
       thumbCoverPath.hashCode;
 
   @override
@@ -706,6 +715,9 @@ class QueueItemDto {
           artistDisplay == other.artistDisplay &&
           durationMs == other.durationMs &&
           qualityBadge == other.qualityBadge &&
+          sampleRateHz == other.sampleRateHz &&
+          bitDepth == other.bitDepth &&
+          bitrateBps == other.bitrateBps &&
           thumbCoverPath == other.thumbCoverPath;
 }
 

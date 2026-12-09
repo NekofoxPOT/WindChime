@@ -52,7 +52,7 @@ void main() {
       );
       expect(hiRes.line1, '96khz');
       expect(hiRes.line2, '24bit');
-      expect(hiRes.line3, '3104kbps');
+      expect(hiRes.line3, '3104.0kbps');
 
       final dsd = formatAudioSpecLines(
         sampleRateHz: 2822400,
@@ -62,7 +62,7 @@ void main() {
       );
       expect(dsd.line1, 'DSD64');
       expect(dsd.line2, '1bit');
-      expect(dsd.line3, '5645kbps');
+      expect(dsd.line3, '5644.8kbps');
     });
 
     test('computeVinylSnapBack always lands on nearest 360° within <= 1.0s', () {

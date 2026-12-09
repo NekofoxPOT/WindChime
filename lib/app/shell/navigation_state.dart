@@ -119,7 +119,6 @@ class ShellNavigationState {
     if (activeModal == ActiveModalKind.sleepTimer ||
         activeModal == ActiveModalKind.colorPicker ||
         activeModal == ActiveModalKind.confirmDialog ||
-        activeModal == ActiveModalKind.tabEditor ||
         activeModal == ActiveModalKind.onboarding) {
       return TaskbarMode.hidden;
     }
@@ -335,11 +334,15 @@ class ShellNavigationNotifier extends Notifier<ShellNavigationState> {
       state = state.copyWith(fullscreenScrubActive: false);
       return true;
     }
+    if (state.activeModal == ActiveModalKind.tabEditor) {
+      // Exact original flow: Back from List Options returns cleanly to the small 4-dot menu!
+      state = state.copyWith(activeModal: ActiveModalKind.libraryMenu);
+      return true;
+    }
     if (state.activeModal == ActiveModalKind.confirmDialog ||
         state.activeModal == ActiveModalKind.colorPicker ||
         state.activeModal == ActiveModalKind.sleepTimer ||
         state.activeModal == ActiveModalKind.trackDetail ||
-        state.activeModal == ActiveModalKind.tabEditor ||
         state.activeModal == ActiveModalKind.libraryMenu ||
         state.activeModal == ActiveModalKind.onboarding) {
       closeModal();

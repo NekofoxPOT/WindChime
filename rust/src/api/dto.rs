@@ -301,6 +301,9 @@ pub struct QueueItemDto {
     pub artist_display: String,
     pub duration_ms: u64,
     pub quality_badge: QualityBadgeDto,
+    pub sample_rate_hz: u32,
+    pub bit_depth: u16,
+    pub bitrate_bps: u32,
     pub thumb_cover_path: Option<String>,
 }
 

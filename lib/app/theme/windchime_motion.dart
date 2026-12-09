@@ -118,8 +118,9 @@ AudioSpecLines formatAudioSpecLines({
       ? '${bitDepth}bit'
       : (badge == QualityBadgeDto.dsd ? '1bit' : '--');
 
-  final int kbps = bitrateBps > 0 ? (bitrateBps / 1000.0).round() : 0;
-  final String rateLabel = kbps > 0 ? '${kbps}kbps' : '--';
+  final String rateLabel = bitrateBps > 0
+      ? '${(bitrateBps / 1000.0).toStringAsFixed(1)}kbps'
+      : '--';
 
   return AudioSpecLines(line1: srLabel, line2: bitLabel, line3: rateLabel);
 }

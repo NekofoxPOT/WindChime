@@ -778,6 +778,9 @@ impl EngineRuntime {
                     artist_display: detail.artist_display,
                     duration_ms: detail.duration_ms,
                     quality_badge: map_badge(detail.quality_badge),
+                    sample_rate_hz: detail.sample_rate_hz,
+                    bit_depth: detail.bit_depth,
+                    bitrate_bps: detail.bitrate_bps,
                     thumb_cover_path: detail.thumb_cover_path,
                 });
             } else {
@@ -788,6 +791,9 @@ impl EngineRuntime {
                     artist_display: String::new(),
                     duration_ms: 0,
                     quality_badge: QualityBadgeDto::Standard,
+                    sample_rate_hz: 0,
+                    bit_depth: 0,
+                    bitrate_bps: 0,
                     thumb_cover_path: None,
                 });
             }

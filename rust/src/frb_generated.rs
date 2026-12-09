@@ -2730,6 +2730,9 @@ impl SseDecode for crate::api::dto::QueueItemDto {
         let mut var_artistDisplay = <String>::sse_decode(deserializer);
         let mut var_durationMs = <u64>::sse_decode(deserializer);
         let mut var_qualityBadge = <crate::api::dto::QualityBadgeDto>::sse_decode(deserializer);
+        let mut var_sampleRateHz = <u32>::sse_decode(deserializer);
+        let mut var_bitDepth = <u16>::sse_decode(deserializer);
+        let mut var_bitrateBps = <u32>::sse_decode(deserializer);
         let mut var_thumbCoverPath = <Option<String>>::sse_decode(deserializer);
         return crate::api::dto::QueueItemDto {
             track_id: var_trackId,
@@ -2737,6 +2740,9 @@ impl SseDecode for crate::api::dto::QueueItemDto {
             artist_display: var_artistDisplay,
             duration_ms: var_durationMs,
             quality_badge: var_qualityBadge,
+            sample_rate_hz: var_sampleRateHz,
+            bit_depth: var_bitDepth,
+            bitrate_bps: var_bitrateBps,
             thumb_cover_path: var_thumbCoverPath,
         };
     }
@@ -4077,6 +4083,9 @@ impl flutter_rust_bridge::IntoDart for crate::api::dto::QueueItemDto {
             self.artist_display.into_into_dart().into_dart(),
             self.duration_ms.into_into_dart().into_dart(),
             self.quality_badge.into_into_dart().into_dart(),
+            self.sample_rate_hz.into_into_dart().into_dart(),
+            self.bit_depth.into_into_dart().into_dart(),
+            self.bitrate_bps.into_into_dart().into_dart(),
             self.thumb_cover_path.into_into_dart().into_dart(),
         ]
         .into_dart()
@@ -5184,6 +5193,9 @@ impl SseEncode for crate::api::dto::QueueItemDto {
         <String>::sse_encode(self.artist_display, serializer);
         <u64>::sse_encode(self.duration_ms, serializer);
         <crate::api::dto::QualityBadgeDto>::sse_encode(self.quality_badge, serializer);
+        <u32>::sse_encode(self.sample_rate_hz, serializer);
+        <u16>::sse_encode(self.bit_depth, serializer);
+        <u32>::sse_encode(self.bitrate_bps, serializer);
         <Option<String>>::sse_encode(self.thumb_cover_path, serializer);
     }
 }

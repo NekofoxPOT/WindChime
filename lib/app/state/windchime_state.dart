@@ -352,15 +352,14 @@ class UiPrefsState {
   static const List<LibraryTabEntry> defaultTabs = [
     LibraryTabEntry(id: LibraryTabId.all, enabled: true),
     LibraryTabEntry(id: LibraryTabId.folders, enabled: true),
+    LibraryTabEntry(id: LibraryTabId.playlists, enabled: true),
     LibraryTabEntry(id: LibraryTabId.favorites, enabled: true),
     LibraryTabEntry(id: LibraryTabId.artists, enabled: true),
     LibraryTabEntry(id: LibraryTabId.albums, enabled: true),
-    LibraryTabEntry(id: LibraryTabId.hiRes, enabled: true),
-    LibraryTabEntry(id: LibraryTabId.dsd, enabled: true),
-    LibraryTabEntry(id: LibraryTabId.playlists, enabled: true),
     LibraryTabEntry(id: LibraryTabId.albumArtists, enabled: true),
     LibraryTabEntry(id: LibraryTabId.genres, enabled: true),
-    LibraryTabEntry(id: LibraryTabId.externalTracks, enabled: true),
+    LibraryTabEntry(id: LibraryTabId.hiRes, enabled: true),
+    LibraryTabEntry(id: LibraryTabId.dsd, enabled: true),
   ];
 
   final Color accentColor;
@@ -908,7 +907,9 @@ class UiPrefsNotifier extends Notifier<UiPrefsState> {
     for (final part in raw.split(',')) {
       final pair = part.split(':');
       final id = LibraryTabId.fromKey(pair[0].trim());
-      if (id == null || !seen.add(id)) continue;
+      if (id == null || id == LibraryTabId.externalTracks || !seen.add(id)) {
+        continue;
+      }
       final en = pair.length < 2 || pair[1].trim() != '0';
       result.add(LibraryTabEntry(id: id, enabled: en));
     }

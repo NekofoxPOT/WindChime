@@ -116,11 +116,12 @@ void main() {
       await settleFrames();
       expect(find.text(WindChimeCopy.menuAboutEasterEgg), findsOneWidget);
 
-      // Switch to Page 2 Library -> verify Hi-Res & DSD tabs + D7 search button exist
+      // Switch to Page 2 Library -> verify tabs & 4-dot morph menu (Search shielded per D13)
       await tester.tap(find.bySemanticsLabel('曲库'));
       await settleFrames();
       expect(find.text('所有歌曲'), findsOneWidget);
-      expect(find.bySemanticsLabel('搜索歌曲'), findsOneWidget);
+      expect(find.bySemanticsLabel('分类栏设置'), findsOneWidget);
+      expect(find.bySemanticsLabel('搜索歌曲'), findsNothing);
     });
   });
 }

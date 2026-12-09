@@ -1,189 +1,265 @@
 import 'dart:async';
-import 'dart:ui';
 
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:windchime/app/shell/navigation_state.dart';
 import 'package:windchime/app/state/windchime_state.dart';
 import 'package:windchime/app/theme/windchime_glass_theme.dart';
+import 'package:windchime/app/theme/windchime_motion.dart';
 import 'package:windchime/app/widgets/feather_mask.dart';
 import 'package:windchime/app/widgets/glass_container.dart';
 import 'package:windchime/app/widgets/glass_toggle.dart';
 import 'package:windchime/app/widgets/tactile_glass_button.dart';
+import 'package:windchime/app/widgets/windchime_icons.dart';
 
-/// Library Category Tab Editor Modal (doc/03 §3.1 — fixes legacy Bug B7:
-/// strictly enforces >= 1 visible tab and auto-switches active tab if hidden).
-class WindChimeTabEditorModal extends ConsumerWidget {
-  const WindChimeTabEditorModal({super.key});
+/// 1:1 original `files_detail..css` & `files/js/event_listener.js:435-514` List Options Editor
+/// (`ref2_list_options.png`) rendered inside the in-place morphing `#files_detail` glass panel:
+///
+/// - Header: `32×32` circular glass back chevron + `列表选项` title.
+/// - Rows: `[Left 52×28 Toggle]` — `[Name]` — `[Right 2-Dot Drag Handle]`.
+/// - **Zero-jump In-Place FLIP Swap**: NO floating `ReorderableListView` proxy! Every item is
+///   keyed by `ValueKey(entry.id)` inside an `AnimatedPositioned` (`250ms jelly`) stack;
+///   dragging the right 2-dot handle vertically swaps items live with `150ms` cooldown + haptic!
+class WindChimeTabEditorContent extends ConsumerStatefulWidget {
+  const WindChimeTabEditorContent({
+    super.key,
+    required this.onBack,
+  });
+
+  final VoidCallback onBack;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final prefs = ref.watch(uiPrefsProvider);
-    final nav = ref.watch(shellNavigationProvider);
-    final glass = WindChimeGlassTheme.of(context);
-    final size = MediaQuery.sizeOf(context);
+  ConsumerState<WindChimeTabEditorContent> createState() =>
+      _WindChimeTabEditorContentState();
+}
 
-    return Positioned.fill(
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTap: () => ref.read(shellNavigationProvider.notifier).closeModal(),
-        child: BackdropFilter(
-          filter: ImageFilter.blur(sigmaX: 20, sigmaY: 20),
-          child: Container(
-            color: Colors.transparent,
-            alignment: Alignment.center,
-            padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 44),
-            child: GestureDetector(
-              onTap: () {},
-              child: WindChimeGlassContainer(
-                width: (size.width * 0.90).clamp(280.0, 480.0),
-                height: (size.height * 0.78).clamp(360.0, 660.0),
-                borderRadius: BorderRadius.circular(25),
-                padding: const EdgeInsets.all(18),
-                child: Column(
-                  children: [
-                    Row(
-                      children: [
-                        Text(
-                          '分类栏顺序与显示',
-                          style: TextStyle(
-                            fontSize: 16.5,
-                            fontWeight: FontWeight.w700,
-                            color: glass.foregroundStrongColor,
-                          ),
-                        ),
-                        const Spacer(),
-                        WindChimeTactileButton(
-                          useGlassContainer: true,
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 14,
-                            vertical: 6,
-                          ),
-                          minTouchSize: 40,
-                          borderRadius: BorderRadius.circular(18),
-                          onTap: () => ref
-                              .read(shellNavigationProvider.notifier)
-                              .closeModal(),
-                          builder: (_, fg, _) => Text(
-                            '完成',
-                            style: TextStyle(
-                              fontSize: 13.5,
-                              fontWeight: FontWeight.w700,
-                              color: fg,
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 6),
-                    Align(
-                      alignment: Alignment.centerLeft,
-                      child: Text(
-                        '拖动右侧手柄可排序，至少保留 1 个可见分类',
-                        style: TextStyle(
-                          fontSize: 12,
-                          color: glass.foregroundMutedColor,
-                        ),
-                      ),
-                    ),
-                    const SizedBox(height: 10),
-                    Expanded(
-                      child: WindChimeFeatherMask(
-                        preset: WindChimeFeatherPreset.vertical25,
-                        child: ReorderableListView.builder(
-                          buildDefaultDragHandles: false,
-                          padding: const EdgeInsets.symmetric(vertical: 8),
-                          itemCount: prefs.tabs.length,
-                          onReorderItem: (oldIndex, newIndex) {
-                            unawaited(
-                              ref
-                                  .read(uiPrefsProvider.notifier)
-                                  .reorderLibraryTabs(oldIndex, newIndex),
-                            );
-                          },
-                          itemBuilder: (context, index) {
-                            final entry = prefs.tabs[index];
-                            return Padding(
-                              key: ValueKey<LibraryTabId>(entry.id),
-                              padding: const EdgeInsets.symmetric(vertical: 4),
-                              child: WindChimeGlassContainer(
-                                height: 52,
-                                borderRadius: BorderRadius.circular(18),
-                                padding: const EdgeInsets.only(
-                                  left: 16,
-                                  right: 8,
-                                ),
-                                child: Row(
-                                  children: [
-                                    Expanded(
-                                      child: Text(
-                                        entry.id.label,
-                                        style: TextStyle(
-                                          fontSize: 14,
-                                          fontWeight: FontWeight.w600,
-                                          color: glass.foregroundStrongColor,
-                                        ),
-                                      ),
-                                    ),
-                                    WindChimeGlassToggle(
-                                      value: entry.enabled,
-                                      width: 46,
-                                      height: 26,
-                                      onChanged: (nextEnabled) async {
-                                        final ok = await ref
-                                            .read(uiPrefsProvider.notifier)
-                                            .toggleLibraryTab(
-                                              entry.id,
-                                              nextEnabled,
-                                            );
-                                        if (!ok) {
-                                          ref
-                                              .read(toastProvider.notifier)
-                                              .show('至少保留一个可见分类哦');
-                                          return;
-                                        }
-                                        // If active tab was hidden, switch smoothly to first visible tab (B7 fix!)
-                                        if (!nextEnabled &&
-                                            nav.activeLibraryTab == entry.id) {
-                                          final visible = ref
-                                              .read(uiPrefsProvider)
-                                              .visibleTabs;
-                                          if (visible.isNotEmpty) {
-                                            ref
-                                                .read(
-                                                  shellNavigationProvider
-                                                      .notifier,
-                                                )
-                                                .selectLibraryTab(
-                                                  visible.first,
-                                                );
-                                          }
-                                        }
-                                      },
-                                    ),
-                                    ReorderableDragStartListener(
-                                      index: index,
-                                      child: SizedBox(
-                                        width: 44,
-                                        height: 44,
-                                        child: Icon(
-                                          Icons.drag_handle_rounded,
-                                          size: 20,
-                                          color: glass.foregroundMutedColor,
-                                        ),
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                            );
-                          },
-                        ),
-                      ),
-                    ),
-                  ],
+class _WindChimeTabEditorContentState
+    extends ConsumerState<WindChimeTabEditorContent> {
+  static const double _rowHeight = 52.0;
+  static const double _rowGap = 8.0;
+  static const double _rowPitch = _rowHeight + _rowGap;
+
+  final ScrollController _scrollController = ScrollController();
+  LibraryTabId? _draggingTabId;
+  double _dragStartGlobalY = 0.0;
+  int _dragStartIndex = 0;
+  DateTime _lastSwapTime = DateTime.fromMillisecondsSinceEpoch(0);
+
+  @override
+  void dispose() {
+    _scrollController.dispose();
+    super.dispose();
+  }
+
+  void _onDragStart(LibraryTabId id, int index, PointerDownEvent e) {
+    setState(() {
+      _draggingTabId = id;
+      _dragStartGlobalY = e.position.dy;
+      _dragStartIndex = index;
+    });
+  }
+
+  void _onDragMove(PointerMoveEvent e) {
+    final activeId = _draggingTabId;
+    if (activeId == null) return;
+    final now = DateTime.now();
+    // Exact original `files/js/event_listener.js:495`: 150ms cooldown prevents ping-pong flicker!
+    if (now.difference(_lastSwapTime).inMilliseconds < 150) return;
+
+    final tabs = ref.read(uiPrefsProvider).tabs;
+    final currentIndex = tabs.indexWhere((t) => t.id == activeId);
+    if (currentIndex < 0) return;
+
+    final dy = e.position.dy - _dragStartGlobalY;
+    final targetIndex = (_dragStartIndex + (dy / _rowPitch).round()).clamp(
+      0,
+      tabs.length - 1,
+    );
+    if (targetIndex != currentIndex) {
+      _lastSwapTime = now;
+      HapticFeedback.selectionClick();
+      // Single-step swap toward targetIndex keeps FLIP motion smooth and natural
+      final stepTarget = targetIndex > currentIndex
+          ? currentIndex + 1
+          : currentIndex - 1;
+      unawaited(
+        ref
+            .read(uiPrefsProvider.notifier)
+            .reorderLibraryTabs(currentIndex, stepTarget),
+      );
+    }
+  }
+
+  void _onDragEnd() {
+    if (_draggingTabId == null) return;
+    setState(() => _draggingTabId = null);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final tabs = ref.watch(uiPrefsProvider.select((s) => s.tabs));
+    final activeLibraryTab = ref.watch(
+      shellNavigationProvider.select((s) => s.activeLibraryTab),
+    );
+    final glass = WindChimeGlassTheme.of(context);
+    final totalHeight = tabs.length * _rowPitch + 16.0;
+
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 16, 16, 14),
+      child: Column(
+        children: [
+          // Header (`files_detail..css:104-121`): 32×32 circular back button + `列表选项`
+          Row(
+            children: [
+              WindChimeTactileButton(
+                useGlassContainer: true,
+                width: 34,
+                height: 34,
+                minTouchSize: 36,
+                circularHitTest: true,
+                borderRadius: BorderRadius.circular(17),
+                pressedScale: WindChimeMotion.scaleButtonPress,
+                semanticLabel: '返回菜单',
+                onTap: widget.onBack,
+                builder: (_, fg, _) => WindChimeIcon(
+                  WindChimeIconData.chevronBack,
+                  size: 18,
+                  color: fg,
                 ),
               ),
+              const SizedBox(width: 12),
+              Text(
+                '列表选项',
+                style: TextStyle(
+                  fontSize: 15,
+                  fontWeight: FontWeight.w600,
+                  color: glass.foregroundStrongColor,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 14),
+
+          // In-Place FLIP Reorderable List (`files_detail..css:123-169`)
+          Expanded(
+            child: WindChimeFeatherMask(
+              preset: WindChimeFeatherPreset.vertical25,
+              child: SingleChildScrollView(
+                controller: _scrollController,
+                physics: _draggingTabId != null
+                    ? const NeverScrollableScrollPhysics()
+                    : const BouncingScrollPhysics(),
+                padding: const EdgeInsets.symmetric(vertical: 8),
+                child: SizedBox(
+                  height: totalHeight,
+                  child: Stack(
+                    children: [
+                      for (int index = 0; index < tabs.length; index++)
+                        _buildFlipRow(
+                          entry: tabs[index],
+                          index: index,
+                          isDragging: _draggingTabId == tabs[index].id,
+                          activeLibraryTab: activeLibraryTab,
+                          glass: glass,
+                        ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildFlipRow({
+    required LibraryTabEntry entry,
+    required int index,
+    required bool isDragging,
+    required LibraryTabId activeLibraryTab,
+    required WindChimeGlassTheme glass,
+  }) {
+    return AnimatedPositioned(
+      key: ValueKey<LibraryTabId>(entry.id),
+      duration: WindChimeMotion.medium,
+      curve: WindChimeMotion.jelly,
+      top: index * _rowPitch,
+      left: 0,
+      right: 0,
+      height: _rowHeight,
+      child: AnimatedOpacity(
+        opacity: entry.enabled ? 1.0 : 0.40,
+        duration: const Duration(milliseconds: 200),
+        curve: Curves.ease,
+        child: AnimatedScale(
+          scale: isDragging ? 1.02 : 1.0,
+          duration: WindChimeMotion.fast,
+          curve: WindChimeMotion.jelly,
+          child: WindChimeGlassContainer(
+            height: _rowHeight,
+            borderRadius: BorderRadius.circular(25),
+            padding: const EdgeInsets.symmetric(horizontal: 12),
+            child: Row(
+              children: [
+                // Left: 52×28 Glass Toggle (`files_detail..css:172-204`, smooth 300ms ease color!)
+                WindChimeGlassToggle(
+                  value: entry.enabled,
+                  width: 52,
+                  height: 28,
+                  onChanged: (nextEnabled) async {
+                    final ok = await ref
+                        .read(uiPrefsProvider.notifier)
+                        .toggleLibraryTab(entry.id, nextEnabled);
+                    if (!ok) {
+                      ref
+                          .read(toastProvider.notifier)
+                          .show('至少保留一个可见分类哦');
+                      return;
+                    }
+                    if (!nextEnabled && activeLibraryTab == entry.id) {
+                      final visible = ref.read(uiPrefsProvider).visibleTabs;
+                      if (visible.isNotEmpty) {
+                        ref
+                            .read(shellNavigationProvider.notifier)
+                            .selectLibraryTab(visible.first);
+                      }
+                    }
+                  },
+                ),
+                const SizedBox(width: 12),
+                // Middle: Category label
+                Expanded(
+                  child: Text(
+                    entry.id.label,
+                    style: TextStyle(
+                      fontSize: 13.5,
+                      fontWeight: FontWeight.w600,
+                      color: glass.foregroundStrongColor,
+                    ),
+                  ),
+                ),
+                // Right: 2-Dot Drag Handle for in-place FLIP swap
+                Listener(
+                  behavior: HitTestBehavior.opaque,
+                  onPointerDown: (e) => _onDragStart(entry.id, index, e),
+                  onPointerMove: _onDragMove,
+                  onPointerUp: (_) => _onDragEnd(),
+                  onPointerCancel: (_) => _onDragEnd(),
+                  child: SizedBox(
+                    width: 36,
+                    height: 44,
+                    child: Center(
+                      child: WindChimeIcon(
+                        WindChimeIconData.dragHandle,
+                        size: 22,
+                        color: glass.foregroundColor,
+                      ),
+                    ),
+                  ),
+                ),
+              ],
             ),
           ),
         ),

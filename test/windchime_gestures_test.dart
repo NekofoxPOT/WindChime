@@ -134,7 +134,7 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      expect(find.text('播放队列'), findsOneWidget);
+      expect(find.text('0 / 0'), findsOneWidget);
 
       // Hold the Mini-Bar left area for >= 500ms to wake Fullscreen Damped Scrub Overlay!
       final miniTitlePos = tester.getCenter(find.text('未知歌曲'));
@@ -177,6 +177,9 @@ void main() {
               artistDisplay: 'YOASOBI',
               durationMs: BigInt.from(260000),
               qualityBadge: QualityBadgeDto.hiRes,
+              sampleRateHz: 96000,
+              bitDepth: 24,
+              bitrateBps: 3104000,
             ),
             QueueItemDto(
               trackId: 2,
@@ -184,6 +187,9 @@ void main() {
               artistDisplay: 'WindChime',
               durationMs: BigInt.from(180000),
               qualityBadge: QualityBadgeDto.dsd,
+              sampleRateHz: 2822400,
+              bitDepth: 1,
+              bitrateBps: 5644800,
             ),
           ],
         ),
@@ -215,14 +221,30 @@ void main() {
       await gesture.moveBy(const Offset(-65, 0));
       await tester.pump();
 
-      // Circular glass trash icon appears once swiped past 8px deadzone
-      expect(find.byIcon(Icons.delete_outline_rounded), findsOneWidget);
+      // Circular glass trash icon becomes visible once swiped past 8px deadzone
+      final trashOpacityWhileSwiped = tester.widgetList<AnimatedOpacity>(
+        find.ancestor(
+          of: find.byWidgetPredicate(
+            (w) => w is WindChimeIcon && w.icon == WindChimeIconData.trash,
+          ),
+          matching: find.byType(AnimatedOpacity),
+        ),
+      );
+      expect(trashOpacityWhileSwiped.first.opacity, 1.0);
 
-      // Slide back to 0px and release (cancel delete smoothly)
+      // Slide back to 0px and release (cancel delete smoothly -> opacity 0)
       await gesture.moveBy(const Offset(85, 0));
       await gesture.up();
       await tester.pumpAndSettle();
-      expect(find.byIcon(Icons.delete_outline_rounded), findsNothing);
+      final trashOpacityAfterCancel = tester.widgetList<AnimatedOpacity>(
+        find.ancestor(
+          of: find.byWidgetPredicate(
+            (w) => w is WindChimeIcon && w.icon == WindChimeIconData.trash,
+          ),
+          matching: find.byType(AnimatedOpacity),
+        ),
+      );
+      expect(trashOpacityAfterCancel.first.opacity, 0.0);
     });
   });
 

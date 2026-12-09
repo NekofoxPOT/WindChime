@@ -13,8 +13,6 @@ import 'package:windchime/app/theme/windchime_motion.dart';
 import 'package:windchime/app/widgets/ambient_cover_backdrop.dart';
 import 'package:windchime/app/widgets/windchime_toast.dart';
 import 'package:windchime/features/library/library_page.dart';
-import 'package:windchime/features/library/tab_editor_modal.dart';
-import 'package:windchime/features/library/track_detail_modal.dart';
 import 'package:windchime/features/onboarding/onboarding_overlay.dart';
 import 'package:windchime/features/player/player_page.dart';
 import 'package:windchime/features/player/sleep_timer_modal.dart';
@@ -218,7 +216,6 @@ class _AnimatedModalHostState extends State<_AnimatedModalHost>
     with SingleTickerProviderStateMixin {
   late final AnimationController _controller;
   ActiveModalKind _renderedModal = ActiveModalKind.none;
-  int? _cachedDetailTrackId;
   ConfirmDialogPayload? _cachedConfirmPayload;
 
   @override
@@ -242,10 +239,16 @@ class _AnimatedModalHostState extends State<_AnimatedModalHost>
     }
   }
 
+  bool _isRootModal(ActiveModalKind kind) {
+    return kind == ActiveModalKind.sleepTimer ||
+        kind == ActiveModalKind.colorPicker ||
+        kind == ActiveModalKind.confirmDialog ||
+        kind == ActiveModalKind.onboarding;
+  }
+
   void _syncFromNav(ShellNavigationState nav, {required bool animate}) {
-    if (nav.activeModal != ActiveModalKind.none) {
+    if (_isRootModal(nav.activeModal)) {
       _renderedModal = nav.activeModal;
-      _cachedDetailTrackId = nav.detailTrackId;
       _cachedConfirmPayload = nav.confirmDialog;
       if (animate) {
         _controller.forward();
@@ -264,7 +267,7 @@ class _AnimatedModalHostState extends State<_AnimatedModalHost>
 
   void _onAnimStatus(AnimationStatus status) {
     if (status == AnimationStatus.dismissed &&
-        widget.nav.activeModal == ActiveModalKind.none &&
+        !_isRootModal(widget.nav.activeModal) &&
         mounted) {
       setState(() => _renderedModal = ActiveModalKind.none);
     }
@@ -285,9 +288,6 @@ class _AnimatedModalHostState extends State<_AnimatedModalHost>
     final Widget? modalChild = switch (_renderedModal) {
       ActiveModalKind.sleepTimer => const WindChimeSleepTimerModal(),
       ActiveModalKind.colorPicker => const WindChimeColorPickerModal(),
-      ActiveModalKind.trackDetail when _cachedDetailTrackId != null =>
-        WindChimeTrackDetailModal(trackId: _cachedDetailTrackId!),
-      ActiveModalKind.tabEditor => const WindChimeTabEditorModal(),
       ActiveModalKind.confirmDialog when _cachedConfirmPayload != null =>
         WindChimeConfirmDialogModal(payload: _cachedConfirmPayload!),
       ActiveModalKind.onboarding => Consumer(
@@ -301,7 +301,7 @@ class _AnimatedModalHostState extends State<_AnimatedModalHost>
 
     if (modalChild == null) return const SizedBox.shrink();
 
-    final isInteractive = widget.nav.activeModal != ActiveModalKind.none;
+    final isInteractive = _isRootModal(widget.nav.activeModal);
 
     return Positioned.fill(
       child: IgnorePointer(
