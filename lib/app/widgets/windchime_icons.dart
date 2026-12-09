@@ -34,10 +34,15 @@ class _SvgSpec {
   const _SvgSpec({
     required this.viewBox,
     required this.paths,
+    this.strokeBoostRatio = 0.0,
   });
 
   final double viewBox;
   final List<String> paths;
+
+  /// Optional round stroke added around the filled glyph (as a fraction of `viewBox`)
+  /// to visually match optical weight with heavier sibling icons.
+  final double strokeBoostRatio;
 }
 
 const Map<WindChimeIconData, _SvgSpec> _kIconSpecs = {
@@ -127,9 +132,10 @@ const Map<WindChimeIconData, _SvgSpec> _kIconSpecs = {
       'M16.27 1.73Q15.12 1.73 14.03 2.11Q12.94 2.5 12 3.19Q11.06 2.5 9.97 2.11Q8.88 1.73 7.73 1.73Q5.74 1.73 4.08 2.74Q2.42 3.74 1.46 5.44Q0.5 7.13 0.5 9.12Q0.5 10.87 1.68 13.01Q2.86 15.14 4.73 17.21Q6.7 19.37 8.74 20.82Q10.78 22.27 11.98 22.27Q13.3 22.27 15.29 20.9Q17.28 19.54 19.2 17.45Q21.1 15.34 22.3 13.13Q23.5 10.92 23.5 9.12Q23.5 7.13 22.54 5.44Q21.58 3.74 19.92 2.74Q18.26 1.73 16.27 1.73Z',
     ],
   ),
-  // Volume speaker with wave (original 1024x1024 path)
+  // Volume speaker with wave (original 1024x1024 path + optical weight boost to match sleepTimer)
   WindChimeIconData.volume: _SvgSpec(
     viewBox: 1024,
+    strokeBoostRatio: 0.044,
     paths: [
       'M636.7 896.742c-20.6 0-37.3-16.7-37.3-37.3v-612.6c0-24.9-20.2-45.1-45.1-45.1-6.4 0-12.6 1.3-18.4 3.9l-229 102.5c-31.1 13.9-64.2 21-98.3 21h-39c-52.3 0-94.9 42.6-94.9 94.9v160.8c0 51.7 42.1 93.8 93.8 93.8h39.9c34.2 0 67.5 7.1 98.7 21.2l167.2 75.3c18.8 8.4 27.1 30.5 18.7 49.3-8.4 18.8-30.6 27.1-49.3 18.7l-167.2-75.3c-21.5-9.7-44.5-14.6-68.1-14.6h-40c-92.9 0-168.4-75.5-168.4-168.4v-160.8c0-93.5 76-169.5 169.5-169.5h39c23.5 0 46.3-4.9 67.8-14.5l229-102.5c15.4-6.9 31.9-10.4 48.8-10.4 66 0 119.7 53.7 119.7 119.7v612.6c0.1 20.6-16.5 37.3-37.1 37.3zM883.8 792.642c-9.5 0-19.1-3.6-26.4-10.9-14.6-14.6-14.6-38.2 0-52.7l0.6-0.6c59.1-59.4 91.7-138.3 91.7-222.1 0-84.1-32.8-163.2-92.3-222.6-14.6-14.5-14.6-38.2 0-52.7 14.5-14.6 38.2-14.6 52.7 0 151.9 151.8 151.9 398.9 0.1 550.8-0.9 0.9-1.9 1.8-2.9 2.6-6.7 5.5-15.1 8.2-23.5 8.2z',
     ],
@@ -190,11 +196,11 @@ const Map<WindChimeIconData, _SvgSpec> _kIconSpecs = {
       'M12 5.6Q11.0 5.6 10.3 6.3Q9.6 7.0 9.6 8.0Q9.6 9.0 10.3 9.7Q11.0 10.4 12 10.4Q13.0 10.4 13.7 9.7Q14.4 9.0 14.4 8.0Q14.4 7.0 13.7 6.3Q13.0 5.6 12 5.6ZM12 13.6Q11.0 13.6 10.3 14.3Q9.6 15.0 9.6 16.0Q9.6 17.0 10.3 17.7Q11.0 18.4 12 18.4Q13.0 18.4 13.7 17.7Q14.4 17.0 14.4 16.0Q14.4 15.0 13.7 14.3Q13.0 13.6 12 13.6Z',
     ],
   ),
-  // Swipe-delete trash icon
+  // Swipe-delete trash icon (verbatim original `play_list/js/function.js:41-59`)
   WindChimeIconData.trash: _SvgSpec(
     viewBox: 24,
     paths: [
-      'M6 19C6 20.1 6.9 21 8 21H16C17.1 21 18 20.1 18 19V7H6V19ZM8 9H16V19H8V9ZM15.5 4L14.5 3H9.5L8.5 4H5V6H19V4H15.5Z',
+      'M16.54 23.21Q17.11 23.21 17.77 22.84Q18.43 22.46 18.89 21.91Q19.34 21.36 19.39 20.83L20.52 9.1Q20.57 8.59 20.18 8.24Q19.8 7.9 19.27 7.9L4.73 7.9Q4.2 7.9 3.82 8.24Q3.43 8.59 3.48 9.1L4.61 20.83Q4.66 21.41 5.11 21.96Q5.57 22.51 6.2 22.86Q6.84 23.21 7.46 23.21L16.54 23.21ZM14.33 19.51Q13.8 19.51 13.44 19.15Q13.08 18.79 13.1 18.34L13.37 11.78Q13.37 11.3 13.73 10.99Q14.09 10.68 14.62 10.68Q15.14 10.7 15.49 11.05Q15.84 11.4 15.82 11.88L15.58 18.41Q15.55 18.89 15.2 19.2Q14.86 19.51 14.33 19.51ZM9.7 19.51Q9.17 19.51 8.82 19.2Q8.47 18.89 8.45 18.41L8.18 11.88Q8.16 11.4 8.48 11.05Q8.81 10.7 9.34 10.68Q9.89 10.66 10.26 10.98Q10.63 11.3 10.63 11.78L10.92 18.34Q10.94 18.79 10.58 19.15Q10.22 19.51 9.7 19.51ZM16.32 3.58Q15.86 2.23 14.7 1.4Q13.54 0.58 12.1 0.58Q10.66 0.58 9.49 1.4Q8.33 2.23 7.87 3.58L3.43 3.58Q2.83 3.58 2.39 4.02Q1.94 4.46 1.94 5.06Q1.94 5.69 2.39 6.13Q2.83 6.58 3.43 6.58L8.93 6.58L15.29 6.58L20.57 6.55Q21.17 6.55 21.61 6.12Q22.06 5.69 22.06 5.06Q22.06 4.46 21.61 4.02Q21.17 3.58 20.57 3.58L16.32 3.58Z',
     ],
   ),
   // Clean search glass icon
@@ -240,6 +246,7 @@ class WindChimeIcon extends StatelessWidget {
           paths: _pathsFor(icon),
           viewBox: spec.viewBox,
           color: color,
+          strokeBoostRatio: spec.strokeBoostRatio,
         ),
       ),
     );
@@ -251,11 +258,13 @@ class _WindChimeSvgPainter extends CustomPainter {
     required this.paths,
     required this.viewBox,
     required this.color,
+    this.strokeBoostRatio = 0.0,
   });
 
   final List<Path> paths;
   final double viewBox;
   final Color color;
+  final double strokeBoostRatio;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -263,12 +272,24 @@ class _WindChimeSvgPainter extends CustomPainter {
     final scale = math.min(size.width, size.height) / viewBox;
     canvas.save();
     canvas.scale(scale, scale);
-    final paint = Paint()
+    final fillPaint = Paint()
       ..color = color
       ..style = PaintingStyle.fill
       ..isAntiAlias = true;
+    final Paint? strokePaint = strokeBoostRatio > 0
+        ? (Paint()
+            ..color = color
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = viewBox * strokeBoostRatio
+            ..strokeJoin = StrokeJoin.round
+            ..strokeCap = StrokeCap.round
+            ..isAntiAlias = true)
+        : null;
     for (final p in paths) {
-      canvas.drawPath(p, paint);
+      canvas.drawPath(p, fillPaint);
+      if (strokePaint != null) {
+        canvas.drawPath(p, strokePaint);
+      }
     }
     canvas.restore();
   }
@@ -277,7 +298,8 @@ class _WindChimeSvgPainter extends CustomPainter {
   bool shouldRepaint(covariant _WindChimeSvgPainter oldDelegate) {
     return oldDelegate.color != color ||
         oldDelegate.paths != paths ||
-        oldDelegate.viewBox != viewBox;
+        oldDelegate.viewBox != viewBox ||
+        oldDelegate.strokeBoostRatio != strokeBoostRatio;
   }
 }
 

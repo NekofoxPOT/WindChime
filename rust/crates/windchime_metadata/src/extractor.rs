@@ -106,11 +106,7 @@ pub fn extract_audio_metadata(path: &Path) -> Result<ExtractedAudioFile, Metadat
     }
 
     let file_size = std::fs::metadata(path)?.len();
-    let file_name = path
-        .file_stem()
-        .and_then(|s| s.to_str())
-        .unwrap_or("Unknown")
-        .to_string();
+    let file_name = extract_filename_stem(path);
     let fingerprint = compute_content_fingerprint(path)?;
 
     let mut extracted = match format {
@@ -205,6 +201,25 @@ struct TagFieldTracker {
     cover: bool,
 }
 
+fn is_placeholder_title(raw: &str) -> bool {
+    let cleaned = raw.trim_matches(|c: char| c.is_whitespace() || c == '\0');
+    cleaned.is_empty()
+        || matches!(cleaned, "未知歌曲" | "未知歌名" | "未知标题" | "未知曲目")
+        || cleaned.eq_ignore_ascii_case("unknown")
+        || cleaned.eq_ignore_ascii_case("unknown title")
+}
+
+fn extract_filename_stem(path: &Path) -> String {
+    let base = path
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or("Unknown");
+    match base.rfind('.') {
+        Some(dot) if dot > 0 => base[..dot].to_string(),
+        _ => base.to_string(),
+    }
+}
+
 fn apply_lofty_tag_tracked(
     out: &mut ExtractedAudioFile,
     tag: &lofty::tag::Tag,
@@ -212,8 +227,8 @@ fn apply_lofty_tag_tracked(
 ) {
     if !filled.title {
         if let Some(title) = tag.title() {
-            let trimmed = title.trim();
-            if !trimmed.is_empty() {
+            let trimmed = title.trim_matches(|c: char| c.is_whitespace() || c == '\0');
+            if !is_placeholder_title(trimmed) {
                 out.title = trimmed.to_string();
                 filled.title = true;
             }

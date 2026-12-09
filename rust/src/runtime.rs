@@ -1009,7 +1009,7 @@ impl EngineRuntime {
 
     pub(crate) fn remove_queue_item(&'static self, index: u32) -> Result<(), ApiError> {
         let gen_id = self.bump_generation();
-        let event = {
+        let (event, was_current, next_index) = {
             let mut q = self
                 .queue
                 .lock()
@@ -1019,17 +1019,48 @@ impl EngineRuntime {
                     "queue index {index} out of range"
                 )));
             }
+            let was_current = q.navigator.current_index() == Some(index as usize);
             q.items.remove(index as usize);
             q.paths.remove(index as usize);
             q.navigator.on_item_removed(index as usize);
-            QueueEvent::Removed {
+            let next_idx = q.navigator.current_index();
+            let ev = QueueEvent::Removed {
                 index,
-                current_index: q.navigator.current_index().map(|i| i as u32),
+                current_index: next_idx.map(|i| i as u32),
                 generation_id: gen_id,
-            }
+            };
+            (ev, was_current, next_idx)
         };
         self.emit_queue(event);
-        self.schedule_gapless_preload();
+
+        // Exact HarmonyOS ArkTS `class_audio_player.ets:746-757` & Android `AudioPlayer.kt:428-438`:
+        // Removing the currently playing track immediately auto-plays the next track (or new tail
+        // if last item was removed); removing the final track in the queue stops & clears NowPlaying.
+        if was_current {
+            if let Some(next_idx) = next_index {
+                self.load_queue_index_into_engine(next_idx, gen_id)?;
+            } else {
+                self.stop()?;
+                let empty_np = NowPlayingEvent {
+                    generation_id: gen_id,
+                    queue_index: None,
+                    track: None,
+                    cover_palette: None,
+                };
+                if let Ok(mut np) = self.now_playing.lock() {
+                    *np = empty_np.clone();
+                }
+                self.emit_now_playing(empty_np);
+                if let Ok(mut pos) = self.position.lock() {
+                    pos.generation_id = gen_id;
+                    pos.position_ms = 0;
+                    pos.duration_ms = 0;
+                    self.emit_position(*pos);
+                }
+            }
+        } else {
+            self.schedule_gapless_preload();
+        }
         Ok(())
     }
 
@@ -1424,7 +1455,21 @@ mod tests {
         let g2 = playback::seek_to(42_000).expect("seek");
         assert!(g2 > g1);
         playback::reorder_queue_item(0, 2).expect("reorder queue");
-        playback::remove_queue_item(1).expect("remove queue item");
+        // Current track moved to index 2; removing index 2 auto-advances/clamps to index 1 and keeps Playing!
+        playback::remove_queue_item(2).expect("remove currently playing queue item");
+        assert_eq!(runtime().now_playing.lock().unwrap().queue_index, Some(1));
+        assert_eq!(
+            runtime().playback.lock().unwrap().status,
+            PlaybackStatusDto::Playing
+        );
+        // Removing remaining items stops playback and clears now_playing cleanly
+        playback::remove_queue_item(1).expect("remove index 1");
+        playback::remove_queue_item(0).expect("remove last item");
+        assert_eq!(runtime().now_playing.lock().unwrap().queue_index, None);
+        assert_eq!(
+            runtime().playback.lock().unwrap().status,
+            PlaybackStatusDto::Stopped
+        );
         playback::set_sleep_timer(600, true).expect("set sleep timer");
         playback::cancel_sleep_timer().expect("cancel sleep timer");
 

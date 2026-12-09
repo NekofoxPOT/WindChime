@@ -4,7 +4,7 @@ description: WindChime（铃音）Rust + 纯原生 Flutter 重构项目持久记
 
 # AGENTS.md — WindChime（铃音）项目记忆点与工作台
 
-> **最后更新**：2026-12-09 18:10（已完成 **W16–W19** `glass_ui` 1:1 纯原生复刻、120fps 性能底座与 Redmi K20 Pro 双 App 同库逐屏验收，冷启 `376ms`，全套 Rust 38/38 + Flutter 16/16 + 架构守卫全绿并推送 `origin/main`）
+> **最后更新**：2026-12-09 22:15（已完成 **W20** ArkTS/`glass_ui` 行为深研与 14 项手感/逻辑/动效精修：播放列表顶栏/原版垃圾桶/FLIP 多行连续拖拽排序/滚动防误触/删当前曲自动切下首、播放页列表停止手动回绕/音量等粗加粗同步变色与过冲零露空、曲库先出后入换卡/未知歌名回退文件名/内嵌路径头/真 `0↔10px` 模糊渐变，冷启 `346ms`，全套 Rust 38/38 + Flutter 17/17 + 架构守卫全绿并推送 `origin/main`）
 > **冲突裁决规则**：一切设计规格冲突以 [`doc/08_Rust与Flutter重构实施规划书.md`](doc/08_Rust与Flutter重构实施规划书.md) §9 决策日志（D1–D10）及下方新增拍板决策（D9 修订、D11、D12、D13）为准；视觉、布局与动效细节以 `[Archive] LinMusic/Build_with_Android/app/build/intermediates/assets/debug/mergeDebugAssets/ui/web_ui/glass_ui/` 实码为 1:1 基准。
 
 ---
@@ -110,10 +110,14 @@ description: WindChime（铃音）Rust + 纯原生 Flutter 重构项目持久记
 >   - [x] **W16（`0ee1142`）· 120fps 性能底盘 + 0ms 触控引擎 + 全局视觉令牌统一**：拆分 `playbackPositionProvider` 消灭 5Hz 全屏重建；移除 `existsSync()`、隔离全屏模糊（`RepaintBoundary` + `cacheWidth: 160`）与零重建 `ValueNotifier` 黑胶；解析式零离屏模糊玻璃绘制；`WindChimeTactileButton` 改原始 `Listener` 0ms 按压 + `300ms ease` 变色 + 精确圆形命中区 + `fit-content`；`WindChimeGlassToggle` `300ms ease` 轨道渐变；`WindChimeMarqueeText` `8s linear infinite` 连续单向滚动 + `textScaler`；高可读磨砂 Toast 隐藏卸载 `BackdropFilter`；统一全局 `active_color`。
 >   - [x] **W17（`3b51534`）· 导航栏（Taskbar / 迷你栏）+ 播放页 1:1 复刻**：水滴选中器零模糊 9 层阴影 + `space-evenly` 精准吸附；长按精调松手 `300ms ease` 完整淡出；迷你栏双倍胶囊进度条 + 去后缀文件名标题 + 隐藏态停转小黑胶；设置所有二级/三级页 Taskbar 仅下沉 `125px` / 水滴延时 `50ms` 下沉 `70px`；播放页大封面 `min(W, 0.90*halfH)` + 切歌圆形短暂回正；Title/Subtitle 自适应宽 + 滚动字幕；五大键 `90%` 居中留白 + 圆形精确命中；Play/Pause 外圆裁切 `250%` 滑轨；切换模式原版提示；进度条 `100ms ease` 点按跳转与归零过渡 + 拖拽 0ms 跟手。
 >   - [x] **W18（`d5111d2`）· 播放队列页 + 文件浏览页 1:1 复刻**：Rust `QueueItemDto` 补齐 `sample_rate_hz / bit_depth / bitrate_bps` 并重跑 FRB 零漂移；修复切歌时 `queueProvider` 实时同步；队列顶栏去左右图标 + 点击平滑定位当前曲目；队列行 `50px` 胶囊 + 3 行中性色 1 位小数参数 + 独立 `50×50` 圆形垃圾桶 `1:1` 弹簧跟随左滑删除；曲库屏蔽搜索、移除「外部歌曲」与「音乐目录」、保留四点两段式原地变形菜单（小菜单 → FLIP 原地交换排序列表选项）；分类栏双层按压弹动（`0.95`）+ 双卡片同时纵向底部弹入/滑出（`300ms cubic-bezier(0.34, 1.56, 0.64, 1)`）；无外框平铺 `62px` 歌曲行 + `30×30` 圆形三点按钮；卡内局部模糊无图无按钮极简 4+7 行详情弹窗。
->   - [x] **W19 · 设置页 1:1 水平滑轨过渡 + `windchime_metadata` 元数据加固 + 真机双 App 同库逐屏验收 & 5 处像素精修**：
+>   - [x] **W19（`da0558d`）· 设置页 1:1 水平滑轨过渡 + `windchime_metadata` 元数据加固 + 真机双 App 同库逐屏验收 & 5 处像素精修**：
 >     1. `lib/features/settings/settings_page.dart`：一级 → 二级 → 三级改为纯水平连续 3 列滑轨 `translateX(0 / -100% / -200%)`（`300ms jelly` 无淡入缩放 + `RepaintBoundary` + 离屏列自动卸载）联动 Taskbar 隐藏；
 >     2. `rust/crates/windchime_metadata/src/extractor.rs`：`Probe::guess_file_type` + `ParsingMode::Relaxed` + 多标签回退 + DSDIFF `DIIN`/`DITI`/`DIAR` 解析与单测；
 >     3. 真机实拍对比 `/sdcard/小月库`（`com.nekofox.windchime` vs `com.example.linmusic`，冷启 `376ms`）后落地 5 处像素级精修：手柄图标改原版竖排两点 `:`、10/11 阶超密解析内发光消除深色底液态玻璃同心阶梯环、迷你栏 3px 樱花粉双倍胶囊进度条提至玻璃高光之上、曲库分类栏非对称羽化保护「所有歌曲」首字清晰度、播放队列顶栏下方增加呼吸间距与垂直羽化。
+>   - [x] **W20 · 鸿蒙 ArkTS / `glass_ui` 行为深研与 14 项实机微交互/逻辑修复**：
+>     1. **播放列表（5 项）**：顶栏左「播放列表」右 `当前 / 总数`（保持点击定位）；替换原版双竖槽垃圾桶 SVG；根治 `QueueNotifier` 乐观排序被 Rust `Reordered` 事件二次换回 Bug 并补齐 `SliverChildBuilderDelegate.findChildIndexCallback` + 250ms 双向 FLIP 连续多行拖拽排序；队列/曲库行与按钮改用原生手势竞技场 + 滚屏状态守护杜绝慢滑/刹停误触；Rust `remove_queue_item` 按 ArkTS/Kotlin 逻辑实现删除当前播放曲自动切下一首、删空停播复位；
+>     2. **播放页面（4 项）**：`QueueNavigator::next(manual)` 按 ArkTS `class_audio_player.ets:688-694` 实现列表停止模式末尾曲手动下一首回绕开头 + `WrappedToStart` 提示（自然播完仍停播）；音量图标 `strokeBoostRatio` 加粗对齐睡眠定时视觉重量，统一 `300ms ease` 同步变色与按压弹动；音量条用 `LayoutBuilder` 实时宽度 + `48px` 左出血消除 `jelly` 过冲左侧露空；
+>     3. **文件浏览与真渐变模糊（5 项）**：曲库主卡改为 `145ms easeInCubic` 先出 + `270ms snappyPress` 后入（零叠影）；Rust 提取器与 DAO 查询双层过滤空/占位歌名回退无后缀文件名；所有子项（文件夹/播放列表/专辑/歌手/专辑歌手/流派）路径与返回头内嵌到主玻璃卡片内部上方；右上角四点菜单、曲目详情与迷你栏长按精调均改为 `TweenAnimationBuilder` 实时驱动 `ImageFilter.blur(sigma: 0 ↔ 10)` 真渐变模糊。
 
 ### Phase 0 · 环境就绪（已完成）
 - [x] **E1**：仓库位于 `E:\Project\WindChime`（NTFS），Windows 插件符号链接与 `flutter build windows --debug` 验证通过。
@@ -170,7 +174,8 @@ description: WindChime（铃音）Rust + 纯原生 Flutter 重构项目持久记
 - `0ee1142`（W16）：120fps 性能底座（`playbackPositionProvider` 隔离 5Hz、零 `existsSync`、解析式零离屏模糊玻璃、零重建黑胶、0ms `Listener` 触控引擎、`300ms ease` 开关渐变、连续单向 `8s` 跑马灯、高可读磨砂 Toast、统一纯 `active_color`）。
 - `3b51534`（W17）：导航栏与播放页 1:1 复刻（水滴零模糊 + `space-evenly`、长按精调 `300ms ease` 淡出、迷你栏双倍胶囊 2.5px 进度条 + 文件名去后缀标题、设置二级精准下沉 `125px/70px`、大封面 + 切歌短暂回正、自适应 Title/Subtitle、五大键留白与圆形命中、外圆裁切 Play-Pause、模式切换提示、进度条 `100ms ease` 点按与归零过渡）。
 - `d5111d2`（W18）：播放队列页与文件浏览页 1:1 复刻（`QueueItemDto` 音频参数 + 切歌实时同步、队列顶栏去图标点击定位当前曲、独立 `50×50` 圆形垃圾桶 `1:1` 弹簧跟随删除、曲库屏蔽搜索/去外部歌曲与音乐目录、四点两段式原地变形菜单 + FLIP 原地重排、双卡片同时底部垂直换卡、无框平铺 62px 曲目行 + 卡内局部模糊极简 4+7 行详情）。
-- W19（本轮收口提交）：设置页 1:1 三列纯水平连续滑轨（`translateX(0 / -100% / -200%)`）+ `windchime_metadata` `Relaxed` 嗅探与 DSDIFF `DIIN`/`DITI`/`DIAR` 加固 + Redmi K20 Pro 同库逐屏对比 5 处像素级精修（竖排两点手柄、深色底零阶梯液态玻璃内发光、前景层 3px 樱花粉迷你进度条、分类栏左缘护字羽化、队列顶栏呼吸间距与垂直羽化）。
+- `da0558d`（W19）：设置页 1:1 三列纯水平连续滑轨（`translateX(0 / -100% / -200%)`）+ `windchime_metadata` `Relaxed` 嗅探与 DSDIFF `DIIN`/`DITI`/`DIAR` 加固 + Redmi K20 Pro 同库逐屏对比 5 处像素级精修（竖排两点手柄、深色底零阶梯液态玻璃内发光、前景层 3px 樱花粉迷你进度条、分类栏左缘护字羽化、队列顶栏呼吸间距与垂直羽化）。
+- W20（本轮收口提交）：对照鸿蒙 ArkTS 与 `glass_ui` 原码落地 14 项实机微交互与逻辑修复（播放列表顶栏/原版垃圾桶/FLIP 多行连续拖拽排序/滚动防误触/删当前曲自动切下首、播放页列表停止手动回绕/音量加粗同步变色与过冲零露空、曲库先出后入换卡/未知歌名回退文件名/内嵌路径头/真 `0↔10px` 模糊渐变，冷启 `346ms`）。
 
 ### 5.3 下一阶段演进蓝图（R1 真机日用收口 → R2/R3 发烧扩展）
 1. **R1 真机日用收口**：2 小时息屏续航与 0 xrun 长烤实测、千曲级真实库扫描与滑动帧率实测、正式发布签名配置。

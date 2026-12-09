@@ -119,45 +119,47 @@ class _WindChimeTrackDetailCardOverlayState
           return const SizedBox.shrink();
         }
         final glass = WindChimeGlassTheme.of(context);
-        final opacity = Curves.ease.transform(_controller.value).clamp(0.0, 1.0);
+        final progress = Curves.ease.transform(_controller.value).clamp(0.0, 1.0);
+        final sigma = (progress * 10.0).clamp(0.0, 10.0);
         final isInteractive = widget.trackId != null;
+
+        final Widget cardLayer = Container(
+          color: Colors.black.withValues(alpha: 0.02 * progress),
+          alignment: Alignment.center,
+          padding: const EdgeInsets.symmetric(horizontal: 16),
+          child: Opacity(
+            opacity: progress,
+            child: GestureDetector(
+              onTap: () {},
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 270, minWidth: 248),
+                child: WindChimeGlassContainer(
+                  borderRadius: BorderRadius.circular(20),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 20,
+                    vertical: 22,
+                  ),
+                  child: _buildInner(glass),
+                ),
+              ),
+            ),
+          ),
+        );
 
         return Positioned.fill(
           child: IgnorePointer(
             ignoring: !isInteractive,
-            child: Opacity(
-              opacity: opacity,
-              child: GestureDetector(
-                behavior: HitTestBehavior.opaque,
-                onTap: widget.onClose,
-                child: ClipRRect(
-                  borderRadius: BorderRadius.circular(25),
-                  child: BackdropFilter(
-                    filter: ImageFilter.blur(sigmaX: 10, sigmaY: 10),
-                    child: Container(
-                      color: Colors.transparent,
-                      alignment: Alignment.center,
-                      padding: const EdgeInsets.symmetric(horizontal: 16),
-                      child: GestureDetector(
-                        onTap: () {},
-                        child: ConstrainedBox(
-                          constraints: const BoxConstraints(
-                            maxWidth: 270,
-                            minWidth: 248,
-                          ),
-                          child: WindChimeGlassContainer(
-                            borderRadius: BorderRadius.circular(20),
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 20,
-                              vertical: 22,
-                            ),
-                            child: _buildInner(glass),
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
+            child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: widget.onClose,
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(25),
+                child: sigma > 0.05
+                    ? BackdropFilter(
+                        filter: ImageFilter.blur(sigmaX: sigma, sigmaY: sigma),
+                        child: cardLayer,
+                      )
+                    : cardLayer,
               ),
             ),
           ),

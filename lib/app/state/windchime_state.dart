@@ -532,8 +532,15 @@ final playbackPositionProvider =
     );
 
 class QueueNotifier extends Notifier<QueueViewState> {
+  /// FIFO queue of optimistic `(from, to)` swaps already applied locally to `state.items`
+  /// so Rust's matching `QueueEvent.reordered` confirmation does NOT swap them a second time!
+  final List<(int, int)> _pendingOptimisticReorders = [];
+
   @override
-  QueueViewState build() => QueueViewState.initial();
+  QueueViewState build() {
+    _pendingOptimisticReorders.clear();
+    return QueueViewState.initial();
+  }
 
   /// Syncs `currentIndex` immediately when `NowPlayingEvent` arrives from next/prev/gapless
   /// without waiting for a full queue snapshot rebuild.
@@ -554,6 +561,7 @@ class QueueNotifier extends Notifier<QueueViewState> {
     ev.when(
       snapshot: (items, currentIndex, generationId) {
         if (generationId < state.generationId) return;
+        _pendingOptimisticReorders.clear();
         state = QueueViewState(
           items: List<QueueItemDto>.unmodifiable(items),
           currentIndex: currentIndex,
@@ -562,6 +570,18 @@ class QueueNotifier extends Notifier<QueueViewState> {
       },
       reordered: (fromIndex, toIndex, currentIndex, generationId) {
         if (generationId < state.generationId) return;
+        // Consume matching optimistic swap without double-applying the move!
+        if (_pendingOptimisticReorders.isNotEmpty &&
+            _pendingOptimisticReorders.first == (fromIndex, toIndex)) {
+          _pendingOptimisticReorders.removeAt(0);
+          state = QueueViewState(
+            items: state.items,
+            currentIndex: currentIndex,
+            generationId: generationId,
+          );
+          return;
+        }
+        _pendingOptimisticReorders.clear();
         final next = List<QueueItemDto>.of(state.items);
         if (fromIndex >= 0 &&
             fromIndex < next.length &&
@@ -578,6 +598,7 @@ class QueueNotifier extends Notifier<QueueViewState> {
       },
       removed: (index, currentIndex, generationId) {
         if (generationId < state.generationId) return;
+        _pendingOptimisticReorders.clear();
         final next = List<QueueItemDto>.of(state.items);
         if (index >= 0 && index < next.length) {
           next.removeAt(index);
@@ -590,6 +611,7 @@ class QueueNotifier extends Notifier<QueueViewState> {
       },
       cleared: (generationId) {
         if (generationId < state.generationId) return;
+        _pendingOptimisticReorders.clear();
         state = QueueViewState(
           items: const [],
           currentIndex: null,
@@ -605,9 +627,11 @@ class QueueNotifier extends Notifier<QueueViewState> {
     if (fromIndex < 0 ||
         fromIndex >= next.length ||
         toIndex < 0 ||
-        toIndex >= next.length) {
+        toIndex >= next.length ||
+        fromIndex == toIndex) {
       return;
     }
+    _pendingOptimisticReorders.add((fromIndex, toIndex));
     final item = next.removeAt(fromIndex);
     next.insert(toIndex, item);
 

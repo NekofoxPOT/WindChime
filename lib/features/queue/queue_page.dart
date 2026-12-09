@@ -19,16 +19,21 @@ import 'package:windchime/src/rust/api/dto.dart';
 /// Page 0: 1:1 Native Virtualized Play Queue reproducing `play_list/`:
 ///
 /// - Top frosted header (`queue_show.css`): `90% × 50px`, `border-radius: 12.5px`,
-///   `blur(10px)`, strictly centered `current / total` (NO left/right icons), clickable
-///   to smoothly center the currently playing track!
+///   `blur(10px)` with left title `播放列表` and right `current / total` counter;
+///   tapping smoothly locates the currently playing track!
 /// - Auto-updates highlight & smooth-centers when switching songs from anywhere.
-/// - Queue rows (`slide.css`): `50px` tall pill capsules (`radius 25`), `25×25` cover,
+/// - Queue rows (`slide.css`): `50px` tall pill capsules (`radius 25`), `26×26` cover,
 ///   unified pure `active_color` title highlight, 3-line neutral right-aligned audio specs,
 ///   2-dot right drag handle with 8px axis lock:
-///   - Horizontal left swipe: independent `50×50` circular glass trash button at `right: -70px`
-///     (20px gap) follows 1:1 in lockstep, turns `active_color` + haptic at `>= 65px`, and
-///     spring-snaps back right with the row on cancel (`300ms jelly`).
-///   - Vertical drag: live swap reorder (`150ms` cooldown + haptic).
+///   - Horizontal left swipe: independent `50×50` circular glass trash button (original SVG)
+///     at `right: -70px` (20px gap) follows 1:1 in lockstep, turns `active_color` + haptic at
+///     `>= 65px`, and spring-snaps back right on cancel (`300ms jelly`). Deleting the active
+///     track automatically advances & plays the next song in Rust!
+///   - Vertical drag: locks list scroll, keeps row state alive via occurrence-based stable
+///     keys, swaps slots with `150ms` cooldown + haptic, and animates BOTH swapped rows
+///     via true `250ms` FLIP spring displacement matching `play_list/js/function.js:159-173`!
+/// - Row tap uses Flutter's native gesture arena (`GestureDetector.onTap`) plus scroll-aware
+///   press feedback so slow scrolling or braking a fling NEVER accidentally starts a song!
 class WindChimeQueuePage extends ConsumerStatefulWidget {
   const WindChimeQueuePage({super.key});
 
@@ -44,6 +49,7 @@ class _WindChimeQueuePageState extends ConsumerState<WindChimeQueuePage> {
   final ScrollController _scrollController = ScrollController();
   int _lastHandledScrollSeq = 0;
   int? _lastSyncedIndex;
+  bool _reordering = false;
 
   @override
   void dispose() {
@@ -67,6 +73,18 @@ class _WindChimeQueuePageState extends ConsumerState<WindChimeQueuePage> {
     );
   }
 
+  /// Computes occurrence-disambiguated stable keys (`q_<trackId>_<occ>`) so swapping
+  /// two rows NEVER destroys the active drag handle's State and allows true FLIP animations!
+  List<String> _buildStableRowKeys(List<QueueItemDto> items) {
+    final counts = <int, int>{};
+    return List<String>.generate(items.length, (i) {
+      final tid = items[i].trackId;
+      final occ = counts[tid] ?? 0;
+      counts[tid] = occ + 1;
+      return 'q_${tid}_$occ';
+    }, growable: false);
+  }
+
   @override
   Widget build(BuildContext context) {
     final queue = ref.watch(queueProvider);
@@ -87,9 +105,13 @@ class _WindChimeQueuePageState extends ConsumerState<WindChimeQueuePage> {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) _scrollToCurrentTrack();
       });
-    } else if (queue.currentIndex != _lastSyncedIndex) {
+    }
+
+    // Auto-scroll gently whenever the playing track index changes (unless actively dragging)
+    if (queue.currentIndex != _lastSyncedIndex) {
+      final prev = _lastSyncedIndex;
       _lastSyncedIndex = queue.currentIndex;
-      if (queue.currentIndex != null && queue.items.isNotEmpty) {
+      if (prev != null && queue.currentIndex != null && !_reordering) {
         WidgetsBinding.instance.addPostFrameCallback((_) {
           if (mounted) _scrollToCurrentTrack(overrideIndex: queue.currentIndex);
         });
@@ -100,6 +122,10 @@ class _WindChimeQueuePageState extends ConsumerState<WindChimeQueuePage> {
     final displayIndex = queue.currentIndex != null && total > 0
         ? (queue.currentIndex! + 1).clamp(1, total)
         : 0;
+    final stableKeys = _buildStableRowKeys(queue.items);
+    final keyToIndex = <String, int>{
+      for (int i = 0; i < stableKeys.length; i++) stableKeys[i]: i,
+    };
 
     return Padding(
       padding: EdgeInsets.only(top: media.padding.top + 10),
@@ -123,62 +149,77 @@ class _WindChimeQueuePageState extends ConsumerState<WindChimeQueuePage> {
                     preset: WindChimeFeatherPreset.vertical25,
                     child: CustomScrollView(
                       controller: _scrollController,
-                      physics: const BouncingScrollPhysics(
-                        parent: AlwaysScrollableScrollPhysics(),
-                      ),
+                      physics: _reordering
+                          ? const NeverScrollableScrollPhysics()
+                          : const BouncingScrollPhysics(
+                              parent: AlwaysScrollableScrollPhysics(),
+                            ),
                       slivers: [
                         SliverPadding(
                           padding: EdgeInsets.only(
                             top: 12,
                             bottom: media.padding.bottom + 145,
                           ),
-                          sliver: SliverFixedExtentList.builder(
-                          itemExtent: _rowExtent,
-                          itemCount: total,
-                          itemBuilder: (context, index) {
-                            final item = queue.items[index];
-                            final isCurrent = queue.currentIndex == index;
-                            return Padding(
-                              padding: EdgeInsets.symmetric(
-                                horizontal: sideMargin,
-                              ),
-                              child: _QueueItemRow(
-                                key: ValueKey<String>(
-                                  'q_${item.trackId}_$index',
-                                ),
-                                item: item,
-                                index: index,
-                                totalCount: total,
-                                isCurrent: isCurrent,
-                                onTapPlay: () => unawaited(
-                                  rust_pb.playQueueIndex(index: index),
-                                ),
-                                onRemove: () => unawaited(
-                                  rust_pb.removeQueueItem(index: index),
-                                ),
-                                onSwapAdjacent: (targetIndex) {
-                                  ref
-                                      .read(queueProvider.notifier)
-                                      .reorderOptimistic(index, targetIndex);
-                                  unawaited(
-                                    rust_pb.reorderQueueItem(
-                                      fromIndex: index,
-                                      toIndex: targetIndex,
-                                    ),
-                                  );
-                                },
-                              ),
-                            );
-                          },
+                          sliver: SliverFixedExtentList(
+                            itemExtent: _rowExtent,
+                            delegate: SliverChildBuilderDelegate(
+                              (context, index) {
+                                final item = queue.items[index];
+                                final isCurrent = queue.currentIndex == index;
+                                return _QueueItemRow(
+                                  key: ValueKey<String>(stableKeys[index]),
+                                  horizontalPadding: sideMargin,
+                                  item: item,
+                                  index: index,
+                                  totalCount: total,
+                                  isCurrent: isCurrent,
+                                  onReorderActiveChanged: (active) {
+                                    if (_reordering != active && mounted) {
+                                      setState(() => _reordering = active);
+                                    }
+                                  },
+                                  onTapPlay: () => unawaited(
+                                    rust_pb.playQueueIndex(index: index),
+                                  ),
+                                  onRemove: () => unawaited(
+                                    rust_pb.removeQueueItem(index: index),
+                                  ),
+                                  onSwapAdjacent: (fromIdx, targetIndex) {
+                                    ref
+                                        .read(queueProvider.notifier)
+                                        .reorderOptimistic(
+                                          fromIdx,
+                                          targetIndex,
+                                        );
+                                    unawaited(
+                                      rust_pb.reorderQueueItem(
+                                        fromIndex: fromIdx,
+                                        toIndex: targetIndex,
+                                      ),
+                                    );
+                                  },
+                                );
+                              },
+                              childCount: total,
+                              // Critical Flutter Sliver invariant: enables O(1) Element reuse
+                              // across index swaps so active vertical drags NEVER break AND
+                              // `didUpdateWidget` fires true 250ms FLIP animations on both rows!
+                              findChildIndexCallback: (Key key) {
+                                if (key is ValueKey<String>) {
+                                  return keyToIndex[key.value];
+                                }
+                                return null;
+                              },
+                            ),
+                          ),
                         ),
-                      ),
-                    ],
+                      ],
+                    ),
                   ),
-                ),
           ),
 
-          // Top frosted counter bar (`queue_show.css`: 90% × 50px, radius 12.5px, blur 10px)
-          // Pure centered `current / total` (NO icons); tapping smoothly locates playing song!
+          // Top frosted header (`queue_show.css`: 90% × 50px, radius 12.5px, blur 10px)
+          // Left: `播放列表`, Right: `current / total`; tapping smoothly locates playing song!
           Positioned(
             top: 0,
             left: sideMargin,
@@ -198,13 +239,29 @@ class _WindChimeQueuePageState extends ConsumerState<WindChimeQueuePage> {
                       _scrollToCurrentTrack();
                     }
                   : null,
-              builder: (_, _, _) => Text(
-                total == 0 ? '0 / 0' : '$displayIndex / $total',
-                style: TextStyle(
-                  fontSize: 13,
-                  fontWeight: FontWeight.w700,
-                  color: glass.foregroundStrongColor,
-                  fontFeatures: const [FontFeature.tabularFigures()],
+              builder: (_, _, _) => Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 18),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Text(
+                      '播放列表',
+                      style: TextStyle(
+                        fontSize: 15,
+                        fontWeight: FontWeight.w700,
+                        color: glass.foregroundStrongColor,
+                      ),
+                    ),
+                    Text(
+                      total == 0 ? '0 / 0' : '$displayIndex / $total',
+                      style: TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w700,
+                        color: glass.foregroundStrongColor,
+                        fontFeatures: const [FontFeature.tabularFigures()],
+                      ),
+                    ),
+                  ],
                 ),
               ),
             ),
@@ -220,48 +277,105 @@ enum _HandleAxisLock { none, horizontalDelete, verticalReorder }
 class _QueueItemRow extends StatefulWidget {
   const _QueueItemRow({
     super.key,
+    required this.horizontalPadding,
     required this.item,
     required this.index,
     required this.totalCount,
     required this.isCurrent,
+    required this.onReorderActiveChanged,
     required this.onTapPlay,
     required this.onRemove,
     required this.onSwapAdjacent,
   });
 
+  final double horizontalPadding;
   final QueueItemDto item;
   final int index;
   final int totalCount;
   final bool isCurrent;
+  final ValueChanged<bool> onReorderActiveChanged;
   final VoidCallback onTapPlay;
   final VoidCallback onRemove;
-  final ValueChanged<int> onSwapAdjacent;
+  final void Function(int fromIndex, int targetIndex) onSwapAdjacent;
 
   @override
   State<_QueueItemRow> createState() => _QueueItemRowState();
 }
 
-class _QueueItemRowState extends State<_QueueItemRow> {
+class _QueueItemRowState extends State<_QueueItemRow>
+    with SingleTickerProviderStateMixin {
   static const double _axisDeadzonePx = 8.0;
   static const double _deleteThresholdPx = 65.0;
 
+  late final AnimationController _flipController;
+  double _flipFromDy = 0.0;
+
   _HandleAxisLock _axisLock = _HandleAxisLock.none;
   Offset _dragOrigin = Offset.zero;
+  double _slotAnchorY = 0.0;
   double _swipeLeftDx = 0.0;
   double _frozenTrashDx = 0.0;
   bool _trashVisible = false;
   bool _crossedDeleteThreshold = false;
-  double _verticalAccumDy = 0.0;
   DateTime _lastSwapTime = DateTime.fromMillisecondsSinceEpoch(0);
+
   bool _rowPressed = false;
+  Offset? _bodyPointerDownPos;
   bool _deletingOut = false;
 
+  @override
+  void initState() {
+    super.initState();
+    _flipController = AnimationController(
+      vsync: this,
+      duration: WindChimeMotion.medium, // Exact 250ms FLIP (`function.js:169`)
+      value: 1.0,
+    );
+  }
+
+  @override
+  void didUpdateWidget(covariant _QueueItemRow oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    // True 1:1 FLIP spring animation (`play_list/js/function.js:159-173`):
+    // Whenever this row moves from `oldWidget.index` to `widget.index`, animate smoothly
+    // from its previous vertical slot into its new slot over `250ms jelly`!
+    if (oldWidget.index != widget.index && !_deletingOut) {
+      final currentOffset = _currentFlipDy();
+      final slotShift =
+          (oldWidget.index - widget.index) * _WindChimeQueuePageState._rowExtent;
+      _flipFromDy = currentOffset + slotShift;
+      _flipController.forward(from: 0.0);
+    }
+  }
+
+  double _currentFlipDy() {
+    if (_flipController.isCompleted || _flipFromDy == 0.0) return 0.0;
+    final t = WindChimeMotion.jelly.transform(_flipController.value);
+    return _flipFromDy * (1.0 - t);
+  }
+
+  bool _handleTouchActive = false;
+
+  @override
+  void dispose() {
+    if (_handleTouchActive) {
+      widget.onReorderActiveChanged(false);
+    }
+    _flipController.dispose();
+    super.dispose();
+  }
+
   void _onHandlePointerDown(PointerDownEvent e) {
+    // Lock outer list scrolling immediately upon touching the 2-dot handle
+    // (1:1 `e.preventDefault()` in `play_list/js/event_listener.js:47`) so
+    // `CustomScrollView` NEVER steals vertical reorder drags!
+    _handleTouchActive = true;
+    widget.onReorderActiveChanged(true);
     _dragOrigin = e.position;
+    _slotAnchorY = e.position.dy;
     _axisLock = _HandleAxisLock.none;
     _swipeLeftDx = 0.0;
     _crossedDeleteThreshold = false;
-    _verticalAccumDy = 0.0;
   }
 
   void _onHandlePointerMove(PointerMoveEvent e) {
@@ -271,6 +385,9 @@ class _QueueItemRowState extends State<_QueueItemRow> {
       final nextLock = delta.dx.abs() > delta.dy.abs()
           ? _HandleAxisLock.horizontalDelete
           : _HandleAxisLock.verticalReorder;
+      if (nextLock == _HandleAxisLock.verticalReorder) {
+        _slotAnchorY = e.position.dy;
+      }
       setState(() {
         _axisLock = nextLock;
         if (nextLock == _HandleAxisLock.horizontalDelete) {
@@ -292,23 +409,30 @@ class _QueueItemRowState extends State<_QueueItemRow> {
         _trashVisible = true;
       });
     } else if (_axisLock == _HandleAxisLock.verticalReorder) {
-      _verticalAccumDy += e.delta.dy;
+      final dyFromSlot = e.position.dy - _slotAnchorY;
       final now = DateTime.now();
-      if (_verticalAccumDy.abs() >= 42.0 &&
+      const double swapThreshold = _WindChimeQueuePageState._rowExtent * 0.58;
+      if (dyFromSlot.abs() >= swapThreshold &&
           now.difference(_lastSwapTime).inMilliseconds >= 150) {
-        final dir = _verticalAccumDy > 0 ? 1 : -1;
-        final target = widget.index + dir;
+        final dir = dyFromSlot > 0 ? 1 : -1;
+        final fromIdx = widget.index;
+        final target = fromIdx + dir;
         if (target >= 0 && target < widget.totalCount) {
           _lastSwapTime = now;
-          _verticalAccumDy = 0.0;
+          _slotAnchorY += dir * _WindChimeQueuePageState._rowExtent;
           HapticFeedback.selectionClick();
-          widget.onSwapAdjacent(target);
+          widget.onSwapAdjacent(fromIdx, target);
         }
       }
     }
   }
 
   Future<void> _onHandlePointerUp() async {
+    if (_handleTouchActive) {
+      _handleTouchActive = false;
+      widget.onReorderActiveChanged(false);
+    }
+
     final shouldDelete =
         _axisLock == _HandleAxisLock.horizontalDelete &&
         _swipeLeftDx.abs() >= _deleteThresholdPx;
@@ -323,6 +447,7 @@ class _QueueItemRowState extends State<_QueueItemRow> {
         _swipeLeftDx = -420.0;
       });
       await Future<void>.delayed(const Duration(milliseconds: 240));
+      if (!mounted) return;
       widget.onRemove();
       return;
     }
@@ -333,8 +458,36 @@ class _QueueItemRowState extends State<_QueueItemRow> {
       _swipeLeftDx = 0.0;
       _trashVisible = false;
       _crossedDeleteThreshold = false;
-      _verticalAccumDy = 0.0;
     });
+  }
+
+  void _onBodyPointerDown(PointerDownEvent e) {
+    final scrollPos = Scrollable.maybeOf(context)?.position;
+    if (scrollPos != null && scrollPos.isScrollingNotifier.value) {
+      _bodyPointerDownPos = null;
+      return;
+    }
+    _bodyPointerDownPos = e.position;
+    if (!_rowPressed) {
+      setState(() => _rowPressed = true);
+    }
+  }
+
+  void _onBodyPointerMove(PointerMoveEvent e) {
+    if (_bodyPointerDownPos == null) return;
+    if ((e.position - _bodyPointerDownPos!).distance > 8.0) {
+      _bodyPointerDownPos = null;
+      if (_rowPressed) {
+        setState(() => _rowPressed = false);
+      }
+    }
+  }
+
+  void _clearBodyPress() {
+    _bodyPointerDownPos = null;
+    if (_rowPressed) {
+      setState(() => _rowPressed = false);
+    }
   }
 
   @override
@@ -348,49 +501,65 @@ class _QueueItemRowState extends State<_QueueItemRow> {
     );
     final bool isDraggingHoriz =
         _axisLock == _HandleAxisLock.horizontalDelete && !_deletingOut;
+    final bool isReorderingThis =
+        _axisLock == _HandleAxisLock.verticalReorder;
     final double trashTx = _deletingOut ? _frozenTrashDx : _swipeLeftDx;
 
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 12.5),
-      child: Stack(
-        clipBehavior: Clip.none,
-        alignment: Alignment.centerLeft,
-        children: [
-          // Exact `play_list/js/function.js:36-63`: independent 50×50 circular glass trash
-          // indicator at `right: -70` (20px gap behind row) following 1:1 with spring snap-back!
-          Positioned(
-            right: -70.0,
-            top: 0,
-            bottom: 0,
-            child: IgnorePointer(
-              child: AnimatedContainer(
-                duration: isDraggingHoriz
-                    ? Duration.zero
-                    : WindChimeMotion.standard,
-                curve: WindChimeMotion.jelly,
-                transform: Matrix4.translationValues(trashTx, 0, 0),
-                child: AnimatedOpacity(
-                  opacity: _trashVisible ? 1.0 : 0.0,
-                  duration: const Duration(milliseconds: 160),
-                  curve: Curves.ease,
-                  child: Center(
-                    child: WindChimeGlassContainer(
-                      width: 50,
-                      height: 50,
-                      borderRadius: BorderRadius.circular(25),
-                      alignment: Alignment.center,
-                      child: TweenAnimationBuilder<Color?>(
-                        tween: ColorTween(
-                          end: _crossedDeleteThreshold
-                              ? glass.accentColor
-                              : glass.foregroundColor,
-                        ),
-                        duration: WindChimeMotion.standard,
-                        curve: Curves.ease,
-                        builder: (_, color, _) => WindChimeIcon(
-                          WindChimeIconData.trash,
-                          size: 22,
-                          color: color ?? glass.foregroundColor,
+    return AnimatedBuilder(
+      animation: _flipController,
+      builder: (context, child) {
+        final dy = _currentFlipDy();
+        return dy == 0.0
+            ? child!
+            : Transform.translate(offset: Offset(0, dy), child: child);
+      },
+      child: Padding(
+        padding: EdgeInsets.fromLTRB(
+          widget.horizontalPadding,
+          0,
+          widget.horizontalPadding,
+          12.5,
+        ),
+        child: Stack(
+          clipBehavior: Clip.none,
+          alignment: Alignment.centerLeft,
+          children: [
+            // Exact `play_list/js/function.js:36-63`: independent 50×50 circular glass trash
+            // indicator at `right: -70` (20px gap behind row) following 1:1 with spring snap-back!
+            Positioned(
+              right: -70.0,
+              top: 0,
+              bottom: 0,
+              child: IgnorePointer(
+                child: AnimatedContainer(
+                  duration: isDraggingHoriz
+                      ? Duration.zero
+                      : WindChimeMotion.standard,
+                  curve: WindChimeMotion.jelly,
+                  transform: Matrix4.translationValues(trashTx, 0, 0),
+                  child: AnimatedOpacity(
+                    opacity: _trashVisible ? 1.0 : 0.0,
+                    duration: const Duration(milliseconds: 160),
+                    curve: Curves.ease,
+                    child: Center(
+                      child: WindChimeGlassContainer(
+                        width: 50,
+                        height: 50,
+                        borderRadius: BorderRadius.circular(25),
+                        alignment: Alignment.center,
+                        child: TweenAnimationBuilder<Color?>(
+                          tween: ColorTween(
+                            end: _crossedDeleteThreshold
+                                ? glass.accentColor
+                                : glass.foregroundColor,
+                          ),
+                          duration: WindChimeMotion.standard,
+                          curve: Curves.ease,
+                          builder: (_, color, _) => WindChimeIcon(
+                            WindChimeIconData.trash,
+                            size: 22,
+                            color: color ?? glass.foregroundColor,
+                          ),
                         ),
                       ),
                     ),
@@ -398,142 +567,161 @@ class _QueueItemRowState extends State<_QueueItemRow> {
                 ),
               ),
             ),
-          ),
 
-          // Sliding 50px pill row body (`slide.css`: radius 50px, 25×25 cover, 3-line specs, 2-dot handle)
-          AnimatedContainer(
-            duration: isDraggingHoriz
-                ? Duration.zero
-                : WindChimeMotion.standard,
-            curve: _deletingOut ? Curves.ease : WindChimeMotion.jelly,
-            transform: Matrix4.translationValues(_swipeLeftDx, 0, 0),
-            child: AnimatedOpacity(
-              opacity: _deletingOut ? 0.0 : 1.0,
-              duration: const Duration(milliseconds: 220),
-              child: AnimatedScale(
-                scale: _rowPressed
-                    ? WindChimeMotion.scaleContainerPress
-                    : (_axisLock == _HandleAxisLock.verticalReorder
-                          ? 1.02
-                          : 1.0),
-                duration: WindChimeMotion.medium,
-                curve: WindChimeMotion.jelly,
-                child: RepaintBoundary(
-                  child: WindChimeGlassContainer(
-                    height: 50,
-                    borderRadius: BorderRadius.circular(25),
-                    child: Row(
-                      children: [
-                        // Tappable track body (isolated from 2-dot drag handle!)
-                        Expanded(
-                          child: Listener(
+            // Sliding 50px pill row body (`slide.css`: radius 50px, 26×26 cover, 3-line specs, 2-dot handle)
+            AnimatedContainer(
+              duration: isDraggingHoriz
+                  ? Duration.zero
+                  : WindChimeMotion.standard,
+              curve: _deletingOut ? Curves.ease : WindChimeMotion.jelly,
+              transform: Matrix4.translationValues(_swipeLeftDx, 0, 0),
+              child: AnimatedOpacity(
+                opacity: _deletingOut ? 0.0 : 1.0,
+                duration: const Duration(milliseconds: 220),
+                child: AnimatedScale(
+                  scale: _rowPressed
+                      ? WindChimeMotion.scaleContainerPress
+                      : (isReorderingThis ? 1.02 : 1.0),
+                  duration: WindChimeMotion.medium,
+                  curve: WindChimeMotion.jelly,
+                  child: RepaintBoundary(
+                    child: WindChimeGlassContainer(
+                      height: 50,
+                      borderRadius: BorderRadius.circular(25),
+                      accentBorderColor: isReorderingThis
+                          ? glass.accentColor.withValues(alpha: 0.65)
+                          : null,
+                      child: Row(
+                        children: [
+                          // Tappable track body: native `GestureDetector.onTap` prevents accidental
+                          // playback on slow scroll or braking a fling; raw `Listener` drives 0ms scale!
+                          Expanded(
+                            child: Listener(
+                              behavior: HitTestBehavior.translucent,
+                              onPointerDown: _onBodyPointerDown,
+                              onPointerMove: _onBodyPointerMove,
+                              onPointerUp: (_) => _clearBodyPress(),
+                              onPointerCancel: (_) => _clearBodyPress(),
+                              child: GestureDetector(
+                                behavior: HitTestBehavior.opaque,
+                                onTap: () {
+                                  if (_axisLock != _HandleAxisLock.none ||
+                                      _deletingOut) {
+                                    return;
+                                  }
+                                  widget.onTapPlay();
+                                },
+                                child: Padding(
+                                  padding: const EdgeInsets.only(
+                                    left: 12,
+                                    right: 4,
+                                  ),
+                                  child: Row(
+                                    children: [
+                                      Container(
+                                        decoration: BoxDecoration(
+                                          borderRadius: BorderRadius.circular(
+                                            6.5,
+                                          ),
+                                          boxShadow: WindChimeGlassTheme
+                                              .coverThumbShadows,
+                                        ),
+                                        child: WindChimeCoverImage(
+                                          coverPath: widget.item.thumbCoverPath,
+                                          size: 26,
+                                          borderRadius: BorderRadius.circular(
+                                            6.5,
+                                          ),
+                                          cacheDimension: 96,
+                                        ),
+                                      ),
+                                      const SizedBox(width: 10),
+                                      Expanded(
+                                        child: Column(
+                                          mainAxisAlignment:
+                                              MainAxisAlignment.center,
+                                          crossAxisAlignment:
+                                              CrossAxisAlignment.start,
+                                          children: [
+                                            WindChimeMarqueeText(
+                                              text: widget.item.title,
+                                              style: TextStyle(
+                                                fontSize: 13,
+                                                fontWeight: FontWeight.w700,
+                                                height: 1.15,
+                                                // Unified pure `active_color` (D13)!
+                                                color: widget.isCurrent
+                                                    ? glass.accentColor
+                                                    : glass
+                                                          .foregroundStrongColor,
+                                              ),
+                                            ),
+                                            const SizedBox(height: 1),
+                                            Text(
+                                              widget.item.artistDisplay,
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                              style: TextStyle(
+                                                fontSize: 10,
+                                                height: 1.15,
+                                                color: glass.foregroundColor,
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                      const SizedBox(width: 6),
+                                      // 3-line right-aligned neutral specs (`48khz / 24bit / 1668.5kbps`)
+                                      if (widget.item.sampleRateHz > 0)
+                                        Column(
+                                          mainAxisAlignment:
+                                              MainAxisAlignment.center,
+                                          crossAxisAlignment:
+                                              CrossAxisAlignment.end,
+                                          children: [
+                                            _specLine(specs.line1, glass),
+                                            _specLine(specs.line2, glass),
+                                            _specLine(specs.line3, glass),
+                                          ],
+                                        ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+
+                          // Isolated 2-dot drag handle (original `play_list/js/ark_update.js`)
+                          Listener(
                             behavior: HitTestBehavior.opaque,
-                            onPointerDown: (_) =>
-                                setState(() => _rowPressed = true),
-                            onPointerUp: (_) {
-                              setState(() => _rowPressed = false);
-                              widget.onTapPlay();
-                            },
+                            onPointerDown: _onHandlePointerDown,
+                            onPointerMove: _onHandlePointerMove,
+                            onPointerUp: (_) => unawaited(_onHandlePointerUp()),
                             onPointerCancel: (_) =>
-                                setState(() => _rowPressed = false),
-                            child: Padding(
-                              padding: const EdgeInsets.only(left: 12, right: 4),
-                              child: Row(
-                                children: [
-                                  Container(
-                                    decoration: BoxDecoration(
-                                      borderRadius: BorderRadius.circular(6.5),
-                                      boxShadow:
-                                          WindChimeGlassTheme.coverThumbShadows,
-                                    ),
-                                    child: WindChimeCoverImage(
-                                      coverPath: widget.item.thumbCoverPath,
-                                      size: 26,
-                                      borderRadius: BorderRadius.circular(6.5),
-                                      cacheDimension: 96,
-                                    ),
-                                  ),
-                                  const SizedBox(width: 10),
-                                  Expanded(
-                                    child: Column(
-                                      mainAxisAlignment:
-                                          MainAxisAlignment.center,
-                                      crossAxisAlignment:
-                                          CrossAxisAlignment.start,
-                                      children: [
-                                        WindChimeMarqueeText(
-                                          text: widget.item.title,
-                                          style: TextStyle(
-                                            fontSize: 13,
-                                            fontWeight: FontWeight.w700,
-                                            height: 1.15,
-                                            // Unified pure `active_color` (D13)!
-                                            color: widget.isCurrent
-                                                ? glass.accentColor
-                                                : glass.foregroundStrongColor,
-                                          ),
-                                        ),
-                                        const SizedBox(height: 1),
-                                        Text(
-                                          widget.item.artistDisplay,
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
-                                          style: TextStyle(
-                                            fontSize: 10,
-                                            height: 1.15,
-                                            color: glass.foregroundColor,
-                                          ),
-                                        ),
-                                      ],
-                                    ),
-                                  ),
-                                  const SizedBox(width: 6),
-                                  // 3-line right-aligned neutral specs (`48khz / 24bit / 1668.5kbps`)
-                                  if (widget.item.sampleRateHz > 0)
-                                    Column(
-                                      mainAxisAlignment:
-                                          MainAxisAlignment.center,
-                                      crossAxisAlignment: CrossAxisAlignment.end,
-                                      children: [
-                                        _specLine(specs.line1, glass),
-                                        _specLine(specs.line2, glass),
-                                        _specLine(specs.line3, glass),
-                                      ],
-                                    ),
-                                ],
+                                unawaited(_onHandlePointerUp()),
+                            child: SizedBox(
+                              width: 44,
+                              height: 50,
+                              child: Center(
+                                child: WindChimeIcon(
+                                  WindChimeIconData.dragHandle,
+                                  size: 22,
+                                  color: isReorderingThis
+                                      ? glass.accentColor
+                                      : glass.foregroundColor,
+                                ),
                               ),
                             ),
                           ),
-                        ),
-
-                        // Isolated 2-dot drag handle (original `play_list/js/ark_update.js`)
-                        Listener(
-                          behavior: HitTestBehavior.opaque,
-                          onPointerDown: _onHandlePointerDown,
-                          onPointerMove: _onHandlePointerMove,
-                          onPointerUp: (_) => unawaited(_onHandlePointerUp()),
-                          onPointerCancel: (_) =>
-                              unawaited(_onHandlePointerUp()),
-                          child: SizedBox(
-                            width: 44,
-                            height: 50,
-                            child: Center(
-                              child: WindChimeIcon(
-                                WindChimeIconData.dragHandle,
-                                size: 22,
-                                color: glass.foregroundColor,
-                              ),
-                            ),
-                          ),
-                        ),
-                      ],
+                        ],
+                      ),
                     ),
                   ),
                 ),
               ),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }

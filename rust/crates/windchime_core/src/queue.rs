@@ -203,6 +203,14 @@ impl QueueNavigator {
                         queue_index: cur + 1,
                         toast: None,
                     }
+                } else if manual {
+                    // Exact HarmonyOS ArkTS `class_audio_player.ets:688-694` & Android `AudioPlayer.kt:398-401`:
+                    // Manual Next at the last track wraps to index 0 with WrappedToStart toast even in Sequential mode!
+                    self.current_index = Some(0);
+                    NavigationOutcome::Select {
+                        queue_index: 0,
+                        toast: Some(ToastCode::WrappedToStart),
+                    }
                 } else {
                     NavigationOutcome::StopPlayback {
                         toast: Some(ToastCode::ListPlaybackFinished),
@@ -372,10 +380,27 @@ mod tests {
         let mut nav = QueueNavigator::new(7);
         nav.set_queue(2, Some(1));
         nav.set_mode(PlayMode::Sequential);
+        // Natural track EOF at last item stops playback with ListPlaybackFinished toast
         assert_eq!(
             nav.next(false),
             NavigationOutcome::StopPlayback {
                 toast: Some(ToastCode::ListPlaybackFinished)
+            }
+        );
+        // Manual Next at last item in Sequential mode wraps back to index 0 (ArkTS 1:1)
+        assert_eq!(
+            nav.next(true),
+            NavigationOutcome::Select {
+                queue_index: 0,
+                toast: Some(ToastCode::WrappedToStart)
+            }
+        );
+        // Manual Prev at index 0 wraps back to end
+        assert_eq!(
+            nav.prev(),
+            NavigationOutcome::Select {
+                queue_index: 1,
+                toast: Some(ToastCode::WrappedToEnd)
             }
         );
 

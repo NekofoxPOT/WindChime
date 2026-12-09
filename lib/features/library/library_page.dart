@@ -41,10 +41,19 @@ class WindChimeLibraryPage extends ConsumerStatefulWidget {
       _WindChimeLibraryPageState();
 }
 
-class _WindChimeLibraryPageState extends ConsumerState<WindChimeLibraryPage> {
+class _WindChimeLibraryPageState extends ConsumerState<WindChimeLibraryPage>
+    with SingleTickerProviderStateMixin {
   static const double _trackRowExtent = 65.0; // 62px height + 3px margin-bottom
   static const double _groupRowExtent = 62.5; // 50px height + 12.5px margin-bottom
   static const int _pageSize = 200;
+
+  late final AnimationController _cardSwapController;
+  late LibraryTabId _visibleTab;
+  LibraryDrillDown? _visibleDrill;
+  late LibraryTabId _pendingTab;
+  LibraryDrillDown? _pendingDrill;
+  String _lastCardSwapKey = '';
+  int _loadEpoch = 0;
 
   bool _loading = false;
   String? _error;
@@ -60,14 +69,56 @@ class _WindChimeLibraryPageState extends ConsumerState<WindChimeLibraryPage> {
   bool _choiceBarPressed = false;
   bool _fourDotPressed = false;
 
-  // Keeps backdrop mounted during 300ms ease fade-out when closing 4-dot morph menu
+  // Keeps backdrop mounted during 300ms ease blur fade-out when closing 4-dot morph menu
   bool _menuBackdropMounted = false;
   Timer? _menuBackdropTimer;
 
   @override
+  void initState() {
+    super.initState();
+    final nav = ref.read(shellNavigationProvider);
+    _visibleTab = nav.activeLibraryTab;
+    _visibleDrill = nav.libraryDrillDown;
+    _pendingTab = _visibleTab;
+    _pendingDrill = _visibleDrill;
+    _lastCardSwapKey = _cardKeyFor(_visibleTab, _visibleDrill);
+
+    _cardSwapController = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 145), // Crisp slide-out first
+      reverseDuration: const Duration(milliseconds: 270), // Springy enter after
+      value: 0.0,
+    )..addStatusListener((status) {
+        if (status == AnimationStatus.completed && mounted) {
+          // Old card has cleanly exited off-screen -> swap to target & spring new card in!
+          setState(() {
+            _visibleTab = _pendingTab;
+            _visibleDrill = _pendingDrill;
+          });
+          _cardSwapController.reverse();
+        }
+      });
+  }
+
+  @override
   void dispose() {
     _menuBackdropTimer?.cancel();
+    _cardSwapController.dispose();
     super.dispose();
+  }
+
+  String _cardKeyFor(LibraryTabId tab, LibraryDrillDown? drill) {
+    return '${tab.key}::${drill?.groupId ?? ""}::${drill?.folderStack.join("|") ?? ""}';
+  }
+
+  void _scheduleOutThenInCardSwap(LibraryTabId tab, LibraryDrillDown? drill) {
+    _pendingTab = tab;
+    _pendingDrill = drill;
+    if (_cardSwapController.status == AnimationStatus.forward) {
+      // Already sliding old card out: simply retarget and let completion swap cleanly!
+      return;
+    }
+    _cardSwapController.forward();
   }
 
   String _computeLoadKey(
@@ -93,6 +144,7 @@ class _WindChimeLibraryPageState extends ConsumerState<WindChimeLibraryPage> {
     if (!bootstrap.ready) return;
 
     final nav = ref.read(shellNavigationProvider);
+    final int epoch = ++_loadEpoch;
     if (!append) {
       setState(() {
         _loading = true;
@@ -110,7 +162,7 @@ class _WindChimeLibraryPageState extends ConsumerState<WindChimeLibraryPage> {
             ? drill.folderStack.last
             : null;
         final listing = await rust_lib.listFolderEntries(dirPath: currentDir);
-        if (!mounted) return;
+        if (!mounted || epoch != _loadEpoch) return;
         setState(() {
           _folderListing = listing;
           _tracks = listing.tracks;
@@ -129,7 +181,7 @@ class _WindChimeLibraryPageState extends ConsumerState<WindChimeLibraryPage> {
           kind: groupKind,
           page: const PageRequestDto(offset: 0, limit: 500),
         );
-        if (!mounted) return;
+        if (!mounted || epoch != _loadEpoch) return;
         setState(() {
           _groups = page.items;
           _tracks = const [];
@@ -148,7 +200,7 @@ class _WindChimeLibraryPageState extends ConsumerState<WindChimeLibraryPage> {
         filter: filter,
         page: PageRequestDto(offset: offset, limit: _pageSize),
       );
-      if (!mounted) return;
+      if (!mounted || epoch != _loadEpoch) return;
       setState(() {
         _tracks = append ? [..._tracks, ...page.items] : page.items;
         _totalTrackCount = page.totalCount;
@@ -158,7 +210,7 @@ class _WindChimeLibraryPageState extends ConsumerState<WindChimeLibraryPage> {
         _loading = false;
       });
     } catch (e) {
-      if (!mounted) return;
+      if (!mounted || epoch != _loadEpoch) return;
       setState(() {
         _error = e.toString();
         _loading = false;
@@ -241,6 +293,23 @@ class _WindChimeLibraryPageState extends ConsumerState<WindChimeLibraryPage> {
       _lastLoadKey = nextKey;
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) unawaited(_loadCurrentView());
+      });
+    }
+
+    // Sequential "Out-Then-In" card transition whenever tab or sub-item changes (NO overlap!)
+    final nextCardSwapKey = _cardKeyFor(
+      nav.activeLibraryTab,
+      nav.libraryDrillDown,
+    );
+    if (nextCardSwapKey != _lastCardSwapKey) {
+      _lastCardSwapKey = nextCardSwapKey;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) {
+          _scheduleOutThenInCardSwap(
+            nav.activeLibraryTab,
+            nav.libraryDrillDown,
+          );
+        }
       });
     }
 
@@ -367,13 +436,6 @@ class _WindChimeLibraryPageState extends ConsumerState<WindChimeLibraryPage> {
                     ),
                   ),
 
-                  // Breadcrumb bar for group drill-down or folder navigation
-                  if (nav.libraryDrillDown != null ||
-                      nav.activeLibraryTab == LibraryTabId.folders) ...[
-                    const SizedBox(height: 8),
-                    _buildBreadcrumbBar(nav, glass),
-                  ],
-
                   // Scan progress banner while Rust background scanner runs
                   if (sync.scanning) ...[
                     const SizedBox(height: 8),
@@ -410,53 +472,65 @@ class _WindChimeLibraryPageState extends ConsumerState<WindChimeLibraryPage> {
 
                   const SizedBox(height: 18),
 
-                  // Exact `.files_main_bar` Dual-Card Vertical Bottom-Sheet Swap!
-                  // Outgoing card slides DOWN off viewport while incoming card springs UP
-                  // simultaneously (`300ms cubic-bezier(0.34, 1.56, 0.64, 1)`, ZERO opacity fade!)
+                  // Sequential "Out-Then-In" `.files_main_bar` Card Transition:
+                  // Old card exits downward cleanly FIRST (145ms easeInCubic), then new card
+                  // springs up from the bottom (270ms snappyPress) — ZERO overlapping cards!
+                  // All sub-item paths/breadcrumbs are embedded INSIDE the top of the card!
                   Expanded(
                     child: Padding(
                       padding: EdgeInsets.only(
                         bottom: media.padding.bottom + 140,
                       ),
-                      child: AnimatedSwitcher(
-                        duration: WindChimeMotion.standard,
-                        switchInCurve: WindChimeMotion.snappyPress,
-                        switchOutCurve: WindChimeMotion.snappyPress,
-                        layoutBuilder: (currentChild, previousChildren) =>
-                            Stack(
-                              fit: StackFit.expand,
-                              clipBehavior: Clip.none,
-                              children: [
-                                ...previousChildren,
-                                ?currentChild,
-                              ],
-                            ),
-                        transitionBuilder: (child, animation) =>
-                            SlideTransition(
-                              position: Tween<Offset>(
-                                begin: const Offset(0, 1.12),
-                                end: Offset.zero,
-                              ).animate(animation),
-                              child: child,
-                            ),
-                        child: KeyedSubtree(
-                          key: ValueKey<String>(
-                            'card_${nav.activeLibraryTab.key}_${nav.libraryDrillDown?.groupId ?? ""}',
-                          ),
+                      child: AnimatedBuilder(
+                        animation: _cardSwapController,
+                        builder: (context, child) {
+                          final v = _cardSwapController.value;
+                          final bool entering =
+                              _cardSwapController.status ==
+                              AnimationStatus.reverse;
+                          final double visibleProgress = entering
+                              ? WindChimeMotion.snappyPress.transform(
+                                  (1.0 - v).clamp(0.0, 1.0),
+                                )
+                              : 1.0 -
+                                    Curves.easeInCubic.transform(
+                                      v.clamp(0.0, 1.0),
+                                    );
+                          final double dy = (1.0 - visibleProgress) * 1.12;
+                          return FractionalTranslation(
+                            translation: Offset(0, dy),
+                            child: child,
+                          );
+                        },
+                        child: RepaintBoundary(
                           child: WindChimeGlassContainer(
                             borderRadius: BorderRadius.circular(25),
                             child: Stack(
                               fit: StackFit.expand,
                               children: [
-                                Padding(
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 14,
-                                  ),
-                                  child: _buildMainContent(
-                                    nav: nav,
-                                    glass: glass,
-                                    bottomPad: 20,
-                                  ),
+                                Column(
+                                  children: [
+                                    if (_visibleTab == LibraryTabId.folders ||
+                                        _visibleDrill != null)
+                                      _buildEmbeddedPathHeader(
+                                        _visibleTab,
+                                        _visibleDrill,
+                                        glass,
+                                      ),
+                                    Expanded(
+                                      child: Padding(
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 14,
+                                        ),
+                                        child: _buildMainContent(
+                                          tab: _visibleTab,
+                                          drill: _visibleDrill,
+                                          glass: glass,
+                                          bottomPad: 20,
+                                        ),
+                                      ),
+                                    ),
+                                  ],
                                 ),
                                 // Scoped Card-Only Blurred Minimalist Track Detail (`ref2_track_detail_real.png`)!
                                 WindChimeTrackDetailCardOverlay(
@@ -478,7 +552,9 @@ class _WindChimeLibraryPageState extends ConsumerState<WindChimeLibraryPage> {
           ),
         ),
 
-        // Fullscreen Backdrop behind in-place morphing `#files_detail` menu (`300ms ease`)
+        // Fullscreen Backdrop behind in-place morphing `#files_detail` menu:
+        // Directly animates Gaussian blur sigma `0 <-> 10` (`300ms ease`) so Impeller/Skia
+        // renders a genuine smooth progressive blur fade instead of popping abruptly!
         if (_menuBackdropMounted)
           Positioned.fill(
             child: IgnorePointer(
@@ -487,14 +563,22 @@ class _WindChimeLibraryPageState extends ConsumerState<WindChimeLibraryPage> {
                 behavior: HitTestBehavior.opaque,
                 onTap: () =>
                     ref.read(shellNavigationProvider.notifier).closeModal(),
-                child: AnimatedOpacity(
-                  opacity: isMorphOpen ? 1.0 : 0.0,
+                child: TweenAnimationBuilder<double>(
+                  tween: Tween<double>(begin: 0.0, end: isMorphOpen ? 1.0 : 0.0),
                   duration: WindChimeMotion.standard,
                   curve: Curves.ease,
-                  child: BackdropFilter(
-                    filter: ImageFilter.blur(sigmaX: 10, sigmaY: 10),
-                    child: const ColoredBox(color: Colors.transparent),
-                  ),
+                  builder: (context, t, _) {
+                    final sigma = (t * 10.0).clamp(0.0, 10.0);
+                    if (sigma <= 0.05) {
+                      return const ColoredBox(color: Colors.transparent);
+                    }
+                    return BackdropFilter(
+                      filter: ImageFilter.blur(sigmaX: sigma, sigmaY: sigma),
+                      child: ColoredBox(
+                        color: Colors.black.withValues(alpha: 0.02 * t),
+                      ),
+                    );
+                  },
                 ),
               ),
             ),
@@ -641,103 +725,175 @@ class _WindChimeLibraryPageState extends ConsumerState<WindChimeLibraryPage> {
     );
   }
 
-  Widget _buildBreadcrumbBar(
-    ShellNavigationState nav,
+  /// Embedded in-card top path / breadcrumb header for Folder, Playlist, Album,
+  /// Artist, AlbumArtist, and Genre drill-downs (cleanly seated inside the glass card!).
+  Widget _buildEmbeddedPathHeader(
+    LibraryTabId tab,
+    LibraryDrillDown? drill,
     WindChimeGlassTheme glass,
   ) {
-    final drill = nav.libraryDrillDown;
-    if (nav.activeLibraryTab == LibraryTabId.folders) {
+    if (tab == LibraryTabId.folders) {
       final stack = drill?.folderStack ?? const <String>[];
-      return WindChimeGlassContainer(
-        height: 36,
-        borderRadius: BorderRadius.circular(18),
-        padding: const EdgeInsets.symmetric(horizontal: 12),
-        child: ListView(
-          scrollDirection: Axis.horizontal,
-          children: [
-            _crumbChip(
-              label: '音乐根目录',
-              active: stack.isEmpty,
-              glass: glass,
-              onTap: () => ref
-                  .read(shellNavigationProvider.notifier)
-                  .jumpFolderBreadcrumb(-1),
+      return Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
+            child: SizedBox(
+              height: 32,
+              child: Row(
+                children: [
+                  if (stack.isNotEmpty) ...[
+                    WindChimeTactileButton(
+                      useGlassContainer: true,
+                      width: 30,
+                      height: 30,
+                      minTouchSize: 34,
+                      circularHitTest: true,
+                      borderRadius: BorderRadius.circular(15),
+                      pressedScale: WindChimeMotion.scaleButtonPress,
+                      semanticLabel: '返回上一级目录',
+                      onTap: () => ref
+                          .read(shellNavigationProvider.notifier)
+                          .consumeBack(),
+                      builder: (_, fg, _) => WindChimeIcon(
+                        WindChimeIconData.chevronBack,
+                        size: 16,
+                        color: fg,
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                  ],
+                  Expanded(
+                    child: WindChimeFeatherMask(
+                      preset: WindChimeFeatherPreset.horizontal8,
+                      child: ListView(
+                        scrollDirection: Axis.horizontal,
+                        padding: const EdgeInsets.symmetric(horizontal: 6),
+                        children: [
+                          _crumbChip(
+                            label: '音乐根目录',
+                            active: stack.isEmpty,
+                            glass: glass,
+                            onTap: () => ref
+                                .read(shellNavigationProvider.notifier)
+                                .jumpFolderBreadcrumb(-1),
+                          ),
+                          for (var i = 0; i < stack.length; i++) ...[
+                            Center(
+                              child: Icon(
+                                Icons.chevron_right_rounded,
+                                size: 15,
+                                color: glass.foregroundMutedColor,
+                              ),
+                            ),
+                            _crumbChip(
+                              label: stack[i]
+                                      .split(RegExp(r'[/\\]'))
+                                      .where((s) => s.isNotEmpty)
+                                      .lastOrNull ??
+                                  stack[i],
+                              active: i == stack.length - 1,
+                              glass: glass,
+                              onTap: () => ref
+                                  .read(shellNavigationProvider.notifier)
+                                  .jumpFolderBreadcrumb(i),
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
+              ),
             ),
-            for (var i = 0; i < stack.length; i++) ...[
-              Center(
-                child: Icon(
-                  Icons.chevron_right_rounded,
-                  size: 16,
-                  color: glass.foregroundMutedColor,
-                ),
-              ),
-              _crumbChip(
-                label: stack[i]
-                        .split(RegExp(r'[/\\]'))
-                        .where((s) => s.isNotEmpty)
-                        .lastOrNull ??
-                    stack[i],
-                active: i == stack.length - 1,
-                glass: glass,
-                onTap: () => ref
-                    .read(shellNavigationProvider.notifier)
-                    .jumpFolderBreadcrumb(i),
-              ),
-            ],
-          ],
-        ),
+          ),
+          Container(
+            height: 1,
+            margin: const EdgeInsets.symmetric(horizontal: 18),
+            color: glass.dividerColor,
+          ),
+        ],
       );
     }
 
     if (drill == null) return const SizedBox.shrink();
-    return WindChimeGlassContainer(
-      height: 38,
-      borderRadius: BorderRadius.circular(19),
-      padding: const EdgeInsets.symmetric(horizontal: 12),
-      child: Row(
-        children: [
-          GestureDetector(
-            onTap: () =>
-                ref.read(shellNavigationProvider.notifier).consumeBack(),
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
+          child: SizedBox(
+            height: 32,
             child: Row(
-              mainAxisSize: MainAxisSize.min,
               children: [
-                WindChimeIcon(
-                  WindChimeIconData.chevronBack,
-                  size: 16,
-                  color: glass.foregroundStrongColor,
+                WindChimeTactileButton(
+                  useGlassContainer: true,
+                  width: 30,
+                  height: 30,
+                  minTouchSize: 34,
+                  circularHitTest: true,
+                  borderRadius: BorderRadius.circular(15),
+                  pressedScale: WindChimeMotion.scaleButtonPress,
+                  semanticLabel: '返回${drill.tab.label}',
+                  onTap: () =>
+                      ref.read(shellNavigationProvider.notifier).consumeBack(),
+                  builder: (_, fg, _) => WindChimeIcon(
+                    WindChimeIconData.chevronBack,
+                    size: 16,
+                    color: fg,
+                  ),
                 ),
-                const SizedBox(width: 4),
+                const SizedBox(width: 10),
+                GestureDetector(
+                  onTap: () =>
+                      ref.read(shellNavigationProvider.notifier).consumeBack(),
+                  child: Text(
+                    drill.tab.label,
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w500,
+                      color: glass.foregroundMutedColor,
+                    ),
+                  ),
+                ),
+                Icon(
+                  Icons.chevron_right_rounded,
+                  size: 15,
+                  color: glass.foregroundMutedColor,
+                ),
+                Expanded(
+                  child: Text(
+                    drill.title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 13.5,
+                      fontWeight: FontWeight.w700,
+                      color: glass.foregroundStrongColor,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
                 Text(
-                  drill.tab.label,
+                  '$_totalTrackCount 首',
                   style: TextStyle(
-                    fontSize: 12.5,
+                    fontSize: 11.5,
                     fontWeight: FontWeight.w600,
-                    color: glass.foregroundStrongColor,
+                    color: glass.foregroundMutedColor,
+                    fontFeatures: const [FontFeature.tabularFigures()],
                   ),
                 ),
               ],
             ),
           ),
-          const SizedBox(width: 8),
-          Expanded(
-            child: Text(
-              drill.title,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                fontSize: 13,
-                fontWeight: FontWeight.w700,
-                color: glass.foregroundStrongColor,
-              ),
-            ),
-          ),
-          Text(
-            '$_totalTrackCount 首',
-            style: TextStyle(fontSize: 11.5, color: glass.foregroundMutedColor),
-          ),
-        ],
-      ),
+        ),
+        Container(
+          height: 1,
+          margin: const EdgeInsets.symmetric(horizontal: 18),
+          color: glass.dividerColor,
+        ),
+      ],
     );
   }
 
@@ -755,9 +911,11 @@ class _WindChimeLibraryPageState extends ConsumerState<WindChimeLibraryPage> {
           child: Text(
             label,
             style: TextStyle(
-              fontSize: 12.5,
+              fontSize: 13,
               fontWeight: active ? FontWeight.w700 : FontWeight.w500,
-              color: active ? glass.accentColor : glass.foregroundColor,
+              color: active
+                  ? glass.foregroundStrongColor
+                  : glass.foregroundMutedColor,
             ),
           ),
         ),
@@ -766,7 +924,8 @@ class _WindChimeLibraryPageState extends ConsumerState<WindChimeLibraryPage> {
   }
 
   Widget _buildMainContent({
-    required ShellNavigationState nav,
+    required LibraryTabId tab,
+    required LibraryDrillDown? drill,
     required WindChimeGlassTheme glass,
     required double bottomPad,
   }) {
@@ -784,8 +943,7 @@ class _WindChimeLibraryPageState extends ConsumerState<WindChimeLibraryPage> {
     }
 
     // Folder View (subfolders + `.m3u` playlists + direct tracks)
-    if (nav.activeLibraryTab == LibraryTabId.folders &&
-        _folderListing != null) {
+    if (tab == LibraryTabId.folders && _folderListing != null) {
       final listing = _folderListing!;
       final empty =
           listing.folders.isEmpty &&
@@ -801,7 +959,7 @@ class _WindChimeLibraryPageState extends ConsumerState<WindChimeLibraryPage> {
             parent: AlwaysScrollableScrollPhysics(),
           ),
           slivers: [
-            const SliverToBoxAdapter(child: SizedBox(height: 16)),
+            const SliverToBoxAdapter(child: SizedBox(height: 10)),
             if (listing.folders.isNotEmpty)
               SliverFixedExtentList.builder(
                 itemExtent: _groupRowExtent,
@@ -848,13 +1006,13 @@ class _WindChimeLibraryPageState extends ConsumerState<WindChimeLibraryPage> {
           ),
           slivers: [
             SliverPadding(
-              padding: EdgeInsets.only(top: 16, bottom: bottomPad),
+              padding: EdgeInsets.only(top: 14, bottom: bottomPad),
               sliver: SliverFixedExtentList.builder(
                 itemExtent: _groupRowExtent,
                 itemCount: _groups.length,
                 itemBuilder: (context, index) {
                   final g = _groups[index];
-                  return _buildGroupRow(g, nav.activeLibraryTab, glass);
+                  return _buildGroupRow(g, tab, glass);
                 },
               ),
             ),
@@ -882,14 +1040,17 @@ class _WindChimeLibraryPageState extends ConsumerState<WindChimeLibraryPage> {
         preset: WindChimeFeatherPreset.vertical25,
         child: CustomScrollView(
           key: PageStorageKey<String>(
-            'tracks_${nav.activeLibraryTab.key}_${nav.libraryDrillDown?.groupId ?? "root"}',
+            'tracks_${tab.key}_${drill?.groupId ?? "root"}',
           ),
           physics: const BouncingScrollPhysics(
             parent: AlwaysScrollableScrollPhysics(),
           ),
           slivers: [
             SliverPadding(
-              padding: EdgeInsets.only(top: 16, bottom: bottomPad),
+              padding: EdgeInsets.only(
+                top: drill != null ? 10 : 16,
+                bottom: bottomPad,
+              ),
               sliver: SliverFixedExtentList.builder(
                 itemExtent: _trackRowExtent,
                 itemCount: _tracks.length,
@@ -1247,6 +1408,29 @@ class _FlatPressRow extends StatefulWidget {
 
 class _FlatPressRowState extends State<_FlatPressRow> {
   bool _pressed = false;
+  Offset? _downPos;
+
+  void _onDown(PointerDownEvent e) {
+    final scrollPos = Scrollable.maybeOf(context)?.position;
+    if (scrollPos != null && scrollPos.isScrollingNotifier.value) {
+      _downPos = null;
+      return;
+    }
+    _downPos = e.position;
+    if (!_pressed) setState(() => _pressed = true);
+  }
+
+  void _onMove(PointerMoveEvent e) {
+    if (_downPos != null && (e.position - _downPos!).distance > 8.0) {
+      _downPos = null;
+      if (_pressed) setState(() => _pressed = false);
+    }
+  }
+
+  void _clear() {
+    _downPos = null;
+    if (_pressed) setState(() => _pressed = false);
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -1254,9 +1438,10 @@ class _FlatPressRowState extends State<_FlatPressRow> {
       behavior: HitTestBehavior.opaque,
       onTap: widget.onTap,
       child: Listener(
-        onPointerDown: (_) => setState(() => _pressed = true),
-        onPointerUp: (_) => setState(() => _pressed = false),
-        onPointerCancel: (_) => setState(() => _pressed = false),
+        onPointerDown: _onDown,
+        onPointerMove: _onMove,
+        onPointerUp: (_) => _clear(),
+        onPointerCancel: (_) => _clear(),
         child: AnimatedScale(
           scale: _pressed ? WindChimeMotion.scaleContainerPress : 1.0,
           duration: WindChimeMotion.medium,
@@ -1290,6 +1475,29 @@ class _LibraryTrackRow extends StatefulWidget {
 
 class _LibraryTrackRowState extends State<_LibraryTrackRow> {
   bool _rowPressed = false;
+  Offset? _downPos;
+
+  void _onDown(PointerDownEvent e) {
+    final scrollPos = Scrollable.maybeOf(context)?.position;
+    if (scrollPos != null && scrollPos.isScrollingNotifier.value) {
+      _downPos = null;
+      return;
+    }
+    _downPos = e.position;
+    if (!_rowPressed) setState(() => _rowPressed = true);
+  }
+
+  void _onMove(PointerMoveEvent e) {
+    if (_downPos != null && (e.position - _downPos!).distance > 8.0) {
+      _downPos = null;
+      if (_rowPressed) setState(() => _rowPressed = false);
+    }
+  }
+
+  void _clear() {
+    _downPos = null;
+    if (_rowPressed) setState(() => _rowPressed = false);
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -1317,9 +1525,10 @@ class _LibraryTrackRowState extends State<_LibraryTrackRow> {
                   behavior: HitTestBehavior.opaque,
                   onTap: widget.onTapPlay,
                   child: Listener(
-                    onPointerDown: (_) => setState(() => _rowPressed = true),
-                    onPointerUp: (_) => setState(() => _rowPressed = false),
-                    onPointerCancel: (_) => setState(() => _rowPressed = false),
+                    onPointerDown: _onDown,
+                    onPointerMove: _onMove,
+                    onPointerUp: (_) => _clear(),
+                    onPointerCancel: (_) => _clear(),
                     child: Padding(
                       padding: const EdgeInsets.only(left: 6, right: 6),
                       child: Row(

@@ -380,11 +380,9 @@ pub fn upsert_track(conn: &Connection, input: &UpsertTrackInput) -> Result<i64, 
     let normalized_root = normalize_dir_path(&input.root_dir);
     let normalized_parent = normalize_dir_path(&input.parent_dir);
 
-    let title = if input.title.trim().is_empty() {
-        input.file_name.trim()
-    } else {
-        input.title.trim()
-    };
+    let file_stem = strip_extension(&input.file_name);
+    let title_owned = resolve_display_title(&input.title, &file_stem);
+    let title = title_owned.as_str();
     let artist_display = if input.artist_display.trim().is_empty() {
         "未知歌手"
     } else {
@@ -573,7 +571,32 @@ fn clamp_limit(limit: u32) -> u32 {
     }
 }
 
+fn strip_extension(raw: &str) -> String {
+    let base = raw.rsplit(['/', '\\']).next().unwrap_or(raw).trim();
+    match base.rfind('.') {
+        Some(dot) if dot > 0 => base[..dot].to_string(),
+        _ => base.to_string(),
+    }
+}
+
+fn resolve_display_title(raw_title: &str, raw_file_name: &str) -> String {
+    let cleaned = raw_title.trim_matches(|c: char| c.is_whitespace() || c == '\0');
+    let is_placeholder = cleaned.is_empty()
+        || matches!(cleaned, "未知歌曲" | "未知歌名" | "未知标题" | "未知曲目")
+        || cleaned.eq_ignore_ascii_case("unknown")
+        || cleaned.eq_ignore_ascii_case("unknown title");
+    if is_placeholder {
+        let stem = strip_extension(raw_file_name);
+        if !stem.is_empty() {
+            return stem;
+        }
+    }
+    cleaned.to_string()
+}
+
 fn map_track_summary(row: &rusqlite::Row<'_>) -> rusqlite::Result<TrackSummaryRow> {
+    let raw_title: String = row.get(1)?;
+    let raw_file_name: String = row.get(11)?;
     let format_str: String = row.get(4)?;
     let format = AudioFormat::from_extension(&format_str);
     let sample_rate_hz = row.get::<_, i64>(5)?.max(0) as u32;
@@ -585,7 +608,7 @@ fn map_track_summary(row: &rusqlite::Row<'_>) -> rusqlite::Result<TrackSummaryRo
 
     Ok(TrackSummaryRow {
         id: row.get(0)?,
-        title: row.get(1)?,
+        title: resolve_display_title(&raw_title, &raw_file_name),
         artist_display: row.get(2)?,
         album_name: row.get(3)?,
         format,
@@ -603,7 +626,7 @@ const TRACK_SUMMARY_SELECT: &str = r#"
 SELECT t.id, t.title, t.artist_display, t.album_name, t.format,
        t.sample_rate, t.bit_depth, t.bitrate_bps, t.duration_ms,
        CASE WHEN f.content_fingerprint IS NOT NULL THEN 1 ELSE 0 END AS is_fav,
-       c.thumb_path
+       c.thumb_path, t.file_name
 FROM tracks t
 LEFT JOIN favorites f ON f.content_fingerprint = t.content_fingerprint
 LEFT JOIN covers c ON c.cover_hash = t.cover_hash
@@ -638,7 +661,7 @@ pub fn query_tracks(
             )?;
             let sql = "SELECT t.id, t.title, t.artist_display, t.album_name, t.format,
                               t.sample_rate, t.bit_depth, t.bitrate_bps, t.duration_ms,
-                              1 AS is_fav, c.thumb_path
+                              1 AS is_fav, c.thumb_path, t.file_name
                        FROM tracks t
                        INNER JOIN favorites f ON f.content_fingerprint = t.content_fingerprint
                        LEFT JOIN covers c ON c.cover_hash = t.cover_hash
@@ -706,7 +729,7 @@ pub fn query_tracks(
             let sql = "SELECT t.id, t.title, t.artist_display, t.album_name, t.format,
                               t.sample_rate, t.bit_depth, t.bitrate_bps, t.duration_ms,
                               CASE WHEN f.content_fingerprint IS NOT NULL THEN 1 ELSE 0 END AS is_fav,
-                              c.thumb_path
+                              c.thumb_path, t.file_name
                        FROM track_artists ta
                        INNER JOIN tracks t ON t.id = ta.track_id
                        LEFT JOIN favorites f ON f.content_fingerprint = t.content_fingerprint
@@ -787,7 +810,7 @@ pub fn query_tracks(
             let sql = "SELECT t.id, t.title, t.artist_display, t.album_name, t.format,
                               t.sample_rate, t.bit_depth, t.bitrate_bps, t.duration_ms,
                               CASE WHEN f.content_fingerprint IS NOT NULL THEN 1 ELSE 0 END AS is_fav,
-                              c.thumb_path
+                              c.thumb_path, t.file_name
                        FROM playlist_tracks pt
                        INNER JOIN tracks t ON t.id = pt.track_id
                        LEFT JOIN favorites f ON f.content_fingerprint = t.content_fingerprint
@@ -1060,13 +1083,15 @@ pub fn get_track_detail(
                 let format = AudioFormat::from_extension(&format_str);
                 let sample_rate_hz = row.get::<_, i64>(13)?.max(0) as u32;
                 let bit_depth = row.get::<_, i64>(14)?.max(0) as u16;
+                let file_name: String = row.get(2)?;
+                let raw_title: String = row.get(5)?;
                 Ok(TrackDetailRow {
                     id: row.get(0)?,
                     path: row.get(1)?,
-                    file_name: row.get(2)?,
+                    title: resolve_display_title(&raw_title, &file_name),
+                    file_name,
                     file_size: row.get::<_, i64>(3)?.max(0) as u64,
                     content_fingerprint: row.get(4)?,
-                    title: row.get(5)?,
                     artist_display: row.get(6)?,
                     artists: Vec::new(),
                     album_name: row.get(7)?,

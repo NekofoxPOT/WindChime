@@ -1,6 +1,5 @@
 import 'dart:async';
 
-import 'package:flutter/gestures.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:windchime/app/theme/windchime_glass_theme.dart';
 import 'package:windchime/app/theme/windchime_motion.dart';
@@ -65,6 +64,7 @@ class _WindChimeTactileButtonState extends State<WindChimeTactileButton> {
   bool _pressed = false;
   int? _activePointer;
   Offset? _downGlobalPos;
+  double? _downScrollPixels;
   bool _longPressFired = false;
   Timer? _longPressTimer;
 
@@ -102,9 +102,15 @@ class _WindChimeTactileButtonState extends State<WindChimeTactileButton> {
     if (widget.onTap == null && widget.onLongPress == null) return;
     if (_activePointer != null) return;
     if (!_isInsideShape(event.localPosition)) return;
+    // If inside an actively scrolling list (e.g., braking a fling), do NOT fire a tap on release!
+    final scrollPos = Scrollable.maybeOf(context)?.position;
+    if (scrollPos != null && scrollPos.isScrollingNotifier.value) {
+      return;
+    }
 
     _activePointer = event.pointer;
     _downGlobalPos = event.position;
+    _downScrollPixels = scrollPos?.hasPixels == true ? scrollPos!.pixels : null;
     _longPressFired = false;
     _setPressed(true);
 
@@ -121,14 +127,29 @@ class _WindChimeTactileButtonState extends State<WindChimeTactileButton> {
 
   void _handlePointerMove(PointerMoveEvent event) {
     if (_activePointer != event.pointer || _downGlobalPos == null) return;
-    if ((event.position - _downGlobalPos!).distance > kTouchSlop) {
+    if ((event.position - _downGlobalPos!).distance > 10.0) {
+      _cancelPointer();
+      return;
+    }
+    final scrollPos = Scrollable.maybeOf(context)?.position;
+    if (_downScrollPixels != null &&
+        scrollPos != null &&
+        scrollPos.hasPixels &&
+        (scrollPos.pixels - _downScrollPixels!).abs() > 2.0) {
       _cancelPointer();
     }
   }
 
   void _handlePointerUp(PointerUpEvent event) {
     if (_activePointer != event.pointer) return;
-    final bool shouldTap = !_longPressFired && _isInsideShape(event.localPosition);
+    final scrollPos = Scrollable.maybeOf(context)?.position;
+    final bool scrolled =
+        _downScrollPixels != null &&
+        scrollPos != null &&
+        scrollPos.hasPixels &&
+        (scrollPos.pixels - _downScrollPixels!).abs() > 2.0;
+    final bool shouldTap =
+        !_longPressFired && !scrolled && _isInsideShape(event.localPosition);
     _cancelPointer();
     if (shouldTap) {
       widget.onTap?.call();
@@ -145,6 +166,7 @@ class _WindChimeTactileButtonState extends State<WindChimeTactileButton> {
     _longPressTimer = null;
     _activePointer = null;
     _downGlobalPos = null;
+    _downScrollPixels = null;
     _setPressed(false);
   }
 

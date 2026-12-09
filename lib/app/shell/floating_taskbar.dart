@@ -371,48 +371,64 @@ class _WindChimeFloatingTaskbarState
 
     return Stack(
       children: [
-        // Smooth 300ms ease Fade-in AND Fade-out Fullscreen blur(10px) Scrub Overlay (`bg_song_range.css`)
+        // True Progressive Gaussian Blur (`0 <-> 10px`, `300ms ease`) Fullscreen Scrub Overlay
         if (_scrubOverlayMounted)
           Positioned.fill(
             child: IgnorePointer(
               ignoring: true,
-              child: AnimatedOpacity(
-                opacity: _miniFullscreenScrub ? 1.0 : 0.0,
+              child: TweenAnimationBuilder<double>(
+                tween: Tween<double>(
+                  begin: 0.0,
+                  end: _miniFullscreenScrub ? 1.0 : 0.0,
+                ),
                 duration: WindChimeMotion.standard,
                 curve: Curves.ease,
-                child: BackdropFilter(
-                  filter: ImageFilter.blur(sigmaX: 10, sigmaY: 10),
-                  child: Container(
-                    color: Colors.transparent,
+                builder: (context, t, _) {
+                  final clamped = t.clamp(0.0, 1.0);
+                  final sigma = clamped * 10.0;
+                  final Widget content = Container(
+                    color: Colors.black.withValues(alpha: 0.02 * clamped),
                     alignment: const Alignment(0, 0.34), // ~67% viewport height
                     padding: const EdgeInsets.symmetric(horizontal: 28),
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Text(
-                          '${formatDurationMs(_scrubPreviewMs)} / ${formatDurationMs(_scrubDurationMs)}',
-                          style: TextStyle(
-                            fontSize: 24,
-                            fontWeight: FontWeight.w700,
-                            color: glass.foregroundStrongColor,
-                            fontFeatures: const [FontFeature.tabularFigures()],
+                    child: Opacity(
+                      opacity: clamped,
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(
+                            '${formatDurationMs(_scrubPreviewMs)} / ${formatDurationMs(_scrubDurationMs)}',
+                            style: TextStyle(
+                              fontSize: 24,
+                              fontWeight: FontWeight.w700,
+                              color: glass.foregroundStrongColor,
+                              fontFeatures: const [
+                                FontFeature.tabularFigures(),
+                              ],
+                            ),
                           ),
-                        ),
-                        const SizedBox(height: 16),
-                        SizedBox(
-                          width: barWidth,
-                          child: WindChimeCapsuleProgressBar(
-                            positionMs: _scrubPreviewMs,
-                            durationMs: _scrubDurationMs,
-                            height: 10,
-                            showTimeLabels: false,
-                            interactive: false,
+                          const SizedBox(height: 16),
+                          SizedBox(
+                            width: barWidth,
+                            child: WindChimeCapsuleProgressBar(
+                              positionMs: _scrubPreviewMs,
+                              durationMs: _scrubDurationMs,
+                              height: 10,
+                              showTimeLabels: false,
+                              interactive: false,
+                            ),
                           ),
-                        ),
-                      ],
+                        ],
+                      ),
                     ),
-                  ),
-                ),
+                  );
+                  if (sigma <= 0.05) {
+                    return content;
+                  }
+                  return BackdropFilter(
+                    filter: ImageFilter.blur(sigmaX: sigma, sigmaY: sigma),
+                    child: content,
+                  );
+                },
               ),
             ),
           ),

@@ -145,6 +145,52 @@ void main() {
       expect(blocked, isFalse);
       expect(container.read(uiPrefsProvider).visibleTabs.length, 1);
     });
+
+    test('QueueNotifier optimistic reorder does not double-swap on Rust confirmation', () {
+      final container = ProviderContainer();
+      addTearDown(container.dispose);
+      final q = container.read(queueProvider.notifier);
+
+      QueueItemDto mk(int id, String title) => QueueItemDto(
+        trackId: id,
+        title: title,
+        artistDisplay: 'Artist',
+        durationMs: BigInt.from(180000),
+        qualityBadge: QualityBadgeDto.standard,
+        sampleRateHz: 48000,
+        bitDepth: 16,
+        bitrateBps: 320000,
+      );
+
+      q.applyQueueEvent(
+        QueueEvent.snapshot(
+          items: [mk(1, 'A'), mk(2, 'B'), mk(3, 'C')],
+          currentIndex: 0,
+          generationId: BigInt.from(1),
+        ),
+      );
+      q.reorderOptimistic(0, 1);
+      expect(
+        container.read(queueProvider).items.map((e) => e.title).toList(),
+        ['B', 'A', 'C'],
+      );
+      expect(container.read(queueProvider).currentIndex, 1);
+
+      // Rust confirms the exact same (0 -> 1) move: order MUST stay ['B', 'A', 'C']!
+      q.applyQueueEvent(
+        QueueEvent.reordered(
+          fromIndex: 0,
+          toIndex: 1,
+          currentIndex: 1,
+          generationId: BigInt.from(2),
+        ),
+      );
+      expect(
+        container.read(queueProvider).items.map((e) => e.title).toList(),
+        ['B', 'A', 'C'],
+      );
+      expect(container.read(queueProvider).currentIndex, 1);
+    });
   });
 
   group('Liquid Glass Native Optical Widgets', () {
