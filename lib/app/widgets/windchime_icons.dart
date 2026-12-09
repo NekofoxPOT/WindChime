@@ -183,11 +183,11 @@ const Map<WindChimeIconData, _SvgSpec> _kIconSpecs = {
       'M19 6.41L17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z',
     ],
   ),
-  // Queue & Tab editor 2-bar drag handle
+  // Queue & Tab editor vertical 2-dot drag handle (1:1 `queue_show` & `list_options`)
   WindChimeIconData.dragHandle: _SvgSpec(
     viewBox: 24,
     paths: [
-      'M4 9H20V11H4V9ZM4 13H20V15H4V13Z',
+      'M12 5.6Q11.0 5.6 10.3 6.3Q9.6 7.0 9.6 8.0Q9.6 9.0 10.3 9.7Q11.0 10.4 12 10.4Q13.0 10.4 13.7 9.7Q14.4 9.0 14.4 8.0Q14.4 7.0 13.7 6.3Q13.0 5.6 12 5.6ZM12 13.6Q11.0 13.6 10.3 14.3Q9.6 15.0 9.6 16.0Q9.6 17.0 10.3 17.7Q11.0 18.4 12 18.4Q13.0 18.4 13.7 17.7Q14.4 17.0 14.4 16.0Q14.4 15.0 13.7 14.3Q13.0 13.6 12 13.6Z',
     ],
   ),
   // Swipe-delete trash icon

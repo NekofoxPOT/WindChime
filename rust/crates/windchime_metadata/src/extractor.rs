@@ -12,7 +12,7 @@ use std::fs::File;
 use std::io::{Cursor, Read, Seek, SeekFrom};
 use std::path::Path;
 
-use lofty::config::ParseOptions;
+use lofty::config::{ParseOptions, ParsingMode};
 use lofty::file::{AudioFile, FileType, TaggedFileExt};
 use lofty::prelude::{Accessor, ItemKey};
 use lofty::probe::Probe;
@@ -135,7 +135,29 @@ fn extract_with_lofty(
 ) -> ExtractedAudioFile {
     let mut out = default_extracted(file_name, file_size, fingerprint, format);
 
-    let Ok(tagged_file) = lofty::read_from_path(path) else {
+    // Content-sniff file type with relaxed parsing (handles `.alac`, `.oga`, mismatched
+    // extensions, and files with leading junk bytes); fallback to tag-only read if properties fail.
+    let relaxed_opts = ParseOptions::new()
+        .parsing_mode(ParsingMode::Relaxed)
+        .max_junk_bytes(65_536);
+    let tags_only_opts = ParseOptions::new()
+        .parsing_mode(ParsingMode::Relaxed)
+        .max_junk_bytes(65_536)
+        .read_properties(false);
+
+    let tagged_file = Probe::open(path)
+        .ok()
+        .and_then(|p| p.guess_file_type().ok())
+        .and_then(|p| p.options(relaxed_opts).read().ok())
+        .or_else(|| {
+            Probe::open(path)
+                .ok()
+                .and_then(|p| p.guess_file_type().ok())
+                .and_then(|p| p.options(tags_only_opts).read().ok())
+        })
+        .or_else(|| lofty::read_from_path(path).ok());
+
+    let Some(tagged_file) = tagged_file else {
         return out;
     };
 
@@ -156,79 +178,129 @@ fn extract_with_lofty(
         out.bitrate_bps = bps as u32;
     }
 
-    if let Some(tag) = tagged_file
-        .primary_tag()
-        .or_else(|| tagged_file.first_tag())
-    {
-        apply_lofty_tag(&mut out, tag);
+    // Apply primary tag first, then fill any missing metadata fields from secondary tags
+    // (e.g. WAV with cover-only ID3v2 + populated RIFF INFO, or MP3 with ID3v2 + ID3v1/APEv2).
+    let primary = tagged_file.primary_tag();
+    let mut filled = TagFieldTracker::default();
+    if let Some(tag) = primary {
+        apply_lofty_tag_tracked(&mut out, tag, &mut filled);
+    }
+    for tag in tagged_file.tags() {
+        if primary.is_some_and(|p| std::ptr::eq(p, tag)) {
+            continue;
+        }
+        apply_lofty_tag_tracked(&mut out, tag, &mut filled);
     }
 
     out
 }
 
-fn apply_lofty_tag(out: &mut ExtractedAudioFile, tag: &lofty::tag::Tag) {
-    if let Some(title) = tag.title() {
-        let trimmed = title.trim();
-        if !trimmed.is_empty() {
-            out.title = trimmed.to_string();
+#[derive(Default)]
+struct TagFieldTracker {
+    title: bool,
+    artist: bool,
+    album: bool,
+    album_artist: bool,
+    genre: bool,
+    cover: bool,
+}
+
+fn apply_lofty_tag_tracked(
+    out: &mut ExtractedAudioFile,
+    tag: &lofty::tag::Tag,
+    filled: &mut TagFieldTracker,
+) {
+    if !filled.title {
+        if let Some(title) = tag.title() {
+            let trimmed = title.trim();
+            if !trimmed.is_empty() {
+                out.title = trimmed.to_string();
+                filled.title = true;
+            }
         }
     }
 
     // Collect multi-value artists when present, fallback to composer when artist is absent
-    let multi_artists: Vec<String> = tag
-        .get_strings(&ItemKey::TrackArtist)
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(ToString::to_string)
-        .collect();
+    if !filled.artist {
+        let multi_artists: Vec<String> = tag
+            .get_strings(&ItemKey::TrackArtist)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(ToString::to_string)
+            .collect();
 
-    if multi_artists.len() > 1 {
-        out.artist_display = multi_artists.join(" / ");
-        out.artists = multi_artists;
-    } else if let Some(artist) = tag.artist() {
-        let trimmed = artist.trim();
-        if !trimmed.is_empty() {
-            out.artist_display = trimmed.to_string();
-            out.artists = split_artists(trimmed, &[]);
-        }
-    } else if let Some(composer) = tag.get_string(&ItemKey::Composer) {
-        let trimmed = composer.trim();
-        if !trimmed.is_empty() {
-            out.artist_display = trimmed.to_string();
-            out.artists = split_artists(trimmed, &[]);
-        }
-    }
-
-    if let Some(album) = tag.album() {
-        let trimmed = album.trim();
-        if !trimmed.is_empty() {
-            out.album_name = trimmed.to_string();
-        }
-    }
-    if let Some(album_artist) = tag.get_string(&ItemKey::AlbumArtist) {
-        let trimmed = album_artist.trim();
-        if !trimmed.is_empty() {
-            out.album_artist = trimmed.to_string();
-        }
-    } else if out.artist_display != "未知歌手" {
-        out.album_artist = out.artist_display.clone();
-    }
-
-    if let Some(genre) = tag.genre() {
-        let trimmed = genre.trim();
-        if !trimmed.is_empty() {
-            out.genre = trimmed.to_string();
+        if multi_artists.len() > 1 {
+            out.artist_display = multi_artists.join(" / ");
+            out.artists = multi_artists;
+            filled.artist = true;
+        } else if let Some(artist) = tag.artist() {
+            let trimmed = artist.trim();
+            if !trimmed.is_empty() {
+                out.artist_display = trimmed.to_string();
+                out.artists = split_artists(trimmed, &[]);
+                filled.artist = true;
+            }
+        } else if let Some(composer) = tag.get_string(&ItemKey::Composer) {
+            let trimmed = composer.trim();
+            if !trimmed.is_empty() {
+                out.artist_display = trimmed.to_string();
+                out.artists = split_artists(trimmed, &[]);
+                filled.artist = true;
+            }
         }
     }
 
-    out.track_number = tag.track();
-    out.disc_number = tag.disk();
-    out.year = tag.year().map(|y| y as i32);
-    out.has_embedded_lyrics = tag.get_string(&ItemKey::Lyrics).is_some();
+    if !filled.album {
+        if let Some(album) = tag.album() {
+            let trimmed = album.trim();
+            if !trimmed.is_empty() {
+                out.album_name = trimmed.to_string();
+                filled.album = true;
+            }
+        }
+    }
 
-    if let Some(pic) = tag.pictures().first() {
-        if !pic.data().is_empty() {
-            out.cover_bytes = Some(pic.data().to_vec());
+    if !filled.album_artist {
+        if let Some(album_artist) = tag.get_string(&ItemKey::AlbumArtist) {
+            let trimmed = album_artist.trim();
+            if !trimmed.is_empty() {
+                out.album_artist = trimmed.to_string();
+                filled.album_artist = true;
+            }
+        } else if out.artist_display != "未知歌手" {
+            out.album_artist = out.artist_display.clone();
+        }
+    }
+
+    if !filled.genre {
+        if let Some(genre) = tag.genre() {
+            let trimmed = genre.trim();
+            if !trimmed.is_empty() {
+                out.genre = trimmed.to_string();
+                filled.genre = true;
+            }
+        }
+    }
+
+    if out.track_number.is_none() {
+        out.track_number = tag.track();
+    }
+    if out.disc_number.is_none() {
+        out.disc_number = tag.disk();
+    }
+    if out.year.is_none() {
+        out.year = tag.year().map(|y| y as i32);
+    }
+    if !out.has_embedded_lyrics {
+        out.has_embedded_lyrics = tag.get_string(&ItemKey::Lyrics).is_some();
+    }
+
+    if !filled.cover {
+        if let Some(pic) = tag.pictures().first() {
+            if !pic.data().is_empty() {
+                out.cover_bytes = Some(pic.data().to_vec());
+                filled.cover = true;
+            }
         }
     }
 }
@@ -349,6 +421,15 @@ fn extract_dff(
                 out.codec = "dst".to_string();
                 out.is_dst_compressed = true;
             }
+            b"DIIN" => {
+                // Standard DSDIFF Edited Master Information (`DITI` title / `DIAR` artist)
+                parse_dff_diin_subchunks(
+                    &mut file,
+                    data_start,
+                    data_start.saturating_add(chunk_size).min(file_size),
+                    &mut out,
+                )?;
+            }
             b"ID3 " => {
                 let read_len = chunk_size.min(file_size.saturating_sub(data_start)) as usize;
                 let mut id3_bytes = vec![0u8; read_len];
@@ -384,15 +465,72 @@ fn extract_dff(
 
 fn apply_raw_id3v2_bytes(id3_bytes: &[u8], out: &mut ExtractedAudioFile) {
     let cursor = Cursor::new(id3_bytes);
-    let opts = ParseOptions::new().read_properties(false);
+    let opts = ParseOptions::new()
+        .parsing_mode(ParsingMode::Relaxed)
+        .read_properties(false);
     if let Ok(tagged) = Probe::with_file_type(cursor, FileType::Mpeg)
         .options(opts)
         .read()
     {
-        if let Some(tag) = tagged.primary_tag().or_else(|| tagged.first_tag()) {
-            apply_lofty_tag(out, tag);
+        let mut filled = TagFieldTracker::default();
+        if let Some(tag) = tagged.primary_tag() {
+            apply_lofty_tag_tracked(out, tag, &mut filled);
+        }
+        for tag in tagged.tags() {
+            apply_lofty_tag_tracked(out, tag, &mut filled);
         }
     }
+}
+
+/// Parses DSDIFF 1.5 `DIIN` sub-chunks (`DITI` disc title, `DIAR` disc artist).
+fn parse_dff_diin_subchunks(
+    file: &mut File,
+    mut pos: u64,
+    end: u64,
+    out: &mut ExtractedAudioFile,
+) -> std::io::Result<()> {
+    while pos + 12 <= end {
+        file.seek(SeekFrom::Start(pos))?;
+        let mut sub = [0u8; 12];
+        if file.read_exact(&mut sub).is_err() {
+            break;
+        }
+        let id = &sub[0..4];
+        let size = u64::from_be_bytes(sub[4..12].try_into().unwrap());
+        let data_start = pos + 12;
+        let next = data_start.saturating_add(size + (size & 1));
+
+        if (id == b"DITI" || id == b"DIAR") && size >= 4 {
+            let mut len_buf = [0u8; 4];
+            if file.read_exact(&mut len_buf).is_ok() {
+                let text_len = u32::from_be_bytes(len_buf) as usize;
+                let max_avail =
+                    size.saturating_sub(4)
+                        .min(end.saturating_sub(data_start + 4)) as usize;
+                let clamped = text_len.min(max_avail);
+                if clamped > 0 {
+                    let mut text_buf = vec![0u8; clamped];
+                    if file.read_exact(&mut text_buf).is_ok() {
+                        let text = String::from_utf8_lossy(&text_buf).trim().to_string();
+                        if !text.is_empty() {
+                            if id == b"DITI" && out.title == out.file_name {
+                                out.title = text;
+                            } else if id == b"DIAR" && out.artist_display == "未知歌手" {
+                                out.artist_display = text.clone();
+                                out.artists = split_artists(&text, &[]);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        if next <= pos {
+            break;
+        }
+        pos = next;
+    }
+    Ok(())
 }
 
 fn parse_dff_prop_subchunks(
@@ -656,6 +794,41 @@ mod tests {
         assert_eq!(dff.channels, 2);
         assert_eq!(dff.duration_ms, 100);
         assert!(!dff.is_dst_compressed);
+
+        // Also verify DSDIFF `DIIN` -> `DITI` / `DIAR` metadata parsing
+        let mut dff_with_diin = build_minimal_dff(2_822_400, 2, 70_560);
+        let title_bytes = b"Sakura DSD";
+        let artist_bytes = b"Nekofox";
+        let mut diin_body = Vec::new();
+        // DITI chunk
+        diin_body.extend_from_slice(b"DITI");
+        let diti_size = (4 + title_bytes.len()) as u64;
+        diin_body.extend_from_slice(&diti_size.to_be_bytes());
+        diin_body.extend_from_slice(&(title_bytes.len() as u32).to_be_bytes());
+        diin_body.extend_from_slice(title_bytes);
+        if diti_size & 1 == 1 {
+            diin_body.push(0);
+        }
+        // DIAR chunk
+        diin_body.extend_from_slice(b"DIAR");
+        let diar_size = (4 + artist_bytes.len()) as u64;
+        diin_body.extend_from_slice(&diar_size.to_be_bytes());
+        diin_body.extend_from_slice(&(artist_bytes.len() as u32).to_be_bytes());
+        diin_body.extend_from_slice(artist_bytes);
+        if diar_size & 1 == 1 {
+            diin_body.push(0);
+        }
+        dff_with_diin.extend_from_slice(b"DIIN");
+        dff_with_diin.extend_from_slice(&(diin_body.len() as u64).to_be_bytes());
+        dff_with_diin.extend_from_slice(&diin_body);
+        let new_frm8_len = (dff_with_diin.len() - 12) as u64;
+        dff_with_diin[4..12].copy_from_slice(&new_frm8_len.to_be_bytes());
+
+        let dff_diin_path = dir.join("diin_meta.dff");
+        std::fs::write(&dff_diin_path, dff_with_diin).unwrap();
+        let dff_diin = extract_audio_metadata(&dff_diin_path).unwrap();
+        assert_eq!(dff_diin.title, "Sakura DSD");
+        assert_eq!(dff_diin.artist_display, "Nekofox");
 
         let _ = std::fs::remove_dir_all(&dir);
     }

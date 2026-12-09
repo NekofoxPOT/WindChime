@@ -45,8 +45,7 @@ class _WindChimeSettingsPageState extends ConsumerState<WindChimeSettingsPage> {
   MigrationReportDto? _migrationReport;
   String? _migrationError;
   bool _migrationBusy = false;
-  SettingsSubPage _prevSubPage = SettingsSubPage.root;
-  bool _slideForward = true;
+  SettingsSubPage _activeLevel2 = SettingsSubPage.uiAppearance;
   ProviderSubscription<SettingsSubPage>? _subPageSub;
   ProviderSubscription<int>? _rootsVersionSub;
 
@@ -54,7 +53,10 @@ class _WindChimeSettingsPageState extends ConsumerState<WindChimeSettingsPage> {
   void initState() {
     super.initState();
     final initialSub = ref.read(shellNavigationProvider).settingsSubPage;
-    _prevSubPage = initialSub;
+    if (initialSub != SettingsSubPage.root &&
+        initialSub != SettingsSubPage.blurSlider) {
+      _activeLevel2 = initialSub;
+    }
     _syncSubPageData(initialSub);
 
     _subPageSub = ref.listenManual<SettingsSubPage>(
@@ -201,76 +203,147 @@ class _WindChimeSettingsPageState extends ConsumerState<WindChimeSettingsPage> {
     final media = MediaQuery.of(context);
     final contentWidth = (media.size.width * 0.90).clamp(280.0, 520.0);
 
-    if (nav.settingsSubPage != _prevSubPage) {
-      int depthOf(SettingsSubPage p) => switch (p) {
-        SettingsSubPage.root => 0,
-        SettingsSubPage.blurSlider => 2,
-        _ => 1,
-      };
-      _slideForward = depthOf(nav.settingsSubPage) >= depthOf(_prevSubPage);
-      _prevSubPage = nav.settingsSubPage;
+    final sub = nav.settingsSubPage;
+    if (sub != SettingsSubPage.root && sub != SettingsSubPage.blurSlider) {
+      _activeLevel2 = sub;
     }
+
+    // Exact `setting.css:1-23` & `setting/js/function.js:8-19` 3-column horizontal track:
+    // `translateX(0 / -100% / -200%)` over `300ms cubic-bezier(0.175, 0.885, 0.32, 1.275)`
+    // with ZERO opacity fade and ZERO scale!
+    final int pageIndex = switch (sub) {
+      SettingsSubPage.root => 0,
+      SettingsSubPage.blurSlider => 2,
+      _ => 1,
+    };
+
+    final double subPageBottomPad = media.padding.bottom + 36.0;
 
     return Padding(
       padding: EdgeInsets.only(top: media.padding.top + 12),
-      child: Center(
-        child: SizedBox(
-          width: contentWidth,
-          child: ClipRect(
-            child: AnimatedSwitcher(
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final fullWidth = constraints.maxWidth;
+          final fullHeight = constraints.maxHeight;
+
+          return ClipRect(
+            child: TweenAnimationBuilder<double>(
+              tween: Tween<double>(end: pageIndex.toDouble()),
               duration: WindChimeMotion.standard,
-              switchInCurve: WindChimeMotion.jelly,
-              switchOutCurve: Curves.easeOut,
-              transitionBuilder: (child, animation) {
-                final isIncoming =
-                    child.key == ValueKey<SettingsSubPage>(nav.settingsSubPage);
-                final beginOffset = isIncoming
-                    ? Offset(_slideForward ? 0.35 : -0.35, 0)
-                    : Offset(_slideForward ? -0.25 : 0.25, 0);
-                return SlideTransition(
-                  position: Tween<Offset>(
-                    begin: beginOffset,
-                    end: Offset.zero,
-                  ).animate(animation),
-                  child: FadeTransition(opacity: animation, child: child),
+              curve: WindChimeMotion.jelly,
+              builder: (context, trackPos, _) {
+                final showLevel1 = pageIndex == 0 || trackPos < 0.995;
+                final showLevel2 =
+                    pageIndex == 1 || (trackPos > 0.005 && trackPos < 1.995);
+                final showLevel3 =
+                    pageIndex == 2 ||
+                    (_activeLevel2 == SettingsSubPage.uiAppearance &&
+                        trackPos > 1.005);
+
+                return OverflowBox(
+                  alignment: Alignment.topLeft,
+                  minWidth: fullWidth * 3,
+                  maxWidth: fullWidth * 3,
+                  minHeight: fullHeight,
+                  maxHeight: fullHeight,
+                  child: Transform.translate(
+                    offset: Offset(-trackPos * fullWidth, 0),
+                    child: Row(
+                      children: [
+                        // Column 0 (0%): Level-1 Root Settings Menu
+                        SizedBox(
+                          width: fullWidth,
+                          height: fullHeight,
+                          child: showLevel1
+                              ? RepaintBoundary(
+                                  child: IgnorePointer(
+                                    ignoring: pageIndex != 0,
+                                    child: Center(
+                                      child: SizedBox(
+                                        width: contentWidth,
+                                        child: _buildRootPage(
+                                          glass,
+                                          nav,
+                                          media.padding.bottom + 140,
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                )
+                              : const SizedBox.shrink(),
+                        ),
+
+                        // Column 1 (-100%): Active Level-2 Subpage
+                        SizedBox(
+                          width: fullWidth,
+                          height: fullHeight,
+                          child: showLevel2
+                              ? RepaintBoundary(
+                                  child: IgnorePointer(
+                                    ignoring: pageIndex != 1,
+                                    child: Center(
+                                      child: SizedBox(
+                                        width: contentWidth,
+                                        child: _buildLevel2Page(
+                                          _activeLevel2,
+                                          glass,
+                                          subPageBottomPad,
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                )
+                              : const SizedBox.shrink(),
+                        ),
+
+                        // Column 2 (-200%): Level-3 Background Blur Slider
+                        SizedBox(
+                          width: fullWidth,
+                          height: fullHeight,
+                          child: showLevel3
+                              ? RepaintBoundary(
+                                  child: IgnorePointer(
+                                    ignoring: pageIndex != 2,
+                                    child: Center(
+                                      child: SizedBox(
+                                        width: contentWidth,
+                                        child: _buildBlurSliderPage(
+                                          glass,
+                                          subPageBottomPad,
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                )
+                              : const SizedBox.shrink(),
+                        ),
+                      ],
+                    ),
+                  ),
                 );
               },
-              child: switch (nav.settingsSubPage) {
-              SettingsSubPage.root => _buildRootPage(
-                glass,
-                nav,
-                media.padding.bottom + 140,
-              ),
-              SettingsSubPage.uiAppearance => _buildUiAppearancePage(
-                glass,
-                media.padding.bottom + 36,
-              ),
-              SettingsSubPage.blurSlider => _buildBlurSliderPage(
-                glass,
-                media.padding.bottom + 36,
-              ),
-              SettingsSubPage.audioDiagnostics => _buildAudioDiagnosticsPage(
-                glass,
-                media.padding.bottom + 140,
-              ),
-              SettingsSubPage.folderManager => _buildFolderManagerPage(
-                glass,
-                media.padding.bottom + 140,
-              ),
-              SettingsSubPage.migration => _buildMigrationPage(
-                glass,
-                media.padding.bottom + 140,
-              ),
-              SettingsSubPage.about => _buildAboutPage(
-                glass,
-                media.padding.bottom + 140,
-              ),
-            },
-          ),
-          ),
-        ),
+            ),
+          );
+        },
       ),
     );
+  }
+
+  Widget _buildLevel2Page(
+    SettingsSubPage sub,
+    WindChimeGlassTheme glass,
+    double bottomPad,
+  ) {
+    return switch (sub) {
+      SettingsSubPage.uiAppearance => _buildUiAppearancePage(glass, bottomPad),
+      SettingsSubPage.audioDiagnostics =>
+        _buildAudioDiagnosticsPage(glass, bottomPad),
+      SettingsSubPage.folderManager =>
+        _buildFolderManagerPage(glass, bottomPad),
+      SettingsSubPage.migration => _buildMigrationPage(glass, bottomPad),
+      SettingsSubPage.about => _buildAboutPage(glass, bottomPad),
+      _ => _buildUiAppearancePage(glass, bottomPad),
+    };
   }
 
   // -------------------------------------------------------------------------
@@ -1029,13 +1102,13 @@ class _WindChimeSettingsPageState extends ConsumerState<WindChimeSettingsPage> {
                         height: 44,
                         borderRadius: BorderRadius.circular(22),
                         onTap: () => unawaited(_pickFolderViaSaf()),
-                        builder: (_, _, _) => Row(
+                        builder: (_, fg, _) => Row(
                           mainAxisAlignment: MainAxisAlignment.center,
                           children: [
                             Icon(
                               Icons.create_new_folder_rounded,
                               size: 18,
-                              color: glass.readableAccentColor,
+                              color: fg,
                             ),
                             const SizedBox(width: 6),
                             Text(
@@ -1043,7 +1116,7 @@ class _WindChimeSettingsPageState extends ConsumerState<WindChimeSettingsPage> {
                               style: TextStyle(
                                 fontSize: 13.5,
                                 fontWeight: FontWeight.w700,
-                                color: glass.readableAccentColor,
+                                color: fg,
                               ),
                             ),
                           ],
@@ -1464,7 +1537,7 @@ class _WindChimeSettingsPageState extends ConsumerState<WindChimeSettingsPage> {
                     style: TextStyle(
                       fontSize: 12.5,
                       fontWeight: FontWeight.w600,
-                      color: glass.readableAccentColor,
+                      color: glass.foregroundColor,
                     ),
                   ),
                 ],

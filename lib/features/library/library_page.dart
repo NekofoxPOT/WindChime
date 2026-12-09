@@ -327,11 +327,11 @@ class _WindChimeLibraryPageState extends ConsumerState<WindChimeLibraryPage> {
                         height: 50,
                         borderRadius: BorderRadius.circular(25),
                         child: WindChimeFeatherMask(
-                          preset: WindChimeFeatherPreset.horizontal30,
+                          preset: WindChimeFeatherPreset.horizontalChoiceBar,
                           child: ListView.separated(
                             scrollDirection: Axis.horizontal,
                             physics: const BouncingScrollPhysics(),
-                            padding: const EdgeInsets.symmetric(horizontal: 15),
+                            padding: const EdgeInsets.symmetric(horizontal: 12),
                             itemCount: visibleTabs.length,
                             separatorBuilder: (_, _) => Center(
                               child: Container(

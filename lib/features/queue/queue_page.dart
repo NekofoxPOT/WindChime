@@ -8,6 +8,7 @@ import 'package:windchime/app/state/windchime_state.dart';
 import 'package:windchime/app/theme/windchime_glass_theme.dart';
 import 'package:windchime/app/theme/windchime_motion.dart';
 import 'package:windchime/app/widgets/ambient_cover_backdrop.dart';
+import 'package:windchime/app/widgets/feather_mask.dart';
 import 'package:windchime/app/widgets/glass_container.dart';
 import 'package:windchime/app/widgets/marquee_text.dart';
 import 'package:windchime/app/widgets/tactile_glass_button.dart';
@@ -55,7 +56,7 @@ class _WindChimeQueuePageState extends ConsumerState<WindChimeQueuePage> {
     final idx = overrideIndex ?? queue.currentIndex;
     if (idx == null || !_scrollController.hasClients) return;
     final viewport = _scrollController.position.viewportDimension;
-    final target = ((idx * _rowExtent) + 50.0 - (viewport * 0.42)).clamp(
+    final target = ((idx * _rowExtent) + 12.0 - (viewport * 0.40)).clamp(
       0.0,
       _scrollController.position.maxScrollExtent,
     );
@@ -104,10 +105,10 @@ class _WindChimeQueuePageState extends ConsumerState<WindChimeQueuePage> {
       padding: EdgeInsets.only(top: media.padding.top + 10),
       child: Stack(
         children: [
-          // Full-width scroll viewport so the right-side `-70px` spring-following trash
-          // bubble renders smoothly inside the right 5% gutter without clipping!
+          // Full-width scroll viewport below the 50px top counter bar with clean breathing gap
+          // and vertical edge feathering so scrolled items never touch the header!
           Positioned.fill(
-            top: 25,
+            top: 58,
             child: total == 0
                 ? Center(
                     child: Text(
@@ -118,18 +119,20 @@ class _WindChimeQueuePageState extends ConsumerState<WindChimeQueuePage> {
                       ),
                     ),
                   )
-                : CustomScrollView(
-                    controller: _scrollController,
-                    physics: const BouncingScrollPhysics(
-                      parent: AlwaysScrollableScrollPhysics(),
-                    ),
-                    slivers: [
-                      SliverPadding(
-                        padding: EdgeInsets.only(
-                          top: 50, // Exact `play_list/index.html:38` 50px top spacer
-                          bottom: media.padding.bottom + 145,
-                        ),
-                        sliver: SliverFixedExtentList.builder(
+                : WindChimeFeatherMask(
+                    preset: WindChimeFeatherPreset.vertical25,
+                    child: CustomScrollView(
+                      controller: _scrollController,
+                      physics: const BouncingScrollPhysics(
+                        parent: AlwaysScrollableScrollPhysics(),
+                      ),
+                      slivers: [
+                        SliverPadding(
+                          padding: EdgeInsets.only(
+                            top: 12,
+                            bottom: media.padding.bottom + 145,
+                          ),
+                          sliver: SliverFixedExtentList.builder(
                           itemExtent: _rowExtent,
                           itemCount: total,
                           itemBuilder: (context, index) {
@@ -171,6 +174,7 @@ class _WindChimeQueuePageState extends ConsumerState<WindChimeQueuePage> {
                       ),
                     ],
                   ),
+                ),
           ),
 
           // Top frosted counter bar (`queue_show.css`: 90% × 50px, radius 12.5px, blur 10px)

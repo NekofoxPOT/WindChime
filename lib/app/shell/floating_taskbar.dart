@@ -463,42 +463,70 @@ class _WindChimeFloatingTaskbarState
                               : 1.0,
                           duration: WindChimeMotion.fast,
                           curve: WindChimeMotion.snappyPress,
-                          child: WindChimeGlassContainer(
-                            forceBackdropBlur: true,
-                            backdropSigma: 10,
+                          child: ClipRRect(
                             borderRadius: BorderRadius.circular(25),
                             child: Stack(
                               children: [
-                                // Upper 50px Mini Player bar (`musicbar.css:17-23`)
-                                AnimatedPositioned(
-                                  duration: WindChimeMotion.standard,
-                                  curve: isDouble
-                                      ? Curves.ease
-                                      : WindChimeMotion.jelly,
-                                  top: isDouble ? 0 : -55,
-                                  left: 0,
-                                  right: 0,
-                                  height: 50,
-                                  child: _buildMiniPlayerRow(
-                                    glass: glass,
-                                    isPlaying: isPlaying,
-                                    miniVisible: isDouble && !isHidden,
-                                    title: miniTitle,
-                                    thumbCoverPath: thumbCoverPath,
-                                    trackId: trackId,
+                                Positioned.fill(
+                                  child: WindChimeGlassContainer(
+                                    forceBackdropBlur: true,
+                                    backdropSigma: 10,
+                                    borderRadius: BorderRadius.circular(25),
+                                    child: Stack(
+                                      children: [
+                                        // Upper 50px Mini Player bar (`musicbar.css:17-23`)
+                                        AnimatedPositioned(
+                                          duration: WindChimeMotion.standard,
+                                          curve: isDouble
+                                              ? Curves.ease
+                                              : WindChimeMotion.jelly,
+                                          top: isDouble ? 0 : -55,
+                                          left: 0,
+                                          right: 0,
+                                          height: 50,
+                                          child: _buildMiniPlayerRow(
+                                            glass: glass,
+                                            isPlaying: isPlaying,
+                                            miniVisible: isDouble && !isHidden,
+                                            title: miniTitle,
+                                            thumbCoverPath: thumbCoverPath,
+                                            trackId: trackId,
+                                          ),
+                                        ),
+
+                                        // Lower 50px 4-Icon Nav Row (`taskbar.css:44` subtleOvershoot!)
+                                        AnimatedPositioned(
+                                          duration: WindChimeMotion.standard,
+                                          curve:
+                                              WindChimeMotion.subtleOvershoot,
+                                          top: isDouble ? 55 : 0,
+                                          left: 0,
+                                          right: 0,
+                                          height: 50,
+                                          child: _buildNavIconRow(
+                                            activePage,
+                                            glass,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
                                   ),
                                 ),
 
-                                // Lower 50px 4-Icon Nav Row (`taskbar.css:44` subtleOvershoot!)
-                                AnimatedPositioned(
-                                  duration: WindChimeMotion.standard,
-                                  curve: WindChimeMotion.subtleOvershoot,
-                                  top: isDouble ? 55 : 0,
-                                  left: 0,
-                                  right: 0,
-                                  height: 50,
-                                  child: _buildNavIconRow(activePage, glass),
-                                ),
+                                // Crisp 3px Double-Capsule Top Progress Bar rendered ABOVE glass specular
+                                // rim so Sakura Pink stays 100% vivid (`musicbar.css:102-117`)!
+                                if (isDouble)
+                                  AnimatedPositioned(
+                                    duration: const Duration(milliseconds: 100),
+                                    curve: Curves.ease,
+                                    top: _miniFullscreenScrub ? -3.0 : 0.0,
+                                    left: 0,
+                                    right: 0,
+                                    height: 3.0,
+                                    child: const IgnorePointer(
+                                      child: _MiniBarTopProgressLine(),
+                                    ),
+                                  ),
                               ],
                             ),
                           ),
@@ -629,20 +657,8 @@ class _WindChimeFloatingTaskbarState
           ),
         ],
       ),
-      child: Stack(
+      child: Row(
         children: [
-          // Isolated 5Hz 2.5px Double-Capsule Top Progress Bar (`musicbar.css:102-117`)
-          AnimatedPositioned(
-            duration: const Duration(milliseconds: 100),
-            curve: Curves.ease,
-            top: _miniFullscreenScrub ? -2.5 : 0.0,
-            left: 0,
-            right: 0,
-            height: 2.5,
-            child: const _MiniBarTopProgressLine(),
-          ),
-          Row(
-            children: [
               // Left compound-gesture zone (avoids right 50px play/pause button!)
               Expanded(
                 child: Listener(
@@ -718,8 +734,6 @@ class _WindChimeFloatingTaskbarState
                 ),
               ),
             ],
-          ),
-        ],
       ),
     );
   }

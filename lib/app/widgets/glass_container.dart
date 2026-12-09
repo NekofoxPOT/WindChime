@@ -185,24 +185,17 @@ class _GlassOpticalPainter extends CustomPainter {
         break;
 
       case WindChimeGlassMaterial.lens:
-        // Exact CSS `.taskbar_page_screen` 9-layer transparent water-drop lens (`taskbar.css:99-111`):
-        // Crystal-clear transparent center with luminous white rim glow & top/bottom refraction!
+        // Exact CSS `.taskbar_page_screen` transparent water-drop lens (`taskbar.css:99-111`):
+        // Crystal-clear transparent center with smooth continuous white rim glow & crisp outer lip!
         _paintLensInnerGlow(canvas, rrect);
         _paintDirectionalBevel(
           canvas,
           rect,
           rrect,
-          topColor: const Color.fromRGBO(255, 255, 255, 0.92),
+          topColor: const Color.fromRGBO(255, 255, 255, 0.85),
           bottomColor: const Color.fromRGBO(0, 0, 0, 0.14),
-          topStroke: 2.6,
-          bottomStroke: 2.2,
-        );
-        // Inner 1px glossy lip (`inset 0 0 0 1px rgba(255,255,255,0.2)`) + outer 1px lens border
-        _paintBorder(
-          canvas,
-          rrect.deflate(1.0),
-          const Color.fromRGBO(255, 255, 255, 0.24),
-          1.0,
+          topStroke: 1.6,
+          bottomStroke: 1.4,
         );
         _paintBorder(canvas, rrect, borderColor, 1.0);
         break;
@@ -225,20 +218,27 @@ class _GlassOpticalPainter extends CustomPainter {
     canvas.restore();
   }
 
-  /// Smooth concentric clipped inner glow approximating `inset 0 0 15px rgba(255,255,255,0.30)`
-  /// with zero `MaskFilter.blur` offscreen allocation.
+  /// Ultra-smooth multi-step analytic inner glow matching CSS `inset 0 0 15px rgba(255,255,255,0.30)`
+  /// with zero `MaskFilter.blur` offscreen allocation and sub-8-bit step deltas (zero visible banding on dark covers).
   void _paintAnalyticInnerGlow(
     Canvas canvas,
     RRect rrect, {
     required double intensity,
   }) {
     final paint = Paint()..style = PaintingStyle.stroke;
-    // Because stroke is centered on rrect edge and clipped inside rrect, visible inset width = strokeWidth / 2
+    // 10 tightly spaced clipped strokes: each step delta is <= 0.022 alpha (< 6/255),
+    // eliminating concentric banding on dark covers while staying 100% GPU-native!
     const rings = <(double, double)>[
-      (20.0, 0.032),
-      (13.0, 0.045),
-      (7.0, 0.068),
-      (3.0, 0.105),
+      (26.0, 0.012),
+      (22.0, 0.014),
+      (18.0, 0.016),
+      (15.0, 0.018),
+      (12.0, 0.020),
+      (9.5, 0.022),
+      (7.0, 0.024),
+      (5.0, 0.026),
+      (3.2, 0.028),
+      (1.8, 0.030),
     ];
     for (final (w, a) in rings) {
       paint
@@ -249,15 +249,22 @@ class _GlassOpticalPainter extends CustomPainter {
   }
 
   /// Luminous convex water-drop inner halo matching `.taskbar_page_screen`:
-  /// `inset 0 0 30px white 0.25` + `inset 0 0 15px white 0.15`, keeping the very center crystal clear!
+  /// `inset 0 0 30px white 0.25` + `inset 0 0 15px white 0.15`, keeping the very center crystal clear
+  /// with zero concentric banding even on pure dark covers!
   void _paintLensInnerGlow(Canvas canvas, RRect rrect) {
     final paint = Paint()..style = PaintingStyle.stroke;
     const rings = <(double, double)>[
-      (32.0, 0.035),
-      (22.0, 0.055),
-      (14.0, 0.085),
-      (8.0, 0.125),
-      (3.5, 0.19),
+      (34.0, 0.012),
+      (29.0, 0.014),
+      (24.0, 0.016),
+      (20.0, 0.018),
+      (16.0, 0.020),
+      (13.0, 0.022),
+      (10.0, 0.024),
+      (7.5, 0.026),
+      (5.2, 0.028),
+      (3.4, 0.032),
+      (2.0, 0.038),
     ];
     for (final (w, a) in rings) {
       paint

@@ -2,8 +2,11 @@ import 'package:material_ui/material_ui.dart';
 
 /// Four canonical edge-feathering mask presets (doc/02 §2.3 #3).
 enum WindChimeFeatherPreset {
-  /// Horizontal 30px fade on left & right (category bar & player title marquee).
+  /// Horizontal 30px fade on left & right (player title marquee).
   horizontal30,
+
+  /// Horizontal asymmetric subtle fade (14px left, 24px right) for Library category bar.
+  horizontalChoiceBar,
 
   /// Horizontal 8px fade on left & right (track row title/artist marquee).
   horizontal8,
@@ -46,6 +49,25 @@ class WindChimeFeatherMask extends StatelessWidget {
                 Colors.transparent,
               ],
               stops: [0.0, stop, 1.0 - stop, 1.0],
+            ).createShader(bounds);
+
+          case WindChimeFeatherPreset.horizontalChoiceBar:
+            final leftStop = bounds.width > 0
+                ? (12.0 / bounds.width).clamp(0.015, 0.08)
+                : 0.04;
+            final rightStop = bounds.width > 0
+                ? (22.0 / bounds.width).clamp(0.02, 0.14)
+                : 0.07;
+            return LinearGradient(
+              begin: Alignment.centerLeft,
+              end: Alignment.centerRight,
+              colors: const [
+                Colors.transparent,
+                Colors.white,
+                Colors.white,
+                Colors.transparent,
+              ],
+              stops: [0.0, leftStop, 1.0 - rightStop, 1.0],
             ).createShader(bounds);
 
           case WindChimeFeatherPreset.horizontal8:
