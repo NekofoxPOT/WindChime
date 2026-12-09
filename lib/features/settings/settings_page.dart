@@ -385,6 +385,18 @@ class _WindChimeSettingsPageState extends ConsumerState<WindChimeSettingsPage> {
           ),
           const SizedBox(height: 10),
 
+          // Interactive 3-Step Gesture Playground (re-openable anytime, doc/01 §5)
+          _settingsRow(
+            glass: glass,
+            icon: Icons.touch_app_rounded,
+            title: '手势交互小课堂',
+            subtitle: '随时体验迷你栏切歌、长按精调与队列单手柄操作',
+            onTap: () => ref
+                .read(shellNavigationProvider.notifier)
+                .openModal(ActiveModalKind.onboarding),
+          ),
+          const SizedBox(height: 10),
+
           // About with Cat-Fox Easter Egg (`ヽ(=^･ω･^=)丿` until leaving Settings, doc/01 §3.2)
           _settingsRow(
             glass: glass,

@@ -10,6 +10,7 @@ import 'package:windchime/app/theme/windchime_glass_theme.dart';
 import 'package:windchime/app/theme/windchime_motion.dart';
 import 'package:windchime/app/widgets/capsule_progress_bar.dart';
 import 'package:windchime/app/widgets/glass_container.dart';
+import 'package:windchime/app/widgets/liquid_lens_shader.dart';
 import 'package:windchime/app/widgets/marquee_text.dart';
 import 'package:windchime/app/widgets/tactile_glass_button.dart';
 import 'package:windchime/features/player/play_pause_morph_icon.dart';
@@ -453,7 +454,10 @@ class _WindChimeFloatingTaskbarState
                               surfaceTint: Colors.white.withValues(
                                 alpha: _lensFocused ? 0.14 : 0.06,
                               ),
-                              child: const SizedBox.expand(),
+                              child: WindChimeLiquidLensShaderOverlay(
+                                focused: _lensFocused,
+                                borderRadius: BorderRadius.circular(25),
+                              ),
                             ),
                           ),
                         ),

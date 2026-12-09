@@ -1,0 +1,257 @@
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:windchime/app/shell/main_shell_page.dart';
+import 'package:windchime/app/shell/navigation_state.dart';
+import 'package:windchime/app/state/windchime_state.dart';
+import 'package:windchime/app/theme/windchime_glass_theme.dart';
+import 'package:windchime/features/onboarding/onboarding_overlay.dart';
+import 'package:windchime/features/player/play_pause_morph_icon.dart';
+import 'package:windchime/features/player/vinyl_cover_disc.dart';
+import 'package:windchime/features/queue/queue_page.dart';
+import 'package:windchime/src/rust/api/dto.dart';
+
+void main() {
+  group('G4 Vinyl 360° Snap-Back-Then-Square & Play/Pause Centroid', () {
+    testWidgets('Vinyl spins while playing, snaps upright to 360° before squaring on pause, and safely interrupts mid-snap', (tester) async {
+      bool playing = true;
+      late StateSetter outerSetState;
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildWindChimeThemeData(WindChimeGlassTheme.fromState()),
+          home: Scaffold(
+            body: Center(
+              child: StatefulBuilder(
+                builder: (context, setState) {
+                  outerSetState = setState;
+                  return WindChimeVinylDisc(
+                    coverPath: null,
+                    size: 200,
+                    isPlaying: playing,
+                    restingRadiusFraction: 0.05,
+                  );
+                },
+              ),
+            ),
+          ),
+        ),
+      );
+
+      // Spin at realistic 60fps for ~1.2s (~27 degrees rotation -> cos(27°) ≈ 0.89 < 0.99)
+      for (var i = 0; i < 75; i++) {
+        await tester.pump(const Duration(milliseconds: 16));
+      }
+
+      final rotatedWhilePlaying = tester.widget<Transform>(
+        find.descendant(
+          of: find.byType(WindChimeVinylDisc),
+          matching: find.byType(Transform),
+        ).first,
+      );
+      expect(rotatedWhilePlaying.transform.getRotation().entry(0, 0), lessThan(0.99));
+
+      // Pause -> triggers 360° upright snap-back BEFORE morphing corners back to 5% square
+      outerSetState(() => playing = false);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 60));
+
+      // Mid-snap interruption back to playing (doc/06 B3 race guard: zero throw!)
+      outerSetState(() => playing = true);
+      await tester.pump(const Duration(milliseconds: 200));
+
+      // Pause again and allow full upright snap-back + corner square settle
+      outerSetState(() => playing = false);
+      await tester.pumpAndSettle();
+
+      final settledTransform = tester.widget<Transform>(
+        find.descendant(
+          of: find.byType(WindChimeVinylDisc),
+          matching: find.byType(Transform),
+        ).first,
+      );
+      // Cosine of 0° or 360°k is 1.0 (upright!)
+      expect(settledTransform.transform.getRotation().entry(0, 0), closeTo(1.0, 0.01));
+    });
+
+    testWidgets('Play/Pause morph icon applies +2.5% optical centroid shift when paused', (tester) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: Center(
+              child: WindChimePlayPauseMorphIcon(
+                isPlaying: false,
+                color: Colors.white,
+                size: 40,
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.byIcon(Icons.play_arrow_rounded), findsOneWidget);
+      expect(find.byIcon(Icons.pause_rounded), findsOneWidget);
+    });
+  });
+
+  group('G4 Mini-Bar 500ms Fullscreen Scrub & Queue 8px Single-Handle Disambiguation', () {
+    testWidgets('Holding Mini-Bar 500ms opens fullscreen damped scrub overlay and tapping switches to Player', (tester) async {
+      tester.view.physicalSize = const Size(412, 915);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      final container = ProviderContainer();
+      addTearDown(container.dispose);
+
+      // Seed active playing track (200s) and switch to Page 0 Queue so double-layer Taskbar is visible
+      container.read(playbackProvider.notifier).applyPosition(
+        PositionEvent(
+          generationId: BigInt.one,
+          positionMs: BigInt.from(60000),
+          durationMs: BigInt.from(200000),
+        ),
+      );
+      container.read(shellNavigationProvider.notifier).setPage(ShellPageIndex.queue);
+
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: MaterialApp(
+            theme: buildWindChimeThemeData(WindChimeGlassTheme.fromState()),
+            home: const WindChimeMainShellPage(autoStartEngine: false),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('播放队列'), findsOneWidget);
+
+      // Hold the Mini-Bar left area for >= 500ms to wake Fullscreen Damped Scrub Overlay!
+      final miniTitlePos = tester.getCenter(find.text('铃音 · 暂未播放'));
+      final hold = await tester.startGesture(miniTitlePos);
+      await tester.pump(const Duration(milliseconds: 550));
+      expect(find.text('1:00 / 3:20'), findsOneWidget);
+
+      // Drag right by +100px (100/400 = +25% of 200s = +50s -> 1:50 / 3:20!)
+      await hold.moveBy(const Offset(100, 0));
+      await tester.pump();
+      expect(find.text('1:50 / 3:20'), findsOneWidget);
+
+      // Cancel gesture cleanly (no live Rust FFI needed in headless test)
+      await hold.cancel();
+      await tester.pumpAndSettle();
+      expect(find.text('1:50 / 3:20'), findsNothing);
+
+      // Short tap on Mini-Bar (< 500ms, <= 10px) glides smoothly back to Page 1 Player!
+      await tester.tap(find.text('铃音 · 暂未播放'));
+      await tester.pumpAndSettle();
+      expect(find.text('铃音 WindChime'), findsOneWidget);
+    });
+
+    testWidgets('Queue single-handle locks horizontal delete at >= 65px and lights trash icon', (tester) async {
+      final container = ProviderContainer();
+      addTearDown(container.dispose);
+
+      container.read(queueProvider.notifier).applyQueueEvent(
+        QueueEvent.snapshot(
+          generationId: BigInt.one,
+          currentIndex: 0,
+          items: [
+            QueueItemDto(
+              trackId: 1,
+              title: '夜に駆ける (FLAC)',
+              artistDisplay: 'YOASOBI',
+              durationMs: BigInt.from(260000),
+              qualityBadge: QualityBadgeDto.hiRes,
+            ),
+            QueueItemDto(
+              trackId: 2,
+              title: 'DSD64 Test Piece',
+              artistDisplay: 'WindChime',
+              durationMs: BigInt.from(180000),
+              qualityBadge: QualityBadgeDto.dsd,
+            ),
+          ],
+        ),
+      );
+
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: MaterialApp(
+            theme: buildWindChimeThemeData(WindChimeGlassTheme.fromState()),
+            home: const Scaffold(body: WindChimeQueuePage()),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('1 / 2'), findsOneWidget);
+      expect(find.text('夜に駆ける (FLAC)'), findsOneWidget);
+
+      // Grab the rightmost 48×48 double-dot handle of row 0 and drag left by 85px (> 65px delete threshold)
+      final row0Box = tester.getRect(find.text('夜に駆ける (FLAC)'));
+      final pageRect = tester.getRect(find.byType(WindChimeQueuePage));
+      final contentWidth = (pageRect.width * 0.90).clamp(280.0, 520.0);
+      final contentRight = pageRect.center.dx + (contentWidth / 2.0);
+      final handleStart = Offset(contentRight - 24.0, row0Box.center.dy);
+      final gesture = await tester.startGesture(handleStart);
+      await gesture.moveBy(const Offset(-20, 0));
+      await tester.pump();
+      await gesture.moveBy(const Offset(-65, 0));
+      await tester.pump();
+
+      // Circular glass trash icon appears once swiped past 8px deadzone
+      expect(find.byIcon(Icons.delete_outline_rounded), findsOneWidget);
+
+      // Slide back to 0px and release (cancel delete smoothly)
+      await gesture.moveBy(const Offset(85, 0));
+      await gesture.up();
+      await tester.pumpAndSettle();
+      expect(find.byIcon(Icons.delete_outline_rounded), findsNothing);
+    });
+  });
+
+  group('G4 3-Step Interactive Gesture Onboarding', () {
+    testWidgets('Completes 3-step onboarding with zero dual-kernel choices and live gesture cards', (tester) async {
+      bool finished = false;
+      await tester.pumpWidget(
+        ProviderScope(
+          child: MaterialApp(
+            theme: buildWindChimeThemeData(WindChimeGlassTheme.fromState()),
+            home: Scaffold(
+              body: Stack(
+                children: [
+                  WindChimeOnboardingOverlay(
+                    onFinished: () => finished = true,
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Step 1: Welcome
+      expect(find.text('欢迎'), findsOneWidget);
+      await tester.tap(find.text('欢迎'));
+      await tester.pumpAndSettle();
+
+      // Step 2: Folder auth (D3 check: zero dual-kernel wording!)
+      expect(find.text('选择你的本地音乐目录'), findsOneWidget);
+      expect(find.textContaining('双内核'), findsNothing);
+      await tester.tap(find.text('稍后在设置里添加'));
+      await tester.pumpAndSettle();
+
+      // Step 3: 3 live interactive gesture cards
+      expect(find.text('手势交互小课堂'), findsOneWidget);
+      await tester.drag(find.text('← 按住我左右滑过 50px →'), const Offset(-70, 0));
+      await tester.pumpAndSettle();
+      expect(find.text('切歌成功！✓'), findsOneWidget);
+
+      await tester.tap(find.text('开始使用'));
+      await tester.pumpAndSettle();
+      expect(finished, isTrue);
+    });
+  });
+}

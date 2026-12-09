@@ -42,6 +42,7 @@ enum ActiveModalKind {
   confirmDialog,
   libraryMenu,
   tabEditor,
+  onboarding,
 }
 
 /// Drill-down level inside Page 2 Library (artist/album/genre/playlist/folder stack).
@@ -118,7 +119,8 @@ class ShellNavigationState {
     if (activeModal == ActiveModalKind.sleepTimer ||
         activeModal == ActiveModalKind.colorPicker ||
         activeModal == ActiveModalKind.confirmDialog ||
-        activeModal == ActiveModalKind.tabEditor) {
+        activeModal == ActiveModalKind.tabEditor ||
+        activeModal == ActiveModalKind.onboarding) {
       return TaskbarMode.hidden;
     }
     if (activePage == ShellPageIndex.settings &&
@@ -339,7 +341,8 @@ class ShellNavigationNotifier extends Notifier<ShellNavigationState> {
         state.activeModal == ActiveModalKind.sleepTimer ||
         state.activeModal == ActiveModalKind.trackDetail ||
         state.activeModal == ActiveModalKind.tabEditor ||
-        state.activeModal == ActiveModalKind.libraryMenu) {
+        state.activeModal == ActiveModalKind.libraryMenu ||
+        state.activeModal == ActiveModalKind.onboarding) {
       closeModal();
       return true;
     }

@@ -15,6 +15,7 @@ import 'package:windchime/app/widgets/windchime_toast.dart';
 import 'package:windchime/features/library/library_page.dart';
 import 'package:windchime/features/library/tab_editor_modal.dart';
 import 'package:windchime/features/library/track_detail_modal.dart';
+import 'package:windchime/features/onboarding/onboarding_overlay.dart';
 import 'package:windchime/features/player/player_page.dart';
 import 'package:windchime/features/player/sleep_timer_modal.dart';
 import 'package:windchime/features/queue/queue_page.dart';
@@ -47,7 +48,9 @@ class _WindChimeMainShellPageState
   @override
   void initState() {
     super.initState();
-    _pageController = PageController(initialPage: ShellPageIndex.player);
+    final initial = ref.read(shellNavigationProvider).activePage;
+    _lastAnimatedPage = initial;
+    _pageController = PageController(initialPage: initial);
     if (widget.autoStartEngine) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) {
@@ -161,6 +164,11 @@ class _WindChimeMainShellPageState
               if (nav.activeModal == ActiveModalKind.confirmDialog &&
                   nav.confirmDialog != null)
                 WindChimeConfirmDialogModal(payload: nav.confirmDialog!),
+              if (nav.activeModal == ActiveModalKind.onboarding)
+                WindChimeOnboardingOverlay(
+                  onFinished: () =>
+                      ref.read(shellNavigationProvider.notifier).closeModal(),
+                ),
 
               // Layer 5: Cat-Fox Floating Liquid Glass Toast Overlay
               WindChimeToastOverlay(

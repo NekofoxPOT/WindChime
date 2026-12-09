@@ -642,6 +642,7 @@ class UiPrefsNotifier extends Notifier<UiPrefsState> {
     bool highlight = state.buttonHighlightEnabled;
     List<LibraryTabEntry> tabs = state.tabs;
     AudioBackendPreferenceDto backend = state.audioBackendPref;
+    bool onboardingDone = false;
 
     for (final entry in entries) {
       switch (entry.key) {
@@ -666,6 +667,9 @@ class UiPrefsNotifier extends Notifier<UiPrefsState> {
         case 'audio.backend_pref':
           backend = _parseBackendPref(entry.value);
           break;
+        case 'app.onboarding_done':
+          onboardingDone = entry.value == 'true' || entry.value == '1';
+          break;
       }
     }
 
@@ -675,7 +679,13 @@ class UiPrefsNotifier extends Notifier<UiPrefsState> {
       buttonHighlightEnabled: highlight,
       tabs: tabs,
       audioBackendPref: backend,
+      onboardingDone: onboardingDone,
     );
+  }
+
+  Future<void> markOnboardingDone() async {
+    state = state.copyWith(onboardingDone: true);
+    await _persistSetting('app.onboarding_done', 'true');
   }
 
   Future<void> setAccentColor(Color color) async {
