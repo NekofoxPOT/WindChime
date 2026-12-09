@@ -1,0 +1,1017 @@
+import 'dart:async';
+
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:path_provider/path_provider.dart';
+import 'package:windchime/app/platform/platform_bridge.dart';
+import 'package:windchime/app/theme/windchime_copywriting.dart';
+import 'package:windchime/app/theme/windchime_glass_theme.dart';
+import 'package:windchime/src/rust/api/commands/app.dart' as rust_app;
+import 'package:windchime/src/rust/api/commands/library.dart' as rust_lib;
+import 'package:windchime/src/rust/api/commands/playback.dart' as rust_pb;
+import 'package:windchime/src/rust/api/commands/settings.dart' as rust_set;
+import 'package:windchime/src/rust/api/dto.dart';
+import 'package:windchime/src/rust/api/streams.dart' as rust_streams;
+
+/// All 11 library browsing dimensions (9 legacy + Hi-Res & DSD, doc/03 §3.1).
+enum LibraryTabId {
+  all('all', '所有歌曲'),
+  folders('folders', '文件夹'),
+  externalTracks('external', '外部歌曲'),
+  playlists('playlists', '播放列表'),
+  favorites('favorites', '我的喜欢'),
+  artists('artists', '歌手'),
+  albums('albums', '专辑'),
+  albumArtists('album_artists', '专辑作者'),
+  genres('genres', '流派'),
+  hiRes('hi_res', 'Hi-Res'),
+  dsd('dsd', 'DSD');
+
+  const LibraryTabId(this.key, this.label);
+  final String key;
+  final String label;
+
+  static LibraryTabId? fromKey(String key) {
+    for (final tab in values) {
+      if (tab.key == key) return tab;
+    }
+    return null;
+  }
+}
+
+/// Ordered user-configurable library tab preference entry.
+@immutable
+class LibraryTabEntry {
+  const LibraryTabEntry({required this.id, required this.enabled});
+
+  final LibraryTabId id;
+  final bool enabled;
+
+  LibraryTabEntry copyWith({bool? enabled}) {
+    return LibraryTabEntry(id: id, enabled: enabled ?? this.enabled);
+  }
+}
+
+/// Engine startup status snapshot.
+@immutable
+class EngineBootstrapState {
+  const EngineBootstrapState({
+    this.ready = false,
+    this.error,
+    this.report,
+    this.diagnostics,
+  });
+
+  final bool ready;
+  final String? error;
+  final EngineInitReportDto? report;
+  final AudioDiagnosticsDto? diagnostics;
+
+  EngineBootstrapState copyWith({
+    bool? ready,
+    String? error,
+    EngineInitReportDto? report,
+    AudioDiagnosticsDto? diagnostics,
+  }) {
+    return EngineBootstrapState(
+      ready: ready ?? this.ready,
+      error: error,
+      report: report ?? this.report,
+      diagnostics: diagnostics ?? this.diagnostics,
+    );
+  }
+}
+
+/// Merged real-time playback snapshot driven by Streams 1, 2, 3 with strict
+/// `generation_id` stale-packet filtering (doc/06 B8 & doc/09).
+@immutable
+class PlaybackViewState {
+  const PlaybackViewState({
+    required this.generationId,
+    this.status = PlaybackStatusDto.stopped,
+    this.playMode = PlayModeDto.listLoop,
+    this.isFavorite = false,
+    this.volume = 1.0,
+    this.queueIndex,
+    this.track,
+    this.coverPalette,
+    this.positionMs = 0,
+    this.durationMs = 0,
+    this.isScrubbing = false,
+  });
+
+  factory PlaybackViewState.initial() =>
+      PlaybackViewState(generationId: BigInt.zero);
+
+  final BigInt generationId;
+  final PlaybackStatusDto status;
+  final PlayModeDto playMode;
+  final bool isFavorite;
+  final double volume;
+  final int? queueIndex;
+  final TrackDetailDto? track;
+  final CoverPaletteDto? coverPalette;
+  final int positionMs;
+  final int durationMs;
+  final bool isScrubbing;
+
+  bool get isPlaying => status == PlaybackStatusDto.playing;
+  bool get isLightCover => coverPalette?.isLight ?? false;
+
+  /// Best high-res cover path for Page 1 vinyl & ambient backdrop.
+  String? get activeMediumCoverPath =>
+      coverPalette?.mediumPath.isNotEmpty == true
+      ? coverPalette!.mediumPath
+      : track?.mediumCoverPath ?? track?.thumbCoverPath;
+
+  /// Compact 128px cover path for Mini-bar thumbnail.
+  String? get activeThumbCoverPath => coverPalette?.thumbPath.isNotEmpty == true
+      ? coverPalette!.thumbPath
+      : track?.thumbCoverPath ?? track?.mediumCoverPath;
+
+  List<Color> get dominantColors {
+    final raw = coverPalette?.dominantColorsArgb;
+    if (raw == null || raw.isEmpty) return const [];
+    return raw.map((argb) => Color(argb)).toList(growable: false);
+  }
+
+  PlaybackViewState copyWith({
+    BigInt? generationId,
+    PlaybackStatusDto? status,
+    PlayModeDto? playMode,
+    bool? isFavorite,
+    double? volume,
+    int? queueIndex,
+    bool clearQueueIndex = false,
+    TrackDetailDto? track,
+    bool clearTrack = false,
+    CoverPaletteDto? coverPalette,
+    bool clearCoverPalette = false,
+    int? positionMs,
+    int? durationMs,
+    bool? isScrubbing,
+  }) {
+    return PlaybackViewState(
+      generationId: generationId ?? this.generationId,
+      status: status ?? this.status,
+      playMode: playMode ?? this.playMode,
+      isFavorite: isFavorite ?? this.isFavorite,
+      volume: volume ?? this.volume,
+      queueIndex: clearQueueIndex ? null : (queueIndex ?? this.queueIndex),
+      track: clearTrack ? null : (track ?? this.track),
+      coverPalette: clearCoverPalette
+          ? null
+          : (coverPalette ?? this.coverPalette),
+      positionMs: positionMs ?? this.positionMs,
+      durationMs: durationMs ?? this.durationMs,
+      isScrubbing: isScrubbing ?? this.isScrubbing,
+    );
+  }
+}
+
+/// Active playback queue state driven by Stream 4 (`QueueEvent`) with optimistic mutation support.
+@immutable
+class QueueViewState {
+  const QueueViewState({
+    this.items = const [],
+    this.currentIndex,
+    required this.generationId,
+  });
+
+  factory QueueViewState.initial() => QueueViewState(generationId: BigInt.zero);
+
+  final List<QueueItemDto> items;
+  final int? currentIndex;
+  final BigInt generationId;
+
+  QueueViewState copyWith({
+    List<QueueItemDto>? items,
+    int? currentIndex,
+    bool clearCurrentIndex = false,
+    BigInt? generationId,
+  }) {
+    return QueueViewState(
+      items: items ?? this.items,
+      currentIndex: clearCurrentIndex
+          ? null
+          : (currentIndex ?? this.currentIndex),
+      generationId: generationId ?? this.generationId,
+    );
+  }
+}
+
+/// Sleep timer countdown state driven by Stream 5 (`SleepTimerEvent`).
+@immutable
+class SleepTimerViewState {
+  const SleepTimerViewState({
+    this.active = false,
+    this.remainingSec = 0,
+    this.stopAfterCurrent = false,
+  });
+
+  final bool active;
+  final int remainingSec;
+  final bool stopAfterCurrent;
+}
+
+/// Library scan progress & selective scope invalidation revisions driven by Stream 6.
+@immutable
+class LibrarySyncState {
+  const LibrarySyncState({
+    this.scanning = false,
+    this.activeJobId,
+    this.fullRescan = false,
+    this.scanned = 0,
+    this.total = 0,
+    this.currentFile = '',
+    this.tracksRevision = 0,
+    this.favoritesRevision = 0,
+    this.rootsRevision = 0,
+    this.playlistsRevision = 0,
+  });
+
+  final bool scanning;
+  final BigInt? activeJobId;
+  final bool fullRescan;
+  final int scanned;
+  final int total;
+  final String currentFile;
+  final int tracksRevision;
+  final int favoritesRevision;
+  final int rootsRevision;
+  final int playlistsRevision;
+
+  LibrarySyncState copyWith({
+    bool? scanning,
+    BigInt? activeJobId,
+    bool clearJobId = false,
+    bool? fullRescan,
+    int? scanned,
+    int? total,
+    String? currentFile,
+    int? tracksRevision,
+    int? favoritesRevision,
+    int? rootsRevision,
+    int? playlistsRevision,
+  }) {
+    return LibrarySyncState(
+      scanning: scanning ?? this.scanning,
+      activeJobId: clearJobId ? null : (activeJobId ?? this.activeJobId),
+      fullRescan: fullRescan ?? this.fullRescan,
+      scanned: scanned ?? this.scanned,
+      total: total ?? this.total,
+      currentFile: currentFile ?? this.currentFile,
+      tracksRevision: tracksRevision ?? this.tracksRevision,
+      favoritesRevision: favoritesRevision ?? this.favoritesRevision,
+      rootsRevision: rootsRevision ?? this.rootsRevision,
+      playlistsRevision: playlistsRevision ?? this.playlistsRevision,
+    );
+  }
+}
+
+/// Toast overlay state driven by Stream 7 + local interactions.
+@immutable
+class ToastViewState {
+  const ToastViewState({this.message, this.visible = false, this.seq = 0});
+
+  final String? message;
+  final bool visible;
+  final int seq;
+}
+
+/// Persisted UI preferences backed by SQLite `app_kv`.
+@immutable
+class UiPrefsState {
+  const UiPrefsState({
+    this.accentColor = kWindChimeSakuraPink,
+    this.blurIntensity = 50.0,
+    this.buttonHighlightEnabled = true,
+    this.tabs = defaultTabs,
+    this.audioBackendPref = AudioBackendPreferenceDto.auto,
+    this.onboardingDone = true,
+  });
+
+  static const List<LibraryTabEntry> defaultTabs = [
+    LibraryTabEntry(id: LibraryTabId.all, enabled: true),
+    LibraryTabEntry(id: LibraryTabId.folders, enabled: true),
+    LibraryTabEntry(id: LibraryTabId.favorites, enabled: true),
+    LibraryTabEntry(id: LibraryTabId.artists, enabled: true),
+    LibraryTabEntry(id: LibraryTabId.albums, enabled: true),
+    LibraryTabEntry(id: LibraryTabId.hiRes, enabled: true),
+    LibraryTabEntry(id: LibraryTabId.dsd, enabled: true),
+    LibraryTabEntry(id: LibraryTabId.playlists, enabled: true),
+    LibraryTabEntry(id: LibraryTabId.albumArtists, enabled: true),
+    LibraryTabEntry(id: LibraryTabId.genres, enabled: true),
+    LibraryTabEntry(id: LibraryTabId.externalTracks, enabled: true),
+  ];
+
+  final Color accentColor;
+  final double blurIntensity;
+  final bool buttonHighlightEnabled;
+  final List<LibraryTabEntry> tabs;
+  final AudioBackendPreferenceDto audioBackendPref;
+  final bool onboardingDone;
+
+  List<LibraryTabId> get visibleTabs =>
+      tabs.where((t) => t.enabled).map((t) => t.id).toList(growable: false);
+
+  UiPrefsState copyWith({
+    Color? accentColor,
+    double? blurIntensity,
+    bool? buttonHighlightEnabled,
+    List<LibraryTabEntry>? tabs,
+    AudioBackendPreferenceDto? audioBackendPref,
+    bool? onboardingDone,
+  }) {
+    return UiPrefsState(
+      accentColor: accentColor ?? this.accentColor,
+      blurIntensity: blurIntensity ?? this.blurIntensity,
+      buttonHighlightEnabled:
+          buttonHighlightEnabled ?? this.buttonHighlightEnabled,
+      tabs: tabs ?? this.tabs,
+      audioBackendPref: audioBackendPref ?? this.audioBackendPref,
+      onboardingDone: onboardingDone ?? this.onboardingDone,
+    );
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Riverpod 3 Notifiers & Providers
+// ---------------------------------------------------------------------------
+
+class EngineBootstrapNotifier extends Notifier<EngineBootstrapState> {
+  @override
+  EngineBootstrapState build() => const EngineBootstrapState();
+
+  void setReady(EngineInitReportDto report, AudioDiagnosticsDto? diag) {
+    state = state.copyWith(ready: true, report: report, diagnostics: diag);
+  }
+
+  void setDiagnostics(AudioDiagnosticsDto diag) {
+    state = state.copyWith(diagnostics: diag);
+  }
+
+  void setError(String error) {
+    state = state.copyWith(ready: false, error: error);
+  }
+}
+
+final engineBootstrapProvider =
+    NotifierProvider<EngineBootstrapNotifier, EngineBootstrapState>(
+      EngineBootstrapNotifier.new,
+    );
+
+class PlaybackNotifier extends Notifier<PlaybackViewState> {
+  @override
+  PlaybackViewState build() => PlaybackViewState.initial();
+
+  void applyPlaybackState(PlaybackStateEvent ev) {
+    if (ev.generationId < state.generationId) return;
+    state = state.copyWith(
+      generationId: ev.generationId,
+      status: ev.status,
+      playMode: ev.playMode,
+      isFavorite: ev.isFavorite,
+      volume: ev.volume,
+    );
+  }
+
+  void applyNowPlaying(NowPlayingEvent ev) {
+    if (ev.generationId < state.generationId) return;
+    final dur = ev.track?.durationMs.toInt() ?? 0;
+    state = state.copyWith(
+      generationId: ev.generationId,
+      queueIndex: ev.queueIndex,
+      clearQueueIndex: ev.queueIndex == null,
+      track: ev.track,
+      clearTrack: ev.track == null,
+      coverPalette: ev.coverPalette,
+      clearCoverPalette: ev.coverPalette == null,
+      isFavorite: ev.track?.isFavorite ?? state.isFavorite,
+      durationMs: dur > 0 ? dur : state.durationMs,
+      positionMs: ev.track == null ? 0 : state.positionMs,
+    );
+  }
+
+  void applyPosition(PositionEvent ev) {
+    if (state.isScrubbing) return;
+    if (ev.generationId < state.generationId) return;
+    state = state.copyWith(
+      generationId: ev.generationId,
+      positionMs: ev.positionMs.toInt(),
+      durationMs: ev.durationMs.toInt() > 0
+          ? ev.durationMs.toInt()
+          : state.durationMs,
+    );
+  }
+
+  void setScrubbing(bool scrubbing, {int? previewPositionMs}) {
+    state = state.copyWith(
+      isScrubbing: scrubbing,
+      positionMs: previewPositionMs ?? state.positionMs,
+    );
+  }
+
+  void setFavoriteOptimistic(bool isFav) {
+    state = state.copyWith(isFavorite: isFav);
+  }
+}
+
+final playbackProvider =
+    NotifierProvider<PlaybackNotifier, PlaybackViewState>(PlaybackNotifier.new);
+
+class QueueNotifier extends Notifier<QueueViewState> {
+  @override
+  QueueViewState build() => QueueViewState.initial();
+
+  void applyQueueEvent(QueueEvent ev) {
+    ev.when(
+      snapshot: (items, currentIndex, generationId) {
+        if (generationId < state.generationId) return;
+        state = QueueViewState(
+          items: List<QueueItemDto>.unmodifiable(items),
+          currentIndex: currentIndex,
+          generationId: generationId,
+        );
+      },
+      reordered: (fromIndex, toIndex, currentIndex, generationId) {
+        if (generationId < state.generationId) return;
+        final next = List<QueueItemDto>.of(state.items);
+        if (fromIndex >= 0 &&
+            fromIndex < next.length &&
+            toIndex >= 0 &&
+            toIndex < next.length) {
+          final moved = next.removeAt(fromIndex);
+          next.insert(toIndex, moved);
+        }
+        state = QueueViewState(
+          items: List<QueueItemDto>.unmodifiable(next),
+          currentIndex: currentIndex,
+          generationId: generationId,
+        );
+      },
+      removed: (index, currentIndex, generationId) {
+        if (generationId < state.generationId) return;
+        final next = List<QueueItemDto>.of(state.items);
+        if (index >= 0 && index < next.length) {
+          next.removeAt(index);
+        }
+        state = QueueViewState(
+          items: List<QueueItemDto>.unmodifiable(next),
+          currentIndex: currentIndex,
+          generationId: generationId,
+        );
+      },
+      cleared: (generationId) {
+        if (generationId < state.generationId) return;
+        state = QueueViewState(
+          items: const [],
+          currentIndex: null,
+          generationId: generationId,
+        );
+      },
+    );
+  }
+
+  /// Optimistic local reorder preventing visual flicker while Rust confirms.
+  void reorderOptimistic(int fromIndex, int toIndex) {
+    final next = List<QueueItemDto>.of(state.items);
+    if (fromIndex < 0 ||
+        fromIndex >= next.length ||
+        toIndex < 0 ||
+        toIndex >= next.length) {
+      return;
+    }
+    final item = next.removeAt(fromIndex);
+    next.insert(toIndex, item);
+
+    int? cur = state.currentIndex;
+    if (cur != null) {
+      if (cur == fromIndex) {
+        cur = toIndex;
+      } else if (fromIndex < cur && toIndex >= cur) {
+        cur -= 1;
+      } else if (fromIndex > cur && toIndex <= cur) {
+        cur += 1;
+      }
+    }
+    state = state.copyWith(
+      items: List<QueueItemDto>.unmodifiable(next),
+      currentIndex: cur,
+    );
+  }
+}
+
+final queueProvider = NotifierProvider<QueueNotifier, QueueViewState>(
+  QueueNotifier.new,
+);
+
+class SleepTimerNotifier extends Notifier<SleepTimerViewState> {
+  @override
+  SleepTimerViewState build() => const SleepTimerViewState();
+
+  void applyEvent(SleepTimerEvent ev) {
+    state = SleepTimerViewState(
+      active: ev.active,
+      remainingSec: ev.remainingSec,
+      stopAfterCurrent: ev.stopAfterCurrent,
+    );
+  }
+}
+
+final sleepTimerProvider =
+    NotifierProvider<SleepTimerNotifier, SleepTimerViewState>(
+      SleepTimerNotifier.new,
+    );
+
+class LibrarySyncNotifier extends Notifier<LibrarySyncState> {
+  @override
+  LibrarySyncState build() => const LibrarySyncState();
+
+  void applyEvent(LibraryEvent ev) {
+    ev.when(
+      scanStarted: (jobId, fullRescan) {
+        state = state.copyWith(
+          scanning: true,
+          activeJobId: jobId,
+          fullRescan: fullRescan,
+          scanned: 0,
+          total: 0,
+          currentFile: '',
+        );
+      },
+      scanProgress: (jobId, scanned, total, currentFile) {
+        state = state.copyWith(
+          scanning: true,
+          activeJobId: jobId,
+          scanned: scanned,
+          total: total,
+          currentFile: currentFile,
+        );
+      },
+      scanCompleted: (jobId, added, updated, removed, skipped, durationMs) {
+        state = state.copyWith(
+          scanning: false,
+          clearJobId: true,
+          tracksRevision: state.tracksRevision + 1,
+          playlistsRevision: state.playlistsRevision + 1,
+        );
+      },
+      scanCancelled: (jobId) {
+        state = state.copyWith(scanning: false, clearJobId: true);
+      },
+      libraryUpdated: (changedScopes) {
+        var tracksRev = state.tracksRevision;
+        var favRev = state.favoritesRevision;
+        var rootsRev = state.rootsRevision;
+        var plRev = state.playlistsRevision;
+        for (final scope in changedScopes) {
+          switch (scope) {
+            case LibraryScopeDto.tracks:
+              tracksRev++;
+              break;
+            case LibraryScopeDto.favorites:
+              favRev++;
+              break;
+            case LibraryScopeDto.roots:
+              rootsRev++;
+              break;
+            case LibraryScopeDto.playlists:
+              plRev++;
+              break;
+            case LibraryScopeDto.settings:
+              break;
+          }
+        }
+        state = state.copyWith(
+          tracksRevision: tracksRev,
+          favoritesRevision: favRev,
+          rootsRevision: rootsRev,
+          playlistsRevision: plRev,
+        );
+      },
+    );
+  }
+}
+
+final librarySyncProvider =
+    NotifierProvider<LibrarySyncNotifier, LibrarySyncState>(
+      LibrarySyncNotifier.new,
+    );
+
+class ToastNotifier extends Notifier<ToastViewState> {
+  Timer? _hideTimer;
+
+  @override
+  ToastViewState build() {
+    ref.onDispose(() => _hideTimer?.cancel());
+    return const ToastViewState();
+  }
+
+  void show(
+    String message, {
+    Duration duration = const Duration(milliseconds: 2200),
+  }) {
+    if (message.trim().isEmpty) return;
+    _hideTimer?.cancel();
+    final nextSeq = state.seq + 1;
+    state = ToastViewState(message: message, visible: true, seq: nextSeq);
+    _hideTimer = Timer(duration, () {
+      if (state.seq == nextSeq) {
+        state = ToastViewState(
+          message: state.message,
+          visible: false,
+          seq: nextSeq,
+        );
+      }
+    });
+  }
+}
+
+final toastProvider = NotifierProvider<ToastNotifier, ToastViewState>(
+  ToastNotifier.new,
+);
+
+class UiPrefsNotifier extends Notifier<UiPrefsState> {
+  @override
+  UiPrefsState build() => const UiPrefsState();
+
+  void hydrateFromSettings(List<SettingEntryDto> entries) {
+    Color accent = state.accentColor;
+    double blur = state.blurIntensity;
+    bool highlight = state.buttonHighlightEnabled;
+    List<LibraryTabEntry> tabs = state.tabs;
+    AudioBackendPreferenceDto backend = state.audioBackendPref;
+
+    for (final entry in entries) {
+      switch (entry.key) {
+        case 'ui.active_color':
+        case 'active_color':
+          final parsed = _parseHexColor(entry.value);
+          if (parsed != null) accent = parsed;
+          break;
+        case 'ui.blur_intensity':
+        case 'blur':
+          final parsed = double.tryParse(entry.value);
+          if (parsed != null) blur = parsed.clamp(0.0, 50.0);
+          break;
+        case 'ui.button_highlight':
+        case 'highlight':
+          highlight = entry.value == 'true' || entry.value == '1';
+          break;
+        case 'ui.library_tabs':
+          final parsed = _parseTabsConfig(entry.value);
+          if (parsed != null) tabs = parsed;
+          break;
+        case 'audio.backend_pref':
+          backend = _parseBackendPref(entry.value);
+          break;
+      }
+    }
+
+    state = state.copyWith(
+      accentColor: accent,
+      blurIntensity: blur,
+      buttonHighlightEnabled: highlight,
+      tabs: tabs,
+      audioBackendPref: backend,
+    );
+  }
+
+  Future<void> setAccentColor(Color color) async {
+    state = state.copyWith(accentColor: color);
+    final hex =
+        '#${color.toARGB32().toRadixString(16).padLeft(8, '0').substring(2).toUpperCase()}';
+    await _persistSetting('ui.active_color', hex);
+  }
+
+  Future<void> resetAccentColor() => setAccentColor(kWindChimeSakuraPink);
+
+  void setBlurIntensityPreview(double sigma) {
+    state = state.copyWith(blurIntensity: sigma.clamp(0.0, 50.0));
+  }
+
+  Future<void> commitBlurIntensity(double sigma) async {
+    final clamped = sigma.clamp(0.0, 50.0);
+    state = state.copyWith(blurIntensity: clamped);
+    await _persistSetting('ui.blur_intensity', clamped.toStringAsFixed(0));
+  }
+
+  Future<void> setButtonHighlight(bool enabled) async {
+    state = state.copyWith(buttonHighlightEnabled: enabled);
+    await _persistSetting('ui.button_highlight', enabled ? 'true' : 'false');
+  }
+
+  /// Toggles visibility of a library tab, strictly enforcing >= 1 visible tab (doc/06 B7).
+  Future<bool> toggleLibraryTab(LibraryTabId id, bool enabled) async {
+    if (!enabled) {
+      final enabledCount = state.tabs.where((t) => t.enabled).length;
+      if (enabledCount <= 1) {
+        return false;
+      }
+    }
+    final next = state.tabs
+        .map((t) => t.id == id ? t.copyWith(enabled: enabled) : t)
+        .toList(growable: false);
+    state = state.copyWith(tabs: next);
+    await _persistSetting('ui.library_tabs', _encodeTabsConfig(next));
+    return true;
+  }
+
+  Future<void> reorderLibraryTabs(int oldIndex, int newIndex) async {
+    final next = List<LibraryTabEntry>.of(state.tabs);
+    if (oldIndex < 0 || oldIndex >= next.length) return;
+    var target = newIndex;
+    if (target > oldIndex) target -= 1;
+    target = target.clamp(0, next.length - 1);
+    final item = next.removeAt(oldIndex);
+    next.insert(target, item);
+    state = state.copyWith(tabs: List<LibraryTabEntry>.unmodifiable(next));
+    await _persistSetting('ui.library_tabs', _encodeTabsConfig(next));
+  }
+
+  Future<void> setAudioBackendPreference(AudioBackendPreferenceDto pref) async {
+    state = state.copyWith(audioBackendPref: pref);
+    try {
+      await rust_set.setAudioBackendPreference(backend: pref);
+    } catch (_) {
+      // Ignore if engine not booted yet
+    }
+  }
+
+  Future<void> _persistSetting(String key, String value) async {
+    try {
+      await rust_set.setSetting(key: key, value: value);
+    } catch (_) {
+      // Safe fallback in widget tests without live Rust runtime
+    }
+  }
+
+  Color? _parseHexColor(String raw) {
+    final clean = raw.trim().replaceFirst('#', '');
+    if (clean.length == 6) {
+      final v = int.tryParse('FF$clean', radix: 16);
+      return v != null ? Color(v) : null;
+    }
+    if (clean.length == 8) {
+      final v = int.tryParse(clean, radix: 16);
+      return v != null ? Color(v) : null;
+    }
+    return null;
+  }
+
+  String _encodeTabsConfig(List<LibraryTabEntry> entries) {
+    return entries
+        .map((e) => '${e.id.key}:${e.enabled ? 1 : 0}')
+        .join(',');
+  }
+
+  List<LibraryTabEntry>? _parseTabsConfig(String raw) {
+    if (raw.trim().isEmpty) return null;
+    final seen = <LibraryTabId>{};
+    final result = <LibraryTabEntry>[];
+    for (final part in raw.split(',')) {
+      final pair = part.split(':');
+      final id = LibraryTabId.fromKey(pair[0].trim());
+      if (id == null || !seen.add(id)) continue;
+      final en = pair.length < 2 || pair[1].trim() != '0';
+      result.add(LibraryTabEntry(id: id, enabled: en));
+    }
+    for (final fallback in UiPrefsState.defaultTabs) {
+      if (seen.add(fallback.id)) {
+        result.add(fallback);
+      }
+    }
+    if (result.every((t) => !t.enabled) && result.isNotEmpty) {
+      result[0] = result[0].copyWith(enabled: true);
+    }
+    return List<LibraryTabEntry>.unmodifiable(result);
+  }
+
+  AudioBackendPreferenceDto _parseBackendPref(String raw) {
+    return switch (raw.trim().toLowerCase()) {
+      'aaudio' => AudioBackendPreferenceDto.aAudio,
+      'opensles' => AudioBackendPreferenceDto.openSlEs,
+      'audiotrack' => AudioBackendPreferenceDto.audioTrack,
+      _ => AudioBackendPreferenceDto.auto,
+    };
+  }
+}
+
+final uiPrefsProvider = NotifierProvider<UiPrefsNotifier, UiPrefsState>(
+  UiPrefsNotifier.new,
+);
+
+/// Derived O(1) Liquid Glass theme combining persisted UI prefs + active cover luminance.
+final windChimeGlassThemeProvider = Provider<WindChimeGlassTheme>((ref) {
+  final prefs = ref.watch(uiPrefsProvider);
+  final isLightCover = ref.watch(
+    playbackProvider.select((s) => s.isLightCover),
+  );
+  return WindChimeGlassTheme.fromState(
+    accentColor: prefs.accentColor,
+    isLightCover: isLightCover,
+    blurIntensity: prefs.blurIntensity,
+    buttonHighlightEnabled: prefs.buttonHighlightEnabled,
+  );
+});
+
+/// Lifecycle controller initializing Rust engine, subscribing to all 7 FRB streams,
+/// and bridging discrete playback transitions with Android `WindChimePlaybackService`.
+class WindChimeEngineController {
+  WindChimeEngineController(this._ref);
+
+  final Ref _ref;
+  final List<StreamSubscription<dynamic>> _subs = [];
+  bool _started = false;
+  double _preDuckVolume = 1.0;
+
+  Future<void> start() async {
+    if (_started) return;
+    _started = true;
+
+    WindChimePlatformBridge.instance.attach();
+    _subs.add(
+      WindChimePlatformBridge.instance.mediaCommands.listen(_handleHostCommand),
+    );
+
+    try {
+      final supportDir = await getApplicationSupportDirectory();
+      final dbPath = '${supportDir.path}/windchime.db';
+      final coverCacheDir = '${supportDir.path}/covers';
+
+      final report = await rust_app.initEngine(
+        dbPath: dbPath,
+        coverCacheDir: coverCacheDir,
+      );
+      final settings = await rust_set.getAllSettings();
+      _ref.read(uiPrefsProvider.notifier).hydrateFromSettings(settings);
+
+      AudioDiagnosticsDto? diag;
+      try {
+        diag = await rust_app.getAudioDiagnostics();
+      } catch (_) {
+        diag = null;
+      }
+
+      _subscribeStreams();
+      _ref.read(engineBootstrapProvider.notifier).setReady(report, diag);
+    } catch (err) {
+      _ref.read(engineBootstrapProvider.notifier).setError(err.toString());
+    }
+  }
+
+  void _subscribeStreams() {
+    _subs.add(
+      rust_streams.streamPlaybackState().listen((ev) {
+        final prev = _ref.read(playbackProvider);
+        _ref.read(playbackProvider.notifier).applyPlaybackState(ev);
+        final next = _ref.read(playbackProvider);
+        if (prev.status != next.status || prev.isFavorite != next.isFavorite) {
+          _syncAndroidNotification(
+            reason: next.status == PlaybackStatusDto.stopped ? 'stop' : 'state',
+          );
+        }
+      }),
+    );
+
+    _subs.add(
+      rust_streams.streamNowPlaying().listen((ev) {
+        _ref.read(playbackProvider.notifier).applyNowPlaying(ev);
+        _syncAndroidNotification(reason: 'track');
+        _refreshDiagnostics();
+      }),
+    );
+
+    _subs.add(
+      rust_streams.streamPosition().listen((ev) {
+        // NEVER trigger Android notification update on 200ms position ticks! (doc/06 P1)
+        _ref.read(playbackProvider.notifier).applyPosition(ev);
+      }),
+    );
+
+    _subs.add(
+      rust_streams.streamQueue().listen((ev) {
+        _ref.read(queueProvider.notifier).applyQueueEvent(ev);
+      }),
+    );
+
+    _subs.add(
+      rust_streams.streamSleepTimer().listen((ev) {
+        _ref.read(sleepTimerProvider.notifier).applyEvent(ev);
+      }),
+    );
+
+    _subs.add(
+      rust_streams.streamLibraryEvents().listen((ev) {
+        _ref.read(librarySyncProvider.notifier).applyEvent(ev);
+      }),
+    );
+
+    _subs.add(
+      rust_streams.streamToast().listen((ev) {
+        _ref.read(toastProvider.notifier).show(WindChimeCopy.messageForToast(ev));
+      }),
+    );
+  }
+
+  Future<void> _refreshDiagnostics() async {
+    try {
+      final diag = await rust_app.getAudioDiagnostics();
+      _ref.read(engineBootstrapProvider.notifier).setDiagnostics(diag);
+    } catch (_) {
+      // Ignore transient query errors
+    }
+  }
+
+  Future<void> seekAndSync(int positionMs) async {
+    final clamped = positionMs < 0 ? 0 : positionMs;
+    _ref
+        .read(playbackProvider.notifier)
+        .setScrubbing(false, previewPositionMs: clamped);
+    await rust_pb.seekTo(positionMs: BigInt.from(clamped));
+    await _syncAndroidNotification(reason: 'seek');
+  }
+
+  Future<void> toggleCurrentFavorite() async {
+    final track = _ref.read(playbackProvider).track;
+    if (track == null) return;
+    final nextFav = await rust_lib.toggleFavorite(trackId: track.id);
+    _ref.read(playbackProvider.notifier).setFavoriteOptimistic(nextFav);
+    if (nextFav) {
+      _ref.read(toastProvider.notifier).show(WindChimeCopy.toastLikeAdded);
+    }
+    await _syncAndroidNotification(reason: 'favorite');
+  }
+
+  Future<void> _syncAndroidNotification({required String reason}) async {
+    final pb = _ref.read(playbackProvider);
+    final track = pb.track;
+    if (track == null && reason != 'stop') return;
+    await WindChimePlatformBridge.instance.syncMediaState(
+      trackId: track?.id.toInt() ?? -1,
+      title: track?.title ?? WindChimeCopy.appDisplayTitle,
+      artist: track?.artistDisplay ?? '',
+      album: track?.albumName ?? '',
+      coverPath: pb.activeMediumCoverPath ?? '',
+      durationMs: pb.durationMs,
+      positionMs: pb.positionMs,
+      isPlaying: pb.isPlaying,
+      isFavorite: pb.isFavorite,
+      reason: reason,
+    );
+  }
+
+  Future<void> _handleHostCommand(MediaHostCommand cmd) async {
+    try {
+      switch (cmd.command) {
+        case 'play':
+          await rust_pb.play();
+          break;
+        case 'pause':
+          await rust_pb.pause();
+          break;
+        case 'next':
+          await rust_pb.nextTrack();
+          break;
+        case 'prev':
+          await rust_pb.prevTrack();
+          break;
+        case 'stop':
+          await rust_pb.stop();
+          break;
+        case 'seek':
+          if (cmd.positionMs != null) {
+            await seekAndSync(cmd.positionMs!);
+          }
+          break;
+        case 'toggle_favorite':
+          await toggleCurrentFavorite();
+          break;
+        case 'duck':
+          _preDuckVolume = _ref.read(playbackProvider).volume;
+          final duckVol = (cmd.volume ?? 0.3).clamp(0.0, 1.0);
+          await rust_pb.setVolume(volume: (_preDuckVolume * duckVol).clamp(0.0, 1.0));
+          break;
+        case 'unduck':
+          await rust_pb.setVolume(volume: _preDuckVolume.clamp(0.0, 1.0));
+          break;
+      }
+    } catch (e) {
+      debugPrint('WindChime host command ${cmd.command} failed: $e');
+    }
+  }
+
+  void dispose() {
+    for (final sub in _subs) {
+      sub.cancel();
+    }
+    _subs.clear();
+  }
+}
+
+final engineControllerProvider = Provider<WindChimeEngineController>((ref) {
+  final controller = WindChimeEngineController(ref);
+  ref.onDispose(controller.dispose);
+  return controller;
+});

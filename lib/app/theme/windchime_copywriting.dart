@@ -1,0 +1,59 @@
+import 'package:windchime/src/rust/api/dto.dart';
+
+/// WindChime (铃音) Cat-Fox Humanities Copywriting Dictionary (doc/01 §3.2).
+///
+/// All 13 classic kaomoji expressions + iconic 4-line ASCII cat preserved verbatim.
+abstract final class WindChimeCopy {
+  static const String appNameCn = '铃音';
+  static const String appNameEn = 'WindChime';
+  static const String appDisplayTitle = '铃音 · WindChime';
+
+  // 13 classic cat-fox copy lines (doc/01 §3.2)
+  static const String toastLikeAdded = '(*´∀`)~♥';
+  static const String toastWrapToStart = '回到开头啦！_(:3 ⌒ﾞ)_';
+  static const String toastWrapToEnd = '重新回到末尾啦！(ゝ∀･)';
+  static const String toastListFinished = '最后一首播放完了哦！ξ( ✿＞◡❛)';
+  static const String toastTrackFailed = '歌曲加载失败了 (੭ ᐕ)੭？ 1s后切换下一首.';
+  static const String toastCircuitBreaker = '怎么失败这么多次 ΩДΩ 罢工了！';
+  static const String toastSleepPaused = '计时器暂停了音乐 ╮(′～‵〞)╭';
+  static const String toastSleepStopAfterCurrent = '这首播完就休息啦 ╮(′～‵〞)╭';
+  static const String toastDsdLoading = '这首歌需要加载一下，请耐心等待^v^.';
+  static const String toastScanDone = '扫描完成！';
+  static const String toastDstUnsupported = '暂不支持压缩格式 DST，已自动跳过 (੭ ᐕ)੭';
+  static const String toastMigrationDone = '旧版数据已完整迁移过来啦！';
+
+  static const String menuAboutEasterEgg = 'ヽ(=^･ω･^=)丿';
+  static const String menuCommunity = '加入唠嗑组织';
+  static const String pageAboutSlogan = '一个播放器，没什么好说的。';
+  static const String pageMorePlaceholder = '还没想好设置什么';
+
+  /// Signature 4-line ASCII cat for About & Easter Egg screen (monospace aligned).
+  static const String asciiCat =
+      '╱|、\n'
+      '(˚ˎ 。7\n'
+      '  |、˜〵\n'
+      '  じしˍ,)ノ';
+
+  /// Maps structured Rust [ToastCodeDto] into WindChime cat-fox copy.
+  static String messageForToast(ToastEvent event) {
+    final base = switch (event.code) {
+      ToastCodeDto.circuitBreakerTripped => toastCircuitBreaker,
+      ToastCodeDto.trackLoadFailedSkipping => toastTrackFailed,
+      ToastCodeDto.wrappedToStart => toastWrapToStart,
+      ToastCodeDto.wrappedToEnd => toastWrapToEnd,
+      ToastCodeDto.listPlaybackFinished => toastListFinished,
+      ToastCodeDto.sleepTimerPaused => toastSleepPaused,
+      ToastCodeDto.sleepTimerStopAfterCurrent => toastSleepStopAfterCurrent,
+      ToastCodeDto.unsupportedFormatDst => toastDstUnsupported,
+      ToastCodeDto.scanCompleted => toastScanDone,
+      ToastCodeDto.migrationCompleted => toastMigrationDone,
+    };
+    final detail = event.detail?.trim();
+    if (detail != null &&
+        detail.isNotEmpty &&
+        event.code == ToastCodeDto.scanCompleted) {
+      return '$base $detail';
+    }
+    return base;
+  }
+}

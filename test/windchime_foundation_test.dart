@@ -1,0 +1,242 @@
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:windchime/app/state/windchime_state.dart';
+import 'package:windchime/app/theme/windchime_copywriting.dart';
+import 'package:windchime/app/theme/windchime_glass_theme.dart';
+import 'package:windchime/app/theme/windchime_motion.dart';
+import 'package:windchime/app/widgets/capsule_progress_bar.dart';
+import 'package:windchime/app/widgets/glass_container.dart';
+import 'package:windchime/app/widgets/glass_toggle.dart';
+import 'package:windchime/app/widgets/tactile_glass_button.dart';
+import 'package:windchime/src/rust/api/dto.dart';
+
+void main() {
+  group('WindChime Design Tokens & Motion Math', () {
+    test('Theme tokens honor Sakura Pink, light-cover readability, and Material D blur rule', () {
+      final darkGlass = WindChimeGlassTheme.fromState(
+        isLightCover: false,
+        blurIntensity: 50.0,
+      );
+      expect(darkGlass.accentColor, kWindChimeSakuraPink);
+      expect(darkGlass.useSecondaryBackdropBlur, isFalse);
+      expect(darkGlass.foregroundColor.a, greaterThan(0.65));
+
+      final sharpLightGlass = WindChimeGlassTheme.fromState(
+        isLightCover: true,
+        blurIntensity: 10.0,
+      );
+      expect(sharpLightGlass.useSecondaryBackdropBlur, isTrue);
+      // Readability decision: rgba(0, 0, 0, 0.55) on light covers
+      expect(sharpLightGlass.foregroundColor.r, closeTo(0.0, 0.01));
+      expect(sharpLightGlass.foregroundColor.a, closeTo(0.55, 0.01));
+
+      final mid = darkGlass.lerp(sharpLightGlass, 0.5);
+      expect(mid.blurIntensity, closeTo(30.0, 0.01));
+    });
+
+    test('formatDurationMs strictly floors seconds and never renders :60', () {
+      expect(formatDurationMs(0), '0:00');
+      expect(formatDurationMs(59_999), '0:59');
+      expect(formatDurationMs(60_000), '1:00');
+      expect(formatDurationMs(119_950), '1:59');
+      expect(formatDurationMs(3_661_999), '1:01:01');
+    });
+
+    test('formatAudioSpecLines renders PCM Hi-Res and DSD specs accurately', () {
+      final hiRes = formatAudioSpecLines(
+        sampleRateHz: 96000,
+        bitDepth: 24,
+        bitrateBps: 3104000,
+        badge: QualityBadgeDto.hiRes,
+      );
+      expect(hiRes.line1, '96khz');
+      expect(hiRes.line2, '24bit');
+      expect(hiRes.line3, '3104kbps');
+
+      final dsd = formatAudioSpecLines(
+        sampleRateHz: 2822400,
+        bitDepth: 1,
+        bitrateBps: 5644800,
+        badge: QualityBadgeDto.dsd,
+      );
+      expect(dsd.line1, 'DSD64');
+      expect(dsd.line2, '1bit');
+      expect(dsd.line3, '5645kbps');
+    });
+
+    test('computeVinylSnapBack always lands on nearest 360° within <= 1.0s', () {
+      final r1 = WindChimeMotion.computeVinylSnapBack(35.0);
+      expect(r1.snapAngleDeg, 0.0);
+      expect(r1.duration.inMilliseconds, inInclusiveRange(120, 1000));
+
+      final r2 = WindChimeMotion.computeVinylSnapBack(545.0);
+      expect(r2.snapAngleDeg, 720.0);
+      expect(r2.duration.inMilliseconds, inInclusiveRange(120, 1000));
+    });
+
+    test('All cat-fox copy lines and ToastCodeDto mappings stay intact', () {
+      expect(WindChimeCopy.toastLikeAdded, '(*´∀`)~♥');
+      expect(WindChimeCopy.menuAboutEasterEgg, 'ヽ(=^･ω･^=)丿');
+      expect(WindChimeCopy.asciiCat.split('\n').length, 4);
+
+      for (final code in ToastCodeDto.values) {
+        final text = WindChimeCopy.messageForToast(ToastEvent(code: code));
+        expect(text.trim(), isNotEmpty);
+      }
+    });
+  });
+
+  group('Riverpod State Guard Invariants', () {
+    test('PlaybackNotifier drops out-of-order stale generation_id events', () {
+      final container = ProviderContainer();
+      addTearDown(container.dispose);
+
+      final notifier = container.read(playbackProvider.notifier);
+      notifier.applyPlaybackState(
+        PlaybackStateEvent(
+          status: PlaybackStatusDto.playing,
+          playMode: PlayModeDto.shuffle,
+          isFavorite: true,
+          volume: 0.8,
+          generationId: BigInt.from(5),
+        ),
+      );
+      // Stale generation 4 packet must be rejected
+      notifier.applyPlaybackState(
+        PlaybackStateEvent(
+          status: PlaybackStatusDto.paused,
+          playMode: PlayModeDto.sequential,
+          isFavorite: false,
+          volume: 0.2,
+          generationId: BigInt.from(4),
+        ),
+      );
+      notifier.applyPosition(
+        PositionEvent(
+          generationId: BigInt.from(3),
+          positionMs: BigInt.from(9999),
+          durationMs: BigInt.from(120000),
+        ),
+      );
+
+      final state = container.read(playbackProvider);
+      expect(state.generationId, BigInt.from(5));
+      expect(state.status, PlaybackStatusDto.playing);
+      expect(state.isFavorite, isTrue);
+      expect(state.positionMs, 0);
+    });
+
+    test('UiPrefsNotifier refuses to disable the final remaining visible tab (B7 fix)', () async {
+      final container = ProviderContainer();
+      addTearDown(container.dispose);
+
+      final notifier = container.read(uiPrefsProvider.notifier);
+      final allTabs = container.read(uiPrefsProvider).tabs;
+      // Disable all but the first tab
+      for (var i = 1; i < allTabs.length; i++) {
+        final ok = await notifier.toggleLibraryTab(allTabs[i].id, false);
+        expect(ok, isTrue);
+      }
+      expect(container.read(uiPrefsProvider).visibleTabs.length, 1);
+
+      // Disabling the last remaining tab MUST be blocked
+      final blocked = await notifier.toggleLibraryTab(allTabs.first.id, false);
+      expect(blocked, isFalse);
+      expect(container.read(uiPrefsProvider).visibleTabs.length, 1);
+    });
+  });
+
+  group('Liquid Glass Native Optical Widgets', () {
+    testWidgets('All 4 glass materials render cleanly with Material D BackdropFilter switch', (tester) async {
+      Widget buildHarness(double blur) {
+        final glass = WindChimeGlassTheme.fromState(
+          isLightCover: blur <= 10.0,
+          blurIntensity: blur,
+        );
+        return MaterialApp(
+          theme: buildWindChimeThemeData(glass),
+          home: Scaffold(
+            body: Column(
+              children: const [
+                WindChimeGlassContainer(
+                  material: WindChimeGlassMaterial.standard,
+                  child: Text('Material A'),
+                ),
+                WindChimeGlassContainer(
+                  material: WindChimeGlassMaterial.borderlessGlow,
+                  child: Text('Material A Borderless'),
+                ),
+                WindChimeGlassContainer(
+                  material: WindChimeGlassMaterial.lens,
+                  child: Text('Material B Lens'),
+                ),
+                WindChimeGlassContainer(
+                  material: WindChimeGlassMaterial.recessed,
+                  child: Text('Material C Recessed'),
+                ),
+              ],
+            ),
+          ),
+        );
+      }
+
+      // High background blur (> 10): zero local BackdropFilters
+      await tester.pumpWidget(buildHarness(50.0));
+      expect(find.byType(BackdropFilter), findsNothing);
+
+      // Sharp cover (<= 10): after AnimatedTheme settles, secondary BackdropFilters activate
+      await tester.pumpWidget(buildHarness(8.0));
+      await tester.pumpAndSettle();
+      expect(find.byType(BackdropFilter), findsNWidgets(3));
+    });
+
+    testWidgets('Double-capsule progress bar, toggle, and tactile button handle interaction', (tester) async {
+      int? committedSeek;
+      bool toggled = false;
+      bool tapped = false;
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildWindChimeThemeData(WindChimeGlassTheme.fromState()),
+          home: Scaffold(
+            body: Column(
+              children: [
+                SizedBox(
+                  width: 300,
+                  child: WindChimeCapsuleProgressBar(
+                    positionMs: 120, // 0.1% extreme low progress check
+                    durationMs: 120000,
+                    onSeekCommit: (ms) => committedSeek = ms,
+                  ),
+                ),
+                WindChimeGlassToggle(
+                  value: toggled,
+                  onChanged: (v) => toggled = v,
+                ),
+                WindChimeTactileButton(
+                  onTap: () => tapped = true,
+                  builder: (_, fg, _) => Text('Play', style: TextStyle(color: fg)),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+
+      expect(find.text('0:00'), findsOneWidget);
+      expect(find.text('2:00'), findsOneWidget);
+
+      await tester.tap(find.byType(WindChimeCapsuleProgressBar));
+      await tester.pumpAndSettle();
+      expect(committedSeek, isNotNull);
+      expect(committedSeek!, inInclusiveRange(45000, 75000));
+
+      await tester.tap(find.byType(WindChimeGlassToggle));
+      expect(toggled, isTrue);
+
+      await tester.tap(find.text('Play'));
+      expect(tapped, isTrue);
+    });
+  });
+}
