@@ -1,5 +1,5 @@
 //! Lock-free three-stage audio engine, Symphonia + native DSD streaming decoders,
-//! `rtrb` SPSC ring bridge, and platform output sinks (AAudio / cpal / Null)
+//! `rtrb` SPSC ring bridge, and platform output sinks (AAudio / OpenSL ES / cpal / Null)
 //! for WindChime (铃音) (doc/04, doc/08 G1).
 
 pub mod decoder;

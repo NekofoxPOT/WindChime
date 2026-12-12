@@ -2,6 +2,8 @@
 
 #[cfg(target_os = "android")]
 pub mod aaudio;
+#[cfg(target_os = "android")]
+pub mod opensl;
 #[cfg(not(target_os = "android"))]
 pub mod cpal_sink;
 
@@ -12,9 +14,9 @@ use crate::ring::RealtimeConsumer;
 /// Output backend kind exposed for diagnostics and advanced fallback settings (D3 / D11).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AudioBackendKind {
-    /// Android 8.1+ (API 27+) low-latency native output; default on API 31 mainline.
+    /// Android 8.1+ (API 26+) native low-latency output; loaded dynamically at runtime.
     AAudio,
-    /// Reserved fallback seam for future Android 7 (API 24) compatibility branch.
+    /// Android 7.0 (API 24) fallback output through OpenSL ES 1.0.1.
     OpenSlEs,
     /// Reserved Java/JNI fallback seam for compatibility devices.
     AudioTrack,
@@ -83,7 +85,14 @@ pub fn open_platform_stream(
 ) -> Result<Box<dyn RealtimeOutputStream>, AudioSinkError> {
     #[cfg(target_os = "android")]
     {
-        let stream = aaudio::AAudioOutputStream::open(requested_sample_rate_hz, consumer)?;
+        // Android 8.1+ (API 26) ships libaaudio.so; Android 7.0 only has OpenSL ES.
+        // `is_available()` resolves the AAudio symbols through dlopen, so the produced
+        // `.so` does not statically depend on a library missing on API 24.
+        if aaudio::AAudioOutputStream::is_available() {
+            let stream = aaudio::AAudioOutputStream::open(requested_sample_rate_hz, consumer)?;
+            return Ok(Box::new(stream));
+        }
+        let stream = opensl::OpenSlEsOutputStream::open(requested_sample_rate_hz, consumer)?;
         Ok(Box::new(stream))
     }
     #[cfg(not(target_os = "android"))]

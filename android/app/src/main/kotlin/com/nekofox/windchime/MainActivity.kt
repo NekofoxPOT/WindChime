@@ -45,6 +45,9 @@ class MainActivity : FlutterActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // 启动即创建应用专属外部目录（<sdcard>/Android/data/<pkg>/files），
+        // 供 Rust OpenSL ES 后端把自检日志写入其中（Android 7 无需 WRITE 权限）。
+        getExternalFilesDir(null)
         audioManager = getSystemService(AudioManager::class.java)
         // True full-bleed edge-to-edge so ambient blurred cover fills behind status/nav bars
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {

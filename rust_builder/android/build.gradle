@@ -45,7 +45,8 @@ android {
     }
 
     defaultConfig {
-        minSdkVersion 31
+        // android-nougat 支线：与 app 的 minSdk 对齐到 Android 7.0 (API 24)
+        minSdkVersion 24
     }
 }
 
