@@ -10,7 +10,7 @@ import 'package:windchime/app/theme/windchime_l10n.dart';
 import 'package:windchime/app/theme/windchime_motion.dart';
 import 'package:windchime/app/widgets/ambient_cover_backdrop.dart';
 import 'package:windchime/app/widgets/capsule_progress_bar.dart';
-import 'package:windchime/app/widgets/feather_mask.dart';
+import 'package:windchime/app/widgets/frosted_backdrop_host.dart';
 import 'package:windchime/app/widgets/glass_container.dart';
 import 'package:windchime/app/widgets/glass_scrollbar.dart';
 import 'package:windchime/app/widgets/glass_toggle.dart';
@@ -607,12 +607,13 @@ void main() {
     );
 
     testWidgets(
-      'Settings Level-1 bypasses ShaderMask when secondary backdrop blur is active (blur <= 10)',
+      'Settings Level-1 preserves ShaderMask feathering AND uses viewport frosted fill ONLY when blur <= 10',
       (tester) async {
         tester.view.physicalSize = const Size(412, 915);
         tester.view.devicePixelRatio = 1.0;
         addTearDown(tester.view.reset);
 
+        final backdropKey = GlobalKey();
         Widget buildSettings(double blur) {
           final glass = WindChimeGlassTheme.fromState(
             isLightCover: true,
@@ -621,29 +622,47 @@ void main() {
           return ProviderScope(
             child: MaterialApp(
               theme: buildWindChimeThemeData(glass),
-              home: const Scaffold(body: WindChimeSettingsPage()),
+              home: Scaffold(
+                body: WindChimeFrostedBackdropHost(
+                  coverPath: null,
+                  blurIntensity: blur,
+                  backdropKey: backdropKey,
+                  child: Stack(
+                    key: backdropKey,
+                    fit: StackFit.expand,
+                    children: const [WindChimeSettingsPage()],
+                  ),
+                ),
+              ),
             ),
           );
         }
 
-        // High blur (> 10): vertical feather ShaderMask is active on Level-1 list
+        // High blur (> 10): vertical feather ShaderMask active, ZERO secondary frosted blur on Level-1 cards
         await tester.pumpWidget(buildSettings(50.0));
         await tester.pumpAndSettle();
-        final maskHigh = tester.widget<WindChimeFeatherMask>(
-          find.byType(WindChimeFeatherMask).first,
-        );
-        expect(maskHigh.enabled, isTrue);
+        expect(find.byType(ShaderMask), findsWidgets);
+        expect(find.byType(WindChimeViewportBlurredFill), findsNothing);
+        expect(find.byType(BackdropFilter), findsNothing);
 
-        // Low blur (<= 10): ShaderMask MUST be bypassed so Level-1 BackdropFilters sample the cover!
+        // Low blur (<= 10): vertical feather ShaderMask STILL active AND Level-1 cards use viewport frosted fill!
         await tester.pumpWidget(buildSettings(0.0));
         await tester.pumpAndSettle();
-        final maskLow = tester.widget<WindChimeFeatherMask>(
-          find.byType(WindChimeFeatherMask).first,
-        );
-        expect(maskLow.enabled, isFalse);
-        expect(find.byType(ShaderMask), findsNothing);
-        expect(find.byType(BackdropFilter), findsWidgets);
+        expect(find.byType(ShaderMask), findsWidgets);
+        expect(find.byType(WindChimeViewportBlurredFill), findsWidgets);
       },
     );
+
+    test('Library empty-state copy differentiates Favorites and Playlists from general library', () {
+      const zh = WindChimeL10n(WindChimeLanguage.zh);
+      expect(zh.noFavoritesTitle, isNot(zh.noTracksTitle));
+      expect(zh.noPlaylistsTitle, isNot(zh.noTracksTitle));
+      expect(zh.noFavoritesHint, isNot(zh.noTracksHint));
+      expect(zh.noPlaylistsHint, isNot(zh.noTracksHint));
+
+      const en = WindChimeL10n(WindChimeLanguage.en);
+      expect(en.noFavoritesTitle, isNot(en.noTracksTitle));
+      expect(en.noPlaylistsTitle, isNot(en.noTracksTitle));
+    });
   });
 }

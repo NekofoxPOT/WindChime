@@ -601,8 +601,8 @@ class WindChimePlaybackService : Service() {
 
         val state = PlaybackState.Builder()
             .setActions(actions)
-            .addCustomAction(favoriteAction)
             .addCustomAction(modeAction)
+            .addCustomAction(favoriteAction)
             .setState(stateCode, positionMs, speed, SystemClock.elapsedRealtime())
             .build()
 
@@ -705,9 +705,12 @@ class WindChimePlaybackService : Service() {
             servicePendingIntent(ACTION_CMD_CYCLE_MODE, 5),
         ).build()
 
+        // Compact view displays indices 1, 2, 3 -> [上一首, 播放/暂停, 下一首];
+        // Expanded/lock-screen 5-button row mirrors Player page verbatim:
+        // [0: 播放模式, 1: 上一首, 2: 播放/暂停, 3: 下一首, 4: 喜欢].
         val style = Notification.MediaStyle()
             .setMediaSession(mediaSession.sessionToken)
-            .setShowActionsInCompactView(0, 1, 2)
+            .setShowActionsInCompactView(1, 2, 3)
 
         val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             Notification.Builder(this, CHANNEL_ID)
@@ -729,11 +732,11 @@ class WindChimePlaybackService : Service() {
             .setOngoing(fp.isPlaying)
             .setOnlyAlertOnce(true)
             .setShowWhen(false)
+            .addAction(modeAction)
             .addAction(prevAction)
             .addAction(playPauseAction)
             .addAction(nextAction)
             .addAction(favAction)
-            .addAction(modeAction)
             .setStyle(style)
 
         if (cover != null) {

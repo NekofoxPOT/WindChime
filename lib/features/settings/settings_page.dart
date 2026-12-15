@@ -352,7 +352,6 @@ class _WindChimeSettingsPageState extends ConsumerState<WindChimeSettingsPage> {
     return WindChimeFeatherMask(
       key: const ValueKey<SettingsSubPage>(SettingsSubPage.root),
       preset: WindChimeFeatherPreset.vertical25,
-      enabled: !glass.useSecondaryBackdropBlur,
       child: ListView(
         physics: const BouncingScrollPhysics(
           parent: AlwaysScrollableScrollPhysics(),

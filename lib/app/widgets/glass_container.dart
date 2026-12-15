@@ -2,6 +2,8 @@ import 'dart:ui';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:windchime/app/theme/windchime_glass_theme.dart';
+import 'package:windchime/app/widgets/feather_mask.dart';
+import 'package:windchime/app/widgets/frosted_backdrop_host.dart';
 
 /// Four canonical Liquid Glass optical materials (doc/02 §2.2).
 enum WindChimeGlassMaterial {
@@ -107,16 +109,33 @@ class WindChimeGlassContainer extends StatelessWidget {
     );
 
     if (enableBlur) {
-      body = ClipRRect(
-        borderRadius: borderRadius,
-        child: BackdropFilter(
-          filter: ImageFilter.blur(
-            sigmaX: backdropSigma,
-            sigmaY: backdropSigma,
+      final bakedScope =
+          !forceBackdropBlur &&
+              glass.useSecondaryBackdropBlur &&
+              WindChimeFeatherMask.isInside(context)
+          ? WindChimeFrostedBackdropScope.maybeOf(context)
+          : null;
+      if (bakedScope != null) {
+        body = ClipRRect(
+          borderRadius: borderRadius,
+          child: WindChimeViewportBlurredFill(
+            borderRadius: borderRadius,
+            scope: bakedScope,
+            child: body,
           ),
-          child: body,
-        ),
-      );
+        );
+      } else {
+        body = ClipRRect(
+          borderRadius: borderRadius,
+          child: BackdropFilter(
+            filter: ImageFilter.blur(
+              sigmaX: backdropSigma,
+              sigmaY: backdropSigma,
+            ),
+            child: body,
+          ),
+        );
+      }
     } else {
       body = ClipRRect(borderRadius: borderRadius, child: body);
     }

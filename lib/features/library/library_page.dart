@@ -1250,7 +1250,7 @@ class _LibraryTabCardState extends ConsumerState<_LibraryTabCard>
           listing.playlists.isEmpty &&
           _tracks.isEmpty;
       if (empty) {
-        return _buildEmptyLibraryPrompt(glass, l10n);
+        return _buildEmptyLibraryPrompt(tab, drill, glass, l10n);
       }
       return NotificationListener<ScrollNotification>(
         onNotification: (notification) {
@@ -1343,7 +1343,7 @@ class _LibraryTabCardState extends ConsumerState<_LibraryTabCard>
     }
 
     if (_tracks.isEmpty) {
-      return _buildEmptyLibraryPrompt(glass, l10n);
+      return _buildEmptyLibraryPrompt(tab, drill, glass, l10n);
     }
 
     // Virtualized Flat Track List (`SliverFixedExtentList`, NO per-row glass borders!)
@@ -1404,54 +1404,99 @@ class _LibraryTabCardState extends ConsumerState<_LibraryTabCard>
   }
 
   Widget _buildEmptyLibraryPrompt(
+    LibraryTabId tab,
+    LibraryDrillDown? drill,
     WindChimeGlassTheme glass,
     WindChimeL10n l10n,
   ) {
+    final bool isDrilled =
+        drill != null &&
+        (drill.groupId != null || drill.folderStack.isNotEmpty);
+
+    late final String title;
+    late final String hint;
+    late final bool showAddFolderAction;
+
+    if (tab == LibraryTabId.favorites) {
+      title = l10n.noFavoritesTitle;
+      hint = l10n.noFavoritesHint;
+      showAddFolderAction = false;
+    } else if (tab == LibraryTabId.playlists) {
+      title = isDrilled ? l10n.emptyPlaylistTitle : l10n.noPlaylistsTitle;
+      hint = isDrilled ? l10n.emptyPlaylistHint : l10n.noPlaylistsHint;
+      showAddFolderAction = false;
+    } else if (tab == LibraryTabId.hiRes) {
+      title = l10n.noHiResTitle;
+      hint = l10n.noHiResHint;
+      showAddFolderAction = false;
+    } else if (tab == LibraryTabId.dsd) {
+      title = l10n.noDsdTitle;
+      hint = l10n.noDsdHint;
+      showAddFolderAction = false;
+    } else if (isDrilled) {
+      title = l10n.noTracksTitle;
+      hint = l10n.emptyGroupHint;
+      showAddFolderAction = false;
+    } else {
+      title = l10n.noTracksTitle;
+      hint = l10n.noTracksHint;
+      showAddFolderAction = true;
+    }
+
     return Center(
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Text(
-            l10n.noTracksTitle,
-            style: TextStyle(
-              fontSize: 15,
-              fontWeight: FontWeight.w600,
-              color: glass.foregroundStrongColor,
-            ),
-          ),
-          const SizedBox(height: 10),
-          Text(
-            l10n.noTracksHint,
-            textAlign: TextAlign.center,
-            style: TextStyle(
-              fontSize: 13,
-              height: 1.5,
-              color: glass.foregroundMutedColor,
-            ),
-          ),
-          const SizedBox(height: 18),
-          WindChimeTactileButton(
-            useGlassContainer: true,
-            padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 10),
-            borderRadius: BorderRadius.circular(22),
-            onTap: () {
-              ref
-                  .read(shellNavigationProvider.notifier)
-                  .setPage(ShellPageIndex.settings);
-              ref
-                  .read(shellNavigationProvider.notifier)
-                  .openSettingsSubPage(SettingsSubPage.folderManager);
-            },
-            builder: (_, fg, _) => Text(
-              l10n.goToAddFolders,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 24),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              title,
+              textAlign: TextAlign.center,
               style: TextStyle(
-                fontSize: 13,
-                fontWeight: FontWeight.w700,
-                color: fg,
+                fontSize: 15,
+                fontWeight: FontWeight.w600,
+                color: glass.foregroundStrongColor,
               ),
             ),
-          ),
-        ],
+            const SizedBox(height: 10),
+            Text(
+              hint,
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                fontSize: 13,
+                height: 1.5,
+                color: glass.foregroundMutedColor,
+              ),
+            ),
+            if (showAddFolderAction) ...[
+              const SizedBox(height: 18),
+              WindChimeTactileButton(
+                useGlassContainer: true,
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 20,
+                  vertical: 10,
+                ),
+                borderRadius: BorderRadius.circular(22),
+                onTap: () {
+                  ref
+                      .read(shellNavigationProvider.notifier)
+                      .setPage(ShellPageIndex.settings);
+                  ref
+                      .read(shellNavigationProvider.notifier)
+                      .openSettingsSubPage(SettingsSubPage.folderManager);
+                },
+                builder: (_, fg, _) => Text(
+                  l10n.goToAddFolders,
+                  style: TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w700,
+                    color: fg,
+                  ),
+                ),
+              ),
+            ],
+          ],
+        ),
       ),
     );
   }

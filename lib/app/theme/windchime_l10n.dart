@@ -114,6 +114,28 @@ class WindChimeL10n {
   String get noTracksHint => isEn
       ? 'Add a local music folder in Settings\nand run a library scan first'
       : '请先在设置页添加本地音乐文件夹\n并进行一次数据库扫描';
+  String get noFavoritesTitle => isEn ? 'No Favorite Songs Yet' : '还没有喜欢的歌曲';
+  String get noFavoritesHint => isEn
+      ? 'Tap the heart on the Player page\nand your favorites will appear here ~'
+      : '在播放页点亮小心心，\n喜欢的歌曲就会出现在这里 ~';
+  String get noPlaylistsTitle => isEn ? 'No Playlists Yet' : '暂无播放列表';
+  String get noPlaylistsHint => isEn
+      ? '.m3u / .m3u8 playlists in your music folders\nwill appear here after scanning ~'
+      : '曲库目录下的 .m3u / .m3u8 播放列表\n扫描后会自动出现在这里 ~';
+  String get emptyPlaylistTitle => isEn ? 'Playlist Is Empty' : '播放列表为空';
+  String get emptyPlaylistHint => isEn
+      ? 'No playable tracks found in this playlist'
+      : '该播放列表里还没有可播放的歌曲';
+  String get noHiResTitle => isEn ? 'No Hi-Res Tracks Yet' : '暂无 Hi-Res 歌曲';
+  String get noHiResHint => isEn
+      ? 'Audio tracks above 48kHz or 24-bit\nwill be grouped here automatically'
+      : '曲库中采样率 > 48kHz 或 24bit 及以上的\n高解析歌曲会自动归类到这里';
+  String get noDsdTitle => isEn ? 'No DSD Tracks Yet' : '暂无 DSD 歌曲';
+  String get noDsdHint => isEn
+      ? 'Native .dsf / .dff DSD tracks\nwill be grouped here automatically'
+      : '曲库中的 .dsf / .dff 格式 DSD 歌曲\n会自动归类到这里';
+  String get emptyGroupHint =>
+      isEn ? 'There are no songs in this folder or group' : '当前目录或分组里还没有歌曲';
   String get goToAddFolders => isEn ? 'Manage Music Folders' : '前往添加音乐文件夹';
   String libraryLoadFailed(String err) =>
       isEn ? 'Failed to load library: $err' : '曲库加载失败：$err';

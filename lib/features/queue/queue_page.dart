@@ -81,7 +81,7 @@ class _WindChimeQueuePageState extends ConsumerState<WindChimeQueuePage>
     }
     if (!_scrollController.hasClients) return;
     final viewport = _scrollController.position.viewportDimension;
-    final target = ((idx * _rowExtent) + 12.0 - (viewport * 0.40)).clamp(
+    final target = ((idx * _rowExtent) + 38.0 - (viewport * 0.40)).clamp(
       0.0,
       _scrollController.position.maxScrollExtent,
     );
@@ -182,10 +182,14 @@ class _WindChimeQueuePageState extends ConsumerState<WindChimeQueuePage>
       padding: EdgeInsets.only(top: media.padding.top + 10),
       child: Stack(
         children: [
-          // Full-width scroll viewport below the 50px top counter bar with clean breathing gap
-          // and vertical edge feathering so scrolled items never touch the header!
+          // Scroll viewport aligned to original `slide.css:5` (`top: 25` = vertical midline of
+          // the 50px header bar, `bottom: media.padding.bottom + 14` = lower rim of the Taskbar):
+          // scrolled rows glide underneath the frosted header/taskbar and dissolve smoothly over
+          // the 25px `WindChimeFeatherMask` edge at ALL blur levels (`0..50px`) without breaking
+          // secondary frosted glass (`WindChimeViewportBlurredFill`)!
           Positioned.fill(
-            top: 58,
+            top: 25,
+            bottom: media.padding.bottom + 14,
             child: total == 0
                 ? Center(
                     child: Text(
@@ -199,14 +203,13 @@ class _WindChimeQueuePageState extends ConsumerState<WindChimeQueuePage>
                 : WindChimeGlassScrollbar(
                     controller: _scrollController,
                     rightInset: ((sideMargin - 12.0) * 0.5).clamp(2.5, 6.0),
-                    topInset: 14,
-                    bottomInset: media.padding.bottom + 145,
+                    topInset: 38,
+                    bottomInset: 118,
                     thumbWidth: 12.0,
                     hitWidth: (sideMargin - 1.0).clamp(18.0, 26.0),
                     minThumbHeight: 50,
                     child: WindChimeFeatherMask(
                       preset: WindChimeFeatherPreset.vertical25,
-                      enabled: !glass.useSecondaryBackdropBlur,
                       child: CustomScrollView(
                         controller: _scrollController,
                         physics: _reordering
@@ -216,9 +219,9 @@ class _WindChimeQueuePageState extends ConsumerState<WindChimeQueuePage>
                               ),
                         slivers: [
                           SliverPadding(
-                            padding: EdgeInsets.only(
-                              top: 12,
-                              bottom: media.padding.bottom + 145,
+                            padding: const EdgeInsets.only(
+                              top: 38,
+                              bottom: 132,
                             ),
                             sliver: SliverFixedExtentList(
                               itemExtent: _rowExtent,

@@ -4,7 +4,7 @@ description: WindChime（铃音）Rust + 纯原生 Flutter 重构项目持久记
 
 # AGENTS.md — WindChime（铃音）项目记忆点与工作台
 
-> **最后更新**：2026-12-15（已完成 **W26**：修复睡眠定时「播完最后一首歌后停止」失效与未持久化 Bug（SQLite `sleep.stop_after_current` 持久化 + 实时联动当前计时 + 环形缓冲排空不截尾音 + 倒计时归零后手动切歌取消计时 + 6 档快捷时长 `10/30/60/120/180/360min` + 取消/开始按钮左右对调）、更新主题色副标题为「修改ui的主题高亮颜色」、根治背景模糊 `0` 时的 `1.12x` 缩放跳变（改用 `TileMode.clamp` 恒定 `1.0x`）、修复低模糊时 `ShaderMask` 截断设置一级页与播放列表/垃圾桶二级毛玻璃问题；包名 `com.nekofox.windchime` / 版本 `Version 0.8.1`）
+> **最后更新**：2026-12-15（已完成 **W27**：实现视口对齐预模糊毛玻璃层 `WindChimeFrostedBackdropHost` / `WindChimeViewportBlurredFill` 令 `ShaderMask` 内部组件在 `blur <= 10` 同时拥有真二级毛玻璃与上下 25px 渐变羽化且 `blur > 10` 自动释放零模糊、对齐原版 `slide.css` 修正播放列表视口上缘（`top: 25` 收入顶栏中线）与下缘（收入底部导航栏内）、定制文件浏览「我的喜欢 / 播放列表 / Hi-Res / DSD / 空子分组」空态文案并移除多余的「前往添加音乐文件夹」按钮、重排 Android 通知栏 5 个控制图标为与播放页一致的「播放模式 - 上一首 - 播放/暂停 - 下一首 - 喜欢」；包名 `com.nekofox.windchime` / 版本 `Version 0.8.1`）
 > **冲突裁决规则**：一切设计规格冲突以 [`doc/08_Rust与Flutter重构实施规划书.md`](doc/08_Rust与Flutter重构实施规划书.md) §9 决策日志（D1–D10）及下方新增拍板决策（D9 修订、D11、D12、D13）为准；视觉、布局与动效细节以 `[Archive] LinMusic/Build_with_Android/app/build/intermediates/assets/debug/mergeDebugAssets/ui/web_ui/glass_ui/` 实码为 1:1 基准。
 
 ---

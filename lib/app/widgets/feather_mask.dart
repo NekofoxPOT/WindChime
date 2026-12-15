@@ -20,9 +20,10 @@ enum WindChimeFeatherPreset {
 
 /// Applies soft optical edge feathering so scrollable text/lists never hard-clip.
 ///
-/// Set [enabled] to `false` when descendants host live `BackdropFilter`s (e.g. secondary
-/// frosted glass at `blur <= 10`) because `ShaderMask` introduces an offscreen `saveLayer`
-/// that would isolate descendant `BackdropFilter`s from sampling the underlying backdrop.
+/// Marks descendants with [_WindChimeInsideFeatherMaskScope] so any inner
+/// [WindChimeGlassContainer] automatically uses viewport-aligned pre-blurred
+/// backdrop painting when `blur <= 10` instead of `BackdropFilter`, preserving
+/// BOTH real frosted glass AND intact `ShaderMask` edge fade-out gradients!
 class WindChimeFeatherMask extends StatelessWidget {
   const WindChimeFeatherMask({
     super.key,
@@ -34,6 +35,14 @@ class WindChimeFeatherMask extends StatelessWidget {
   final WindChimeFeatherPreset preset;
   final Widget child;
   final bool enabled;
+
+  static bool isInside(BuildContext context) {
+    return context
+            .dependOnInheritedWidgetOfExactType<
+              _WindChimeInsideFeatherMaskScope
+            >() !=
+        null;
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -123,7 +132,15 @@ class WindChimeFeatherMask extends StatelessWidget {
             ).createShader(bounds);
         }
       },
-      child: child,
+      child: _WindChimeInsideFeatherMaskScope(child: child),
     );
   }
+}
+
+class _WindChimeInsideFeatherMaskScope extends InheritedWidget {
+  const _WindChimeInsideFeatherMaskScope({required super.child});
+
+  @override
+  bool updateShouldNotify(covariant _WindChimeInsideFeatherMaskScope oldWidget) =>
+      false;
 }

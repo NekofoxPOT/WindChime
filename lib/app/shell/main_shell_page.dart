@@ -11,6 +11,7 @@ import 'package:windchime/app/state/windchime_state.dart';
 import 'package:windchime/app/theme/windchime_glass_theme.dart';
 import 'package:windchime/app/theme/windchime_motion.dart';
 import 'package:windchime/app/widgets/ambient_cover_backdrop.dart';
+import 'package:windchime/app/widgets/frosted_backdrop_host.dart';
 import 'package:windchime/app/widgets/windchime_toast.dart';
 import 'package:windchime/features/library/library_page.dart';
 import 'package:windchime/features/onboarding/onboarding_overlay.dart';
@@ -39,6 +40,7 @@ class WindChimeMainShellPage extends ConsumerStatefulWidget {
 
 class _WindChimeMainShellPageState
     extends ConsumerState<WindChimeMainShellPage> {
+  final GlobalKey _backdropStackKey = GlobalKey();
   late final PageController _pageController;
   int _lastAnimatedPage = ShellPageIndex.player;
 
@@ -117,44 +119,78 @@ class _WindChimeMainShellPageState
         child: Scaffold(
           backgroundColor: const Color(0xFFEAEAEA),
           resizeToAvoidBottomInset: false,
-          body: Stack(
-            fit: StackFit.expand,
-            children: [
-              // Layer 1: Isolated Fullscreen Ambient Blurred Album Cover Canvas
-              const _ShellAmbientBackdropLayer(),
+          body: _ShellFrostedBackdropWrapper(
+            backdropKey: _backdropStackKey,
+            pageController: _pageController,
+            child: Stack(
+              key: _backdropStackKey,
+              fit: StackFit.expand,
+              children: [
+                // Layer 1: Isolated Fullscreen Ambient Blurred Album Cover Canvas
+                const _ShellAmbientBackdropLayer(),
 
-              // Layer 2: 4-Screen Horizontal Space (blocks user swipe, allows jelly overshoot!)
-              // Each screen is strictly clipped (`page.css:24` `.page > * { overflow: hidden }`)
-              // so off-edge animations NEVER bleed into neighboring pages during transitions.
-              PageView(
-                controller: _pageController,
-                physics: const NeverScrollableScrollPhysics(
-                  parent: BouncingScrollPhysics(),
+                // Layer 2: 4-Screen Horizontal Space (blocks user swipe, allows jelly overshoot!)
+                // Each screen is strictly clipped (`page.css:24` `.page > * { overflow: hidden }`)
+                // so off-edge animations NEVER bleed into neighboring pages during transitions.
+                PageView(
+                  controller: _pageController,
+                  physics: const NeverScrollableScrollPhysics(
+                    parent: BouncingScrollPhysics(),
+                  ),
+                  children: const [
+                    ClipRect(child: WindChimeQueuePage()),
+                    ClipRect(child: WindChimePlayerPage()),
+                    ClipRect(child: WindChimeLibraryPage()),
+                    ClipRect(child: WindChimeSettingsPage()),
+                  ],
                 ),
-                children: const [
-                  ClipRect(child: WindChimeQueuePage()),
-                  ClipRect(child: WindChimePlayerPage()),
-                  ClipRect(child: WindChimeLibraryPage()),
-                  ClipRect(child: WindChimeSettingsPage()),
-                ],
-              ),
 
-              // Layer 3: 3-State Floating Liquid Glass Taskbar + Mini Bar + Fullscreen Scrub
-              WindChimeFloatingTaskbar(
-                onSelectPage: (index) => ref
-                    .read(shellNavigationProvider.notifier)
-                    .setPage(index),
-              ),
+                // Layer 3: 3-State Floating Liquid Glass Taskbar + Mini Bar + Fullscreen Scrub
+                WindChimeFloatingTaskbar(
+                  onSelectPage: (index) => ref
+                      .read(shellNavigationProvider.notifier)
+                      .setPage(index),
+                ),
 
-              // Layer 4: Isolated Smooth Entry + Exit Animated Modal Host
-              const _ShellModalHostLayer(),
+                // Layer 4: Isolated Smooth Entry + Exit Animated Modal Host
+                const _ShellModalHostLayer(),
 
-              // Layer 5: Isolated Cat-Fox Floating Liquid Glass Toast Overlay
-              const _ShellToastLayer(),
-            ],
+                // Layer 5: Isolated Cat-Fox Floating Liquid Glass Toast Overlay
+                const _ShellToastLayer(),
+              ],
+            ),
           ),
         ),
       ),
+    );
+  }
+}
+
+class _ShellFrostedBackdropWrapper extends ConsumerWidget {
+  const _ShellFrostedBackdropWrapper({
+    required this.backdropKey,
+    required this.pageController,
+    required this.child,
+  });
+
+  final GlobalKey backdropKey;
+  final PageController pageController;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final coverPath = ref.watch(
+      playbackProvider.select((s) => s.activeMediumCoverPath),
+    );
+    final blurIntensity = ref.watch(
+      uiPrefsProvider.select((s) => s.blurIntensity),
+    );
+    return WindChimeFrostedBackdropHost(
+      coverPath: coverPath,
+      blurIntensity: blurIntensity,
+      backdropKey: backdropKey,
+      extraRepaintListenable: pageController,
+      child: child,
     );
   }
 }
