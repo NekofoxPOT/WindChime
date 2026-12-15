@@ -43,7 +43,8 @@ class WindChimeQueuePage extends ConsumerStatefulWidget {
   ConsumerState<WindChimeQueuePage> createState() => _WindChimeQueuePageState();
 }
 
-class _WindChimeQueuePageState extends ConsumerState<WindChimeQueuePage> {
+class _WindChimeQueuePageState extends ConsumerState<WindChimeQueuePage>
+    with AutomaticKeepAliveClientMixin {
   static const double _rowHeight = 50.0;
   static const double _rowBottomMargin = 12.5;
   static const double _rowExtent = _rowHeight + _rowBottomMargin;
@@ -51,7 +52,19 @@ class _WindChimeQueuePageState extends ConsumerState<WindChimeQueuePage> {
   final ScrollController _scrollController = ScrollController();
   int _lastHandledScrollSeq = 0;
   int? _lastSyncedIndex;
+  bool _hasCompletedInitialSync = false;
   bool _reordering = false;
+
+  @override
+  bool get wantKeepAlive => true;
+
+  @override
+  void initState() {
+    super.initState();
+    _lastHandledScrollSeq = ref
+        .read(shellNavigationProvider)
+        .queueScrollRequestSeq;
+  }
 
   @override
   void dispose() {
@@ -59,7 +72,7 @@ class _WindChimeQueuePageState extends ConsumerState<WindChimeQueuePage> {
     super.dispose();
   }
 
-  void _scrollToCurrentTrack({int? overrideIndex}) {
+  void _scrollToCurrentTrack({int? overrideIndex, required bool animate}) {
     final queue = ref.read(queueProvider);
     final idx = overrideIndex ?? queue.currentIndex;
     if (idx == null || idx < 0 || idx >= queue.totalCount) return;
@@ -72,10 +85,14 @@ class _WindChimeQueuePageState extends ConsumerState<WindChimeQueuePage> {
       0.0,
       _scrollController.position.maxScrollExtent,
     );
+    if (!animate) {
+      _scrollController.jumpTo(target);
+      return;
+    }
     _scrollController.animateTo(
       target,
-      duration: WindChimeMotion.standard,
-      curve: WindChimeMotion.jelly,
+      duration: const Duration(milliseconds: 320),
+      curve: Curves.easeOutCubic,
     );
   }
 
@@ -102,6 +119,7 @@ class _WindChimeQueuePageState extends ConsumerState<WindChimeQueuePage> {
 
   @override
   Widget build(BuildContext context) {
+    super.build(context);
     final queue = ref.watch(queueProvider);
     final l10n = ref.watch(windChimeL10nProvider);
     final scrollSeq = ref.watch(
@@ -116,25 +134,42 @@ class _WindChimeQueuePageState extends ConsumerState<WindChimeQueuePage> {
       double.infinity,
     );
 
+    // Explicit jump from Player Title/Artist pill -> position immediately before/as page enters
+    // so there is ZERO distracting vertical scroll animation during horizontal page slide!
     if (scrollSeq != _lastHandledScrollSeq) {
       _lastHandledScrollSeq = scrollSeq;
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) _scrollToCurrentTrack();
+        if (mounted) _scrollToCurrentTrack(animate: false);
       });
     }
 
-    // Auto-scroll smoothly whenever the playing track index changes (including first mount
-    // when jumping into a large 674/10k/1M playlist from a middle track!)
+    // Sync queue viewport ONLY when the playing track index actually changes:
+    // - On initial mount or while off-screen on another tab: silent `jumpTo` (ZERO weird
+    //   vertical sliding animation when switching back to Queue!).
+    // - While user is actively viewing Queue and switches song: smooth easeOutCubic scroll.
+    // - Switching back to Queue without changing songs keeps user's manual scroll untouched!
     if (queue.currentIndex != _lastSyncedIndex) {
-      final prev = _lastSyncedIndex;
+      final isInitialMount = !_hasCompletedInitialSync;
       _lastSyncedIndex = queue.currentIndex;
-      if (queue.currentIndex != null &&
-          !_reordering &&
-          (prev != null || queue.currentIndex! > 0)) {
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (mounted) _scrollToCurrentTrack(overrideIndex: queue.currentIndex);
-        });
+      if (queue.currentIndex != null) {
+        _hasCompletedInitialSync = true;
+        if (!_reordering && (!isInitialMount || queue.currentIndex! > 0)) {
+          final isViewingQueue =
+              ref.read(shellNavigationProvider).activePage ==
+              ShellPageIndex.queue;
+          final shouldAnimate = !isInitialMount && isViewingQueue;
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (mounted) {
+              _scrollToCurrentTrack(
+                overrideIndex: queue.currentIndex,
+                animate: shouldAnimate,
+              );
+            }
+          });
+        }
       }
+    } else if (!_hasCompletedInitialSync) {
+      _hasCompletedInitialSync = true;
     }
 
     final total = queue.totalCount;
@@ -281,7 +316,7 @@ class _WindChimeQueuePageState extends ConsumerState<WindChimeQueuePage> {
               onTap: total > 0
                   ? () {
                       HapticFeedback.selectionClick();
-                      _scrollToCurrentTrack();
+                      _scrollToCurrentTrack(animate: true);
                     }
                   : null,
               builder: (_, _, _) => Padding(

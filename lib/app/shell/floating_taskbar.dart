@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 import 'dart:ui';
 
 import 'package:flutter/services.dart';
@@ -9,7 +10,6 @@ import 'package:windchime/app/state/windchime_state.dart';
 import 'package:windchime/app/theme/windchime_glass_theme.dart';
 import 'package:windchime/app/theme/windchime_l10n.dart';
 import 'package:windchime/app/theme/windchime_motion.dart';
-import 'package:windchime/app/widgets/ambient_cover_backdrop.dart';
 import 'package:windchime/app/widgets/capsule_progress_bar.dart';
 import 'package:windchime/app/widgets/glass_container.dart';
 import 'package:windchime/app/widgets/tactile_glass_button.dart';
@@ -816,19 +816,20 @@ class _WindChimeFloatingTaskbarState
     required MiniTrackPreviewDto? nextTrack,
     required WindChimeL10n l10n,
   }) {
-    // Freeze active center & neighbors during a live drag or commit slide for zero jump
+    // Freeze active title & neighbors during live drag / commit slide for zero visual jump.
+    // Album cover stays completely stationary on the left (never slides horizontally!).
     final bool useFrozen = _miniDraggingSong || _miniCommitting;
     final String centerTitle = useFrozen
         ? (_frozenCurrentTitle ?? title)
         : (_optimisticTrack != null
               ? _miniLabelForPreview(_optimisticTrack!, l10n)
               : title);
-    final String? centerCover = useFrozen
+    final String? displayCover = _miniDraggingSong
         ? _frozenCurrentCover
         : (_optimisticTrack != null
               ? _optimisticTrack!.thumbCoverPath
               : thumbCoverPath);
-    final Object? centerTrackId = useFrozen
+    final Object? displayTrackId = _miniDraggingSong
         ? _frozenCurrentTrackId
         : (_optimisticTrack != null ? _optimisticTrack!.trackId : trackId);
     final MiniTrackPreviewDto? activePrev = useFrozen
@@ -852,7 +853,7 @@ class _WindChimeFloatingTaskbarState
       ),
       child: Row(
         children: [
-          // Left compound-gesture zone with 3-slot live Prev / Current / Next swipe preview
+          // Left compound-gesture zone: pinned stationary vinyl cover + stacked title-only swipe!
           Expanded(
             child: Listener(
               behavior: HitTestBehavior.opaque,
@@ -860,94 +861,144 @@ class _WindChimeFloatingTaskbarState
               onPointerMove: _onMiniPointerMove,
               onPointerUp: _onMiniPointerUp,
               onPointerCancel: _onMiniPointerCancel,
-              child: LayoutBuilder(
-                builder: (context, constraints) {
-                  final slotW = constraints.maxWidth.isFinite &&
-                          constraints.maxWidth > 0
-                      ? constraints.maxWidth
-                      : 280.0;
-                  _miniSlotWidth = slotW;
-                  final dx = _miniSlideOffset;
-                  final double absDx = dx.abs();
-                  final double previewOpacity =
-                      (0.45 + 0.55 * (absDx / _switchThresholdPx).clamp(0.0, 1.0));
-                  final bool commitReady = absDx >= _switchThresholdPx;
+              child: Padding(
+                padding: const EdgeInsets.only(left: 12.5, right: 6),
+                child: Row(
+                  children: [
+                    // Stationary 25×25 Vinyl Cover — NEVER slides horizontally!
+                    WindChimeVinylDisc(
+                      coverPath: displayCover,
+                      size: 25,
+                      isPlaying: isPlaying,
+                      trackKey: displayTrackId,
+                      active: miniVisible,
+                      restingRadiusFraction: 0.25,
+                      showShadow: false,
+                    ),
+                    const SizedBox(width: 12.5),
 
-                  return ClipRect(
-                    child: Stack(
-                      clipBehavior: Clip.none,
-                      children: [
-                        // Previous Track Preview (swiping right: `dx > 0`) — revealed inside
-                        // `[0 .. dx]` from its leading cover + title start, gliding seamlessly to `x = 0`!
-                        if (dx > 1.0 && activePrev != null)
-                          Positioned(
-                            left: 0,
-                            top: 0,
-                            bottom: 0,
-                            width: dx.clamp(0.0, slotW),
-                            child: ClipRect(
-                              child: OverflowBox(
-                                alignment: Alignment.centerLeft,
-                                minWidth: slotW,
-                                maxWidth: slotW,
-                                child: Transform.translate(
-                                  offset: Offset(
-                                    -(1.0 - (dx / slotW).clamp(0.0, 1.0)) * 20.0,
-                                    0,
-                                  ),
-                                  child: Opacity(
-                                    opacity: previewOpacity,
-                                    child: _buildNeighborPreviewSlot(
-                                      preview: activePrev,
-                                      glass: glass,
-                                      l10n: l10n,
-                                      highlighted: commitReady,
+                    // Stacked ("堆叠式") Title-Only Swipe Area:
+                    // - Swipe Left (dx < 0 -> Next): Current title stays STATIONARY underneath;
+                    //   Next title slides in from the right edge covering it.
+                    // - Swipe Right (dx > 0 -> Prev): Previous title stays STATIONARY underneath;
+                    //   Current title slides rightward off the stack uncovering Previous title!
+                    Expanded(
+                      child: LayoutBuilder(
+                        builder: (context, constraints) {
+                          final slotW =
+                              constraints.maxWidth.isFinite &&
+                                  constraints.maxWidth > 0
+                              ? constraints.maxWidth
+                              : 220.0;
+                          _miniSlotWidth = slotW;
+                          final dx = _miniSlideOffset;
+                          final absDx = dx.abs();
+                          final bool commitReady = absDx >= _switchThresholdPx;
+                          final double neighborOpacity =
+                              (0.50 +
+                                      0.50 *
+                                          (absDx / _switchThresholdPx).clamp(
+                                            0.0,
+                                            1.0,
+                                          ));
+
+                          // Idle state: render single stationary title cleanly
+                          if (absDx <= 0.5) {
+                            return Align(
+                              alignment: Alignment.centerLeft,
+                              child: _buildMiniTitleText(
+                                text: centerTitle,
+                                color: glass.foregroundStrongColor,
+                              ),
+                            );
+                          }
+
+                          // Swipe LEFT (`dx < 0` -> Next): Current stationary on bottom [0..splitX],
+                          // Next slides in on top at `left: splitX`!
+                          if (dx < 0 && activeNext != null) {
+                            final splitX = (slotW + dx).clamp(0.0, slotW);
+                            final progress = (absDx / slotW).clamp(0.0, 1.0);
+                            return ClipRect(
+                              child: Stack(
+                                clipBehavior: Clip.none,
+                                children: [
+                                  // Bottom layer: Current title stays 100% STILL in place
+                                  if (splitX > 0.5)
+                                    _buildStationaryClippedTitle(
+                                      clipWidth: splitX,
+                                      fullWidth: slotW,
+                                      text: centerTitle,
+                                      color: glass.foregroundStrongColor,
+                                      opacity: (1.0 - progress * 0.42).clamp(
+                                        0.58,
+                                        1.0,
+                                      ),
+                                    ),
+                                  // Top layer: Next title glides in from right over Current
+                                  Positioned(
+                                    left: splitX,
+                                    top: 0,
+                                    bottom: 0,
+                                    width: slotW,
+                                    child: Opacity(
+                                      opacity: neighborOpacity,
+                                      child: Align(
+                                        alignment: Alignment.centerLeft,
+                                        child: _buildMiniTitleText(
+                                          text: _miniLabelForPreview(
+                                            activeNext,
+                                            l10n,
+                                          ),
+                                          color: commitReady
+                                              ? glass.accentColor
+                                              : glass.foregroundStrongColor,
+                                        ),
+                                      ),
                                     ),
                                   ),
-                                ),
+                                ],
                               ),
-                            ),
-                          ),
+                            );
+                          }
 
-                        // Center Slot: Active Track (Vinyl Disc + Filename Stem)
-                        Positioned(
-                          left: dx,
-                          top: 0,
-                          bottom: 0,
-                          width: slotW,
-                          child: Opacity(
-                            opacity: (1.0 - (absDx / slotW) * 0.45).clamp(
-                              0.55,
-                              1.0,
-                            ),
-                            child: Padding(
-                              padding: const EdgeInsets.only(
-                                left: 12.5,
-                                right: 4,
-                              ),
-                              child: Row(
+                          // Swipe RIGHT (`dx > 0` -> Prev): Previous stationary on bottom [0..splitX],
+                          // Current slides rightward off the top at `left: splitX`!
+                          if (dx > 0 && activePrev != null) {
+                            final splitX = dx.clamp(0.0, slotW);
+                            final progress = (absDx / slotW).clamp(0.0, 1.0);
+                            return ClipRect(
+                              child: Stack(
+                                clipBehavior: Clip.none,
                                 children: [
-                                  WindChimeVinylDisc(
-                                    coverPath: centerCover,
-                                    size: 25,
-                                    isPlaying: isPlaying,
-                                    trackKey: centerTrackId,
-                                    // Pause Ticker when hidden on Page 1 to save 120fps frames!
-                                    active: miniVisible,
-                                    restingRadiusFraction: 0.25,
-                                    showShadow: false,
-                                  ),
-                                  const SizedBox(width: 12.5),
-                                  Expanded(
-                                    child: Align(
-                                      alignment: Alignment.centerLeft,
-                                      child: Text(
-                                        centerTitle,
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                        style: TextStyle(
-                                          fontSize: 13,
-                                          fontWeight: FontWeight.w600,
+                                  // Bottom layer: Previous title stays 100% STILL in place!
+                                  if (splitX > 0.5)
+                                    _buildStationaryClippedTitle(
+                                      clipWidth: splitX,
+                                      fullWidth: slotW,
+                                      text: _miniLabelForPreview(
+                                        activePrev,
+                                        l10n,
+                                      ),
+                                      color: commitReady
+                                          ? glass.accentColor
+                                          : glass.foregroundStrongColor,
+                                      opacity: neighborOpacity,
+                                    ),
+                                  // Top layer: Current title slides rightward uncovering Previous
+                                  Positioned(
+                                    left: splitX,
+                                    top: 0,
+                                    bottom: 0,
+                                    width: slotW,
+                                    child: Opacity(
+                                      opacity: (1.0 - progress * 0.35).clamp(
+                                        0.65,
+                                        1.0,
+                                      ),
+                                      child: Align(
+                                        alignment: Alignment.centerLeft,
+                                        child: _buildMiniTitleText(
+                                          text: centerTitle,
                                           color: glass.foregroundStrongColor,
                                         ),
                                       ),
@@ -955,31 +1006,27 @@ class _WindChimeFloatingTaskbarState
                                   ),
                                 ],
                               ),
-                            ),
-                          ),
-                        ),
+                            );
+                          }
 
-                        // Next Track Preview (swiping left: `dx < 0`) — glides smoothly from right to `x = 0`!
-                        if (dx < -1.0 && activeNext != null)
-                          Positioned(
-                            left: slotW + dx,
-                            top: 0,
-                            bottom: 0,
-                            width: slotW,
-                            child: Opacity(
-                              opacity: previewOpacity,
-                              child: _buildNeighborPreviewSlot(
-                                preview: activeNext,
-                                glass: glass,
-                                l10n: l10n,
-                                highlighted: commitReady,
+                          // Dead-end rubber-band fallback when no neighbor exists in drag direction
+                          return ClipRect(
+                            child: Transform.translate(
+                              offset: Offset(dx, 0),
+                              child: Align(
+                                alignment: Alignment.centerLeft,
+                                child: _buildMiniTitleText(
+                                  text: centerTitle,
+                                  color: glass.foregroundStrongColor,
+                                ),
                               ),
                             ),
-                          ),
-                      ],
+                          );
+                        },
+                      ),
                     ),
-                  );
-                },
+                  ],
+                ),
               ),
             ),
           ),
@@ -1007,42 +1054,65 @@ class _WindChimeFloatingTaskbarState
     );
   }
 
-  Widget _buildNeighborPreviewSlot({
-    required MiniTrackPreviewDto preview,
-    required WindChimeGlassTheme glass,
-    required WindChimeL10n l10n,
-    required bool highlighted,
+  /// Renders the stationary underlying title strictly inside `[0 .. clipWidth]` with a
+  /// delicate trailing-edge feather (`<= 14px`) right under the sliding top title seam
+  /// so stacked letters never visually collide!
+  Widget _buildStationaryClippedTitle({
+    required double clipWidth,
+    required double fullWidth,
+    required String text,
+    required Color color,
+    required double opacity,
   }) {
-    final Color titleColor = highlighted
-        ? glass.accentColor
-        : glass.foregroundStrongColor;
-    return Padding(
-      padding: const EdgeInsets.only(left: 12.5, right: 8),
-      child: Row(
-        children: [
-          WindChimeCoverImage(
-            coverPath: preview.thumbCoverPath,
-            size: 25,
-            borderRadius: BorderRadius.circular(6.25),
-            cacheDimension: 96,
+    final double fadePx = math.min(
+      14.0,
+      math.min(clipWidth, math.max(0.0, fullWidth - clipWidth)),
+    );
+    Widget clipped = ClipRect(
+      child: Opacity(
+        opacity: opacity,
+        child: OverflowBox(
+          alignment: Alignment.centerLeft,
+          minWidth: fullWidth,
+          maxWidth: fullWidth,
+          child: Align(
+            alignment: Alignment.centerLeft,
+            child: _buildMiniTitleText(text: text, color: color),
           ),
-          const SizedBox(width: 12.5),
-          Expanded(
-            child: Align(
-              alignment: Alignment.centerLeft,
-              child: Text(
-                _miniLabelForPreview(preview, l10n),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  fontSize: 13,
-                  fontWeight: FontWeight.w600,
-                  color: titleColor,
-                ),
-              ),
-            ),
-          ),
-        ],
+        ),
+      ),
+    );
+    if (fadePx > 1.0 && clipWidth > 1.0) {
+      final stop = ((clipWidth - fadePx) / clipWidth).clamp(0.0, 1.0);
+      clipped = ShaderMask(
+        blendMode: BlendMode.dstIn,
+        shaderCallback: (bounds) => LinearGradient(
+          begin: Alignment.centerLeft,
+          end: Alignment.centerRight,
+          colors: const [Colors.white, Colors.white, Colors.transparent],
+          stops: [0.0, stop, 1.0],
+        ).createShader(bounds),
+        child: clipped,
+      );
+    }
+    return Positioned(
+      left: 0,
+      top: 0,
+      bottom: 0,
+      width: clipWidth,
+      child: clipped,
+    );
+  }
+
+  Widget _buildMiniTitleText({required String text, required Color color}) {
+    return Text(
+      text,
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+      style: TextStyle(
+        fontSize: 13,
+        fontWeight: FontWeight.w600,
+        color: color,
       ),
     );
   }
