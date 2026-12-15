@@ -163,10 +163,10 @@ class _WindChimeQueuePageState extends ConsumerState<WindChimeQueuePage> {
                   )
                 : WindChimeGlassScrollbar(
                     controller: _scrollController,
-                    rightInset: ((sideMargin - 13.0) * 0.5).clamp(2.5, 6.0),
+                    rightInset: ((sideMargin - 12.0) * 0.5).clamp(2.5, 6.0),
                     topInset: 14,
                     bottomInset: media.padding.bottom + 145,
-                    thumbWidth: 13.0,
+                    thumbWidth: 12.0,
                     hitWidth: (sideMargin - 1.0).clamp(18.0, 26.0),
                     minThumbHeight: 50,
                     child: WindChimeFeatherMask(

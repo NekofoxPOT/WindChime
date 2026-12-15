@@ -80,6 +80,23 @@ void main() {
       expect(r2.duration.inMilliseconds, inInclusiveRange(120, 1000));
     });
 
+    test('boundedSlideCurve caps pixel overshoot gracefully across short and long tab jumps', () {
+      for (final delta in [1.0, 2.0, 4.0, 7.0]) {
+        final curve = WindChimeMotion.boundedSlideCurve(delta);
+        expect(curve.transform(0.0), closeTo(0.0, 1e-6));
+        expect(curve.transform(1.0), closeTo(1.0, 1e-6));
+        double maxVal = 0.0;
+        for (int i = 1; i < 100; i++) {
+          final v = curve.transform(i / 100.0);
+          if (v > maxVal) maxVal = v;
+        }
+        // Overshoot scaled by page count stays bounded under ~0.04 page widths (~16px on 412px)
+        final overshootPages = (maxVal - 1.0) * delta;
+        expect(overshootPages, greaterThan(0.0));
+        expect(overshootPages, lessThan(0.04));
+      }
+    });
+
     test('All cat-fox copy lines and ToastCodeDto mappings stay intact', () {
       expect(WindChimeCopy.toastLikeAdded, '(*´∀`)~♥');
       expect(WindChimeCopy.menuAboutEasterEgg, 'ヽ(=^･ω･^=)丿');

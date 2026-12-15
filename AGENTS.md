@@ -181,7 +181,8 @@ description: WindChime（铃音）Rust + 纯原生 Flutter 重构项目持久记
 - W23（Version 0.8.1 专项收口）：
   - **全局与 CI**：版本升至 `Version 0.8.1`（`0.8.1+81`）；Rust 引擎新增每 10s 自动持久化播放队列/索引/进度/模式/音量快照并在冷启自动恢复（含 `pending_resume_position_ms` 精确续播）及 `reset_app_data` 一键重置；诊断并修复 `.github/workflows/ci.yml` 因仓库使用 Git SHA-256 对象格式导致 `actions/checkout@v4` 检出失败问题（改用原生 `git init --object-format=sha256`）。
   - **迷你栏 & 播放页**：迷你栏支持 3 槽水平滑动实时预览上一首/下一首封面与文件名（过 50px 阈值触觉与强调色提示，松手 0ms 音频切换 + 无缝滑入）；根治播放页音量条展开后内部二次向左弹动问题。
-  - **播放列表 & 文件浏览页**：`WindChimeGlassScrollbar` 去白圈、加胖并补齐出现/消失渐变、按压强调色/缩放/轨道淡入与越界限位压缩动画；文件浏览页改用独立水平多卡 `PageView.builder`（严格按分类栏顺序排列，切分类横向平滑滑过且杜绝提前换内容）；右上四点菜单改为先向右滑出消失再展现「列表选项 + 快速扫描」，扫描时在四点左侧显示旋转圆圈。
+  - **播放列表 & 文件浏览页**：`WindChimeGlassScrollbar` 改用原生 `WindChimeGlassContainer` 液态玻璃材质（统一毛玻璃折射/内发光/天光斜切/外阴影，按压平滑过渡强调色/宽度/凹槽轨道，越界限位压缩）；文件浏览页改用独立水平多卡 `PageView.builder` 并配 `WindChimeMotion.boundedSlideCurve` 按跨度限幅（无论跨 1 页或 7 页均柔和缓冲 ~10px，消除远距过度回弹）；右上四点菜单先向右滑出消失再展现「列表选项 + 快速扫描」，扫描时在四点左侧显示旋转圆圈。
+  - **CI 完整打通**：`.github/workflows/ci.yml` 除 SHA-256 仓库检出外，同步补齐 Ubuntu `libasound2-dev pkg-config`（`cpal/alsa-sys`）、`cargo-expand` 与 `ANDROID_NDK_VERSION` 环境变量支持。
   - **设置页**：关于铃音项及页内显示 `Version 0.8.1`，制作署名改为「笙尘 x 洛铃 共同制作」/ `Build with "Nekofox POT" and "Nekofox LIN"`，新增 QQ 群 `1080024537`、GitHub 项目地址与「讨点吃的」（含 `assets/images/save.jpg` 图文弹窗），新增带确认弹窗的「重置软件」。
 
 ### 5.3 下一阶段演进蓝图（R1 真机日用收口 → R2/R3 发烧扩展）

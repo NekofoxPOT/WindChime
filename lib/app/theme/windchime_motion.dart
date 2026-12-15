@@ -31,6 +31,22 @@ abstract final class WindChimeMotion {
   /// used for vinyl 360° upright return before morphing back to rounded square.
   static const Curve gracefulSnap = Curves.fastOutSlowIn;
 
+  /// Distance-normalized liquid-glass slide curve for horizontal multi-card switches:
+  /// caps pixel overshoot to a subtle ~10px cushion whether jumping 1 card or 8 cards,
+  /// with zero landing velocity (`g'(1) == 0`).
+  static Curve boundedSlideCurve(double deltaPages) {
+    final pages = deltaPages < 1.0 ? 1.0 : deltaPages;
+    final overshoot = (0.028 / pages).clamp(0.004, 0.028);
+    return _BoundedOvershootCurve(overshoot);
+  }
+
+  /// Scales horizontal multi-card glide duration smoothly with travel distance (`300..420ms`).
+  static Duration boundedSlideDuration(double deltaPages) {
+    final pages = deltaPages < 1.0 ? 1.0 : deltaPages;
+    final ms = (300.0 + (pages - 1.0) * 35.0).round().clamp(300, 420);
+    return Duration(milliseconds: ms);
+  }
+
   // Standard durations
   static const Duration fast = Duration(milliseconds: 150);
   static const Duration medium = Duration(milliseconds: 250);
@@ -60,6 +76,29 @@ abstract final class WindChimeMotion {
       snapAngleDeg: snapAngle,
       duration: Duration(milliseconds: (seconds * 1000).round()),
     );
+  }
+}
+
+/// Smooth C¹-continuous overshoot curve (`1 - (1-t)⁵ + overshoot * t⁶(1-t)² / peak`)
+/// that peaks gently at `t ≈ 0.75` and settles to 1.0 with zero terminal velocity.
+class _BoundedOvershootCurve extends Curve {
+  const _BoundedOvershootCurve(this.overshoot);
+
+  final double overshoot;
+
+  // Peak of `t⁶ * (1 - t)²` occurs at t = 0.75 with value 0.75⁶ * 0.25².
+  static const double _bumpPeak =
+      0.75 * 0.75 * 0.75 * 0.75 * 0.75 * 0.75 * 0.25 * 0.25;
+
+  @override
+  double transformInternal(double t) {
+    final u = 1.0 - t;
+    final eased = 1.0 - u * u * u * u * u;
+    if (overshoot <= 0.0) return eased;
+    final t2 = t * t;
+    final t6 = t2 * t2 * t2;
+    final bump = (t6 * u * u) / _bumpPeak;
+    return eased + overshoot * bump;
   }
 }
 

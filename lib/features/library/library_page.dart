@@ -128,11 +128,15 @@ class _WindChimeLibraryPageState extends ConsumerState<WindChimeLibraryPage> {
       if (!animate) {
         _tabPageController.jumpToPage(targetIdx);
       } else {
+        final currentPage =
+            _tabPageController.page ??
+            _tabPageController.initialPage.toDouble();
+        final deltaPages = (targetIdx - currentPage).abs();
         unawaited(
           _tabPageController.animateToPage(
             targetIdx,
-            duration: WindChimeMotion.standard,
-            curve: WindChimeMotion.jelly,
+            duration: WindChimeMotion.boundedSlideDuration(deltaPages),
+            curve: WindChimeMotion.boundedSlideCurve(deltaPages),
           ),
         );
       }
@@ -936,9 +940,9 @@ class _LibraryTabCardState extends ConsumerState<_LibraryTabCard>
                     rightInset: 4.0,
                     topInset: 14,
                     bottomInset: 18,
-                    thumbWidth: 9.0,
-                    hitWidth: 18.0,
-                    minThumbHeight: 46,
+                    thumbWidth: 10.0,
+                    hitWidth: 20.0,
+                    minThumbHeight: 48,
                     child: Padding(
                       padding: const EdgeInsets.symmetric(horizontal: 14),
                       child: _buildMainContent(

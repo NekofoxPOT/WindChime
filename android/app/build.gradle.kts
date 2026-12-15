@@ -8,7 +8,7 @@ android {
     namespace = "com.nekofox.windchime"
     // Flutter 3.50.2 / AndroidX 编译期要求 compileSdk >= 36；运行时目标与最低支持保持 API 31 (Android 12)
     compileSdk = 36
-    ndkVersion = "30.0.16248370"
+    ndkVersion = System.getenv("ANDROID_NDK_VERSION") ?: "30.0.16248370"
 
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17

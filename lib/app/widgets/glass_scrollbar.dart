@@ -1,14 +1,16 @@
 import 'dart:async';
 import 'dart:math' as math;
+import 'dart:ui';
 
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:windchime/app/theme/windchime_glass_theme.dart';
 import 'package:windchime/app/theme/windchime_motion.dart';
+import 'package:windchime/app/widgets/glass_container.dart';
 
 /// Immutable scroll metrics payload updated via [ValueNotifier] so 120fps scrolling
-/// ONLY repaints the lightweight right-edge capsule thumb without rebuilding list trees.
+/// ONLY repaints the lightweight right-edge glass thumb without rebuilding list trees.
 @immutable
 class _ScrollbarMetrics {
   const _ScrollbarMetrics({
@@ -33,15 +35,17 @@ class _ScrollbarMetrics {
   }
 }
 
-/// Pure Native Rimless Frosted-Glass Capsule Scrollbar (`无白圈液态玻璃滑块 / 滑条`):
+/// Pure Native Liquid Glass Capsule Scrollbar (`液态玻璃滑块 / 滑条`):
 ///
-/// - Smooth fade-in (`240ms easeOut`) + gentle horizontal slide-in on scroll start, and
-///   smooth fade-out (`360ms easeIn`) `1.15s` after scrolling settles.
-/// - Rimless frosted translucent capsule (NO stark white ring) that smoothly expands &
-///   blossoms into `glass.accentColor` (`260ms ease` / `280ms jelly`) upon touch-down or
-///   drag, while fading a subtle vertical rail in/out with zero abrupt popping.
-/// - Soft rubber-band thumb compression at overscroll boundaries (`限位`) and 120fps
-///   zero-rebuild tracking via `ValueNotifier` + `RepaintBoundary`.
+/// - Built directly on [WindChimeGlassContainer] (`BackdropFilter` + analytic inner glow
+///   + skylight/refraction bevel + 1px glass rim + floating drop shadow) so it shares the
+///   exact optical DNA of WindChime's Taskbar, Choice Bar, Cards, and Buttons.
+/// - Smooth fade-in (`240ms easeOut`) + horizontal slide-in on scroll start, and smooth
+///   fade-out (`360ms easeIn`) `1.15s` after scrolling settles (unmounting `BackdropFilter`
+///   at rest for 0 idle GPU cost).
+/// - On touch-down or drag, smoothly blooms into a slightly plumper, `accentColor`-infused
+///   liquid glass drop (`260ms ease`) with a delicate recessed glass rail fading in behind it.
+/// - Soft rubber-band compression at top/bottom overscroll limits (`限位`).
 class WindChimeGlassScrollbar extends StatefulWidget {
   const WindChimeGlassScrollbar({
     super.key,
@@ -50,9 +54,9 @@ class WindChimeGlassScrollbar extends StatefulWidget {
     this.rightInset = 3.5,
     this.topInset = 12.0,
     this.bottomInset = 18.0,
-    this.thumbWidth = 12.0,
+    this.thumbWidth = 11.0,
     this.hitWidth = 22.0,
-    this.minThumbHeight = 46.0,
+    this.minThumbHeight = 48.0,
     this.maxThumbHeight = 118.0,
   });
 
@@ -77,10 +81,12 @@ class _WindChimeGlassScrollbarState extends State<WindChimeGlassScrollbar> {
   );
 
   bool _visible = false;
+  bool _backdropMounted = false;
   bool _pressed = false;
   bool _dragging = false;
   bool _hasValidMetrics = false;
   Timer? _fadeOutTimer;
+  Timer? _backdropUnmountTimer;
   double _dragStartLocalY = 0.0;
   double _dragStartPixels = 0.0;
 
@@ -98,6 +104,7 @@ class _WindChimeGlassScrollbarState extends State<WindChimeGlassScrollbar> {
   @override
   void dispose() {
     _fadeOutTimer?.cancel();
+    _backdropUnmountTimer?.cancel();
     _metrics.dispose();
     super.dispose();
   }
@@ -116,21 +123,41 @@ class _WindChimeGlassScrollbarState extends State<WindChimeGlassScrollbar> {
     }
   }
 
+  void _setVisible(bool next) {
+    if (next) {
+      _backdropUnmountTimer?.cancel();
+      _backdropUnmountTimer = null;
+      if (!_visible || !_backdropMounted) {
+        setState(() {
+          _visible = true;
+          _backdropMounted = true;
+        });
+      }
+    } else if (_visible) {
+      setState(() => _visible = false);
+      _backdropUnmountTimer?.cancel();
+      _backdropUnmountTimer = Timer(const Duration(milliseconds: 380), () {
+        _backdropUnmountTimer = null;
+        if (mounted && !_visible && _backdropMounted) {
+          setState(() => _backdropMounted = false);
+        }
+      });
+    }
+  }
+
   void _scheduleHide() {
     _fadeOutTimer?.cancel();
     if (_active) return;
     _fadeOutTimer = Timer(const Duration(milliseconds: 1150), () {
       if (mounted && !_active && _visible) {
-        setState(() => _visible = false);
+        _setVisible(false);
       }
     });
   }
 
   void _revealTemporarily() {
     _fadeOutTimer?.cancel();
-    if (!_visible && mounted) {
-      setState(() => _visible = true);
-    }
+    _setVisible(true);
     _scheduleHide();
   }
 
@@ -143,7 +170,7 @@ class _WindChimeGlassScrollbarState extends State<WindChimeGlassScrollbar> {
       }
     } else if (!_active && _visible && mounted) {
       _fadeOutTimer?.cancel();
-      setState(() => _visible = false);
+      _setVisible(false);
     }
   }
 
@@ -203,6 +230,7 @@ class _WindChimeGlassScrollbarState extends State<WindChimeGlassScrollbar> {
     if (pos.maxScrollExtent <= 0) return;
 
     _fadeOutTimer?.cancel();
+    _backdropUnmountTimer?.cancel();
     if (!_pressed) {
       HapticFeedback.selectionClick();
     }
@@ -212,6 +240,7 @@ class _WindChimeGlassScrollbarState extends State<WindChimeGlassScrollbar> {
       _pressed = true;
       _dragging = true;
       _visible = true;
+      _backdropMounted = true;
     });
   }
 
@@ -268,7 +297,7 @@ class _WindChimeGlassScrollbarState extends State<WindChimeGlassScrollbar> {
         children: [
           widget.child,
 
-          // Right-edge floating rimless frosted-glass capsule scrollbar
+          // Right-edge floating Liquid Glass capsule scrollbar
           Positioned(
             top: widget.topInset,
             bottom: widget.bottomInset,
@@ -312,129 +341,163 @@ class _WindChimeGlassScrollbarState extends State<WindChimeGlassScrollbar> {
                               ? WindChimeMotion.jelly
                               : Curves.easeIn,
                           child: RepaintBoundary(
-                            child: ValueListenableBuilder<_ScrollbarMetrics>(
-                              valueListenable: _metrics,
-                              builder: (context, m, _) {
-                                if (!_hasValidMetrics && !m.canScroll) {
-                                  return const SizedBox.shrink();
-                                }
-                                final baseH = _computeBaseThumbHeight(
-                                  m,
-                                  trackHeight,
-                                );
-                                // Soft rubber-band compression at top/bottom overscroll limits
-                                final compress =
-                                    1.0 -
-                                    (m.overscroll / 180.0).clamp(0.0, 0.36);
-                                final thumbH = (baseH * compress).clamp(
-                                  24.0,
-                                  baseH,
-                                );
-                                final travel = math.max(
-                                  0.0,
-                                  trackHeight - thumbH,
-                                );
-                                final thumbTop = m.fraction * travel;
-                                final double activeW = _active
-                                    ? widget.thumbWidth + 3.5
-                                    : widget.thumbWidth;
-                                final Color thumbColor = _active
-                                    ? glass.accentColor.withValues(alpha: 0.88)
-                                    : (glass.isLightCover
-                                          ? Colors.black.withValues(alpha: 0.24)
-                                          : Colors.white.withValues(
-                                              alpha: 0.36,
-                                            ));
-                                final Color shadowColor = _active
-                                    ? glass.accentColor.withValues(alpha: 0.36)
-                                    : Colors.black.withValues(
-                                        alpha: glass.isLightCover ? 0.12 : 0.22,
-                                      );
+                            child: TweenAnimationBuilder<double>(
+                              tween: Tween<double>(end: _active ? 1.0 : 0.0),
+                              duration: const Duration(milliseconds: 260),
+                              curve: Curves.easeOutCubic,
+                              builder: (context, activeT, _) {
+                                final double thumbW = lerpDouble(
+                                  widget.thumbWidth,
+                                  widget.thumbWidth + 3.0,
+                                  activeT,
+                                )!;
+                                final Color idleTint = glass.isLightCover
+                                    ? Colors.white.withValues(alpha: 0.24)
+                                    : Colors.white.withValues(alpha: 0.12);
+                                final Color activeTint = glass.accentColor
+                                    .withValues(
+                                      alpha: glass.isLightCover ? 0.38 : 0.32,
+                                    );
+                                final Color surfaceTint = Color.lerp(
+                                  idleTint,
+                                  activeTint,
+                                  activeT,
+                                )!;
+                                final Color activeBorder =
+                                    glass.buttonHighlightEnabled
+                                    ? glass.accentColor.withValues(alpha: 0.85)
+                                    : glass.glassBorderColor;
+                                final Color borderColor = Color.lerp(
+                                  glass.glassBorderColor,
+                                  activeBorder,
+                                  activeT,
+                                )!;
+                                final Color dropShadow = Color.lerp(
+                                  Colors.black.withValues(
+                                    alpha: glass.isLightCover ? 0.14 : 0.24,
+                                  ),
+                                  glass.accentColor.withValues(alpha: 0.34),
+                                  activeT,
+                                )!;
 
-                                return Stack(
-                                  clipBehavior: Clip.none,
-                                  children: [
-                                    // Subtle track rail smoothly fades in/out during press/drag (zero popping!)
-                                    Positioned(
-                                      top: 0,
-                                      bottom: 0,
-                                      right:
-                                          widget.rightInset +
-                                          (widget.thumbWidth - 3.0) * 0.5,
-                                      width: 3.0,
-                                      child: IgnorePointer(
-                                        child: AnimatedOpacity(
-                                          opacity: _active ? 1.0 : 0.0,
-                                          duration: const Duration(
-                                            milliseconds: 240,
+                                return ValueListenableBuilder<
+                                  _ScrollbarMetrics
+                                >(
+                                  valueListenable: _metrics,
+                                  builder: (context, m, _) {
+                                    if (!_hasValidMetrics && !m.canScroll) {
+                                      return const SizedBox.shrink();
+                                    }
+                                    final baseH = _computeBaseThumbHeight(
+                                      m,
+                                      trackHeight,
+                                    );
+                                    // Soft rubber-band compression at overscroll boundaries
+                                    final compress =
+                                        1.0 -
+                                        (m.overscroll / 180.0).clamp(0.0, 0.36);
+                                    final thumbH = (baseH * compress).clamp(
+                                      26.0,
+                                      baseH,
+                                    );
+                                    final travel = math.max(
+                                      0.0,
+                                      trackHeight - thumbH,
+                                    );
+                                    final thumbTop = m.fraction * travel;
+
+                                    return Stack(
+                                      clipBehavior: Clip.none,
+                                      children: [
+                                        // Subtle recessed glass rail fading in smoothly while dragging
+                                        Positioned(
+                                          top: 0,
+                                          bottom: 0,
+                                          right:
+                                              widget.rightInset +
+                                              (widget.thumbWidth - 3.5) * 0.5,
+                                          width: 3.5,
+                                          child: IgnorePointer(
+                                            child: AnimatedOpacity(
+                                              opacity: _active ? 1.0 : 0.0,
+                                              duration: const Duration(
+                                                milliseconds: 240,
+                                              ),
+                                              curve: Curves.ease,
+                                              child: WindChimeGlassContainer(
+                                                material: WindChimeGlassMaterial
+                                                    .recessed,
+                                                borderRadius:
+                                                    BorderRadius.circular(2),
+                                                child: const SizedBox.expand(),
+                                              ),
+                                            ),
                                           ),
-                                          curve: Curves.ease,
-                                          child: DecoratedBox(
-                                            decoration: BoxDecoration(
-                                              color: glass.isLightCover
-                                                  ? Colors.black.withValues(
-                                                      alpha: 0.08,
-                                                    )
-                                                  : Colors.white.withValues(
-                                                      alpha: 0.14,
+                                        ),
+
+                                        // Authentic Liquid Glass Capsule Thumb (`WindChimeGlassContainer`)
+                                        Positioned(
+                                          top: thumbTop,
+                                          right: widget.rightInset,
+                                          child: AnimatedScale(
+                                            scale: _visible
+                                                ? (_active ? 1.04 : 1.0)
+                                                : 0.84,
+                                            duration: const Duration(
+                                              milliseconds: 260,
+                                            ),
+                                            curve: WindChimeMotion.jelly,
+                                            child: DecoratedBox(
+                                              decoration: BoxDecoration(
+                                                borderRadius:
+                                                    BorderRadius.circular(
+                                                      thumbW * 0.5,
                                                     ),
-                                              borderRadius:
-                                                  BorderRadius.circular(1.5),
+                                                boxShadow: [
+                                                  BoxShadow(
+                                                    color: dropShadow,
+                                                    offset: const Offset(0, 2),
+                                                    blurRadius:
+                                                        lerpDouble(
+                                                          8.0,
+                                                          12.0,
+                                                          activeT,
+                                                        )!,
+                                                    blurStyle: BlurStyle.outer,
+                                                  ),
+                                                  BoxShadow(
+                                                    color: Colors.black
+                                                        .withValues(
+                                                          alpha: 0.08,
+                                                        ),
+                                                    offset: const Offset(0, 1),
+                                                    blurRadius: 4,
+                                                    blurStyle: BlurStyle.outer,
+                                                  ),
+                                                ],
+                                              ),
+                                              child: WindChimeGlassContainer(
+                                                material: WindChimeGlassMaterial
+                                                    .standard,
+                                                forceBackdropBlur:
+                                                    _backdropMounted,
+                                                backdropSigma: 8.0,
+                                                width: thumbW,
+                                                height: thumbH,
+                                                borderRadius:
+                                                    BorderRadius.circular(
+                                                      thumbW * 0.5,
+                                                    ),
+                                                surfaceTint: surfaceTint,
+                                                accentBorderColor: borderColor,
+                                                child: const SizedBox.expand(),
+                                              ),
                                             ),
                                           ),
                                         ),
-                                      ),
-                                    ),
-
-                                    // Rimless frosted liquid-glass plump capsule (NO white ring!)
-                                    Positioned(
-                                      top: thumbTop,
-                                      right: widget.rightInset,
-                                      child: AnimatedScale(
-                                        scale: _visible
-                                            ? (_active ? 1.04 : 1.0)
-                                            : 0.82,
-                                        duration: const Duration(
-                                          milliseconds: 280,
-                                        ),
-                                        curve: WindChimeMotion.jelly,
-                                        child: AnimatedContainer(
-                                          duration: const Duration(
-                                            milliseconds: 260,
-                                          ),
-                                          curve: _active
-                                              ? WindChimeMotion.jelly
-                                              : Curves.easeOutCubic,
-                                          width: activeW,
-                                          height: thumbH,
-                                          decoration: BoxDecoration(
-                                            color: thumbColor,
-                                            borderRadius: BorderRadius.circular(
-                                              activeW * 0.5,
-                                            ),
-                                            boxShadow: [
-                                              BoxShadow(
-                                                color: shadowColor,
-                                                blurRadius: _active ? 10 : 5,
-                                                spreadRadius: _active
-                                                    ? 0.5
-                                                    : 0.0,
-                                              ),
-                                              BoxShadow(
-                                                color: Colors.white.withValues(
-                                                  alpha: glass.isLightCover
-                                                      ? 0.32
-                                                      : 0.22,
-                                                ),
-                                                blurRadius: 3,
-                                                blurStyle: BlurStyle.inner,
-                                              ),
-                                            ],
-                                          ),
-                                        ),
-                                      ),
-                                    ),
-                                  ],
+                                      ],
+                                    );
+                                  },
                                 );
                               },
                             ),
