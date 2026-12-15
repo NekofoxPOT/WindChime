@@ -2,7 +2,10 @@ package com.nekofox.windchime
 
 import android.Manifest
 import android.app.Activity
+import android.content.BroadcastReceiver
+import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.database.ContentObserver
 import android.graphics.Color
@@ -38,6 +41,7 @@ class MainActivity : FlutterActivity() {
 
     private var volumeObservationEnabled = false
     private var volumeObserver: ContentObserver? = null
+    private var volumeBroadcastReceiver: BroadcastReceiver? = null
 
     private var pendingPermissionResult: MethodChannel.Result? = null
     private var pendingDirectoryResult: MethodChannel.Result? = null
@@ -77,6 +81,13 @@ class MainActivity : FlutterActivity() {
         }
     }
 
+    override fun onResume() {
+        super.onResume()
+        if (volumeObservationEnabled) {
+            platformChannel?.invokeMethod("onHardwareVolumeChanged", readHardwareVolumeMap())
+        }
+    }
+
     override fun onDestroy() {
         setVolumeObservation(false)
         WindChimePlaybackService.commandListener = null
@@ -97,6 +108,27 @@ class MainActivity : FlutterActivity() {
                     adjustHardwareVolume(-1)
                     return true
                 }
+            }
+        }
+        // Forward foreground hardware media keys (Bluetooth keyboards, USB DAC inline keys, car remotes).
+        if (event != null && event.repeatCount == 0) {
+            val mediaCmd = when (keyCode) {
+                KeyEvent.KEYCODE_MEDIA_PLAY -> "play"
+                KeyEvent.KEYCODE_MEDIA_PAUSE -> "pause"
+                KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE -> "toggle_play_pause"
+                KeyEvent.KEYCODE_MEDIA_NEXT -> "next"
+                KeyEvent.KEYCODE_MEDIA_PREVIOUS -> "prev"
+                KeyEvent.KEYCODE_MEDIA_STOP -> "stop"
+                KeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> "fast_forward"
+                KeyEvent.KEYCODE_MEDIA_REWIND -> "rewind"
+                else -> null
+            }
+            if (mediaCmd != null) {
+                platformChannel?.invokeMethod(
+                    "onMediaCommand",
+                    mapOf("command" to mediaCmd, "reason" to "hardware_key"),
+                )
+                return true
             }
         }
         return super.onKeyDown(keyCode, event)
@@ -125,8 +157,9 @@ class MainActivity : FlutterActivity() {
             }
             "setSystemVolume" -> {
                 val level = call.argument<Int>("level") ?: 0
-                val max = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
-                val clamped = level.coerceIn(0, max)
+                val min = streamMinVolume()
+                val max = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(min + 1)
+                val clamped = level.coerceIn(min, max)
                 // flags = 0 suppresses system HUD popup while glass capsule is visible
                 audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, clamped, 0)
                 result.success(readHardwareVolumeMap())
@@ -174,6 +207,7 @@ class MainActivity : FlutterActivity() {
             putExtra(WindChimePlaybackService.EXTRA_POSITION_MS, (call.argument<Number>("positionMs")?.toLong()) ?: 0L)
             putExtra(WindChimePlaybackService.EXTRA_IS_PLAYING, isPlaying)
             putExtra(WindChimePlaybackService.EXTRA_IS_FAVORITE, call.argument<Boolean>("isFavorite") ?: false)
+            putExtra(WindChimePlaybackService.EXTRA_PLAY_MODE, call.argument<String>("playMode") ?: "listLoop")
             putExtra(WindChimePlaybackService.EXTRA_REASON, reason)
         }
         try {
@@ -187,18 +221,27 @@ class MainActivity : FlutterActivity() {
         }
     }
 
+    private fun streamMinVolume(): Int {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            audioManager.getStreamMinVolume(AudioManager.STREAM_MUSIC)
+        } else {
+            0
+        }
+    }
+
     private fun readHardwareVolumeMap(): Map<String, Int> {
-        val current = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)
-        val max = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
-        return mapOf("current" to current, "max" to max)
+        val min = streamMinVolume()
+        val max = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(min + 1)
+        val current = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC).coerceIn(min, max)
+        return mapOf("min" to min, "current" to current, "max" to max)
     }
 
     private fun adjustHardwareVolume(delta: Int) {
-        val max = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
-        val current = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)
-        val next = (current + delta).coerceIn(0, max)
-        audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, next, 0)
-        platformChannel?.invokeMethod("onHardwareVolumeChanged", mapOf("current" to next, "max" to max))
+        // Use Android's native ADJUST_RAISE/LOWER with flags=0 so devices with 15, 30, or 150
+        // fine steps (HyperOS/MIUI/Samsung) advance by their authentic native hardware increment!
+        val dir = if (delta >= 0) AudioManager.ADJUST_RAISE else AudioManager.ADJUST_LOWER
+        audioManager.adjustStreamVolume(AudioManager.STREAM_MUSIC, dir, 0)
+        platformChannel?.invokeMethod("onHardwareVolumeChanged", readHardwareVolumeMap())
     }
 
     private fun setVolumeObservation(enabled: Boolean) {
@@ -221,6 +264,33 @@ class MainActivity : FlutterActivity() {
         } else if (!enabled && volumeObserver != null) {
             contentResolver.unregisterContentObserver(volumeObserver!!)
             volumeObserver = null
+        }
+
+        if (enabled && volumeBroadcastReceiver == null) {
+            val receiver = object : BroadcastReceiver() {
+                override fun onReceive(context: Context?, intent: Intent?) {
+                    if (!volumeObservationEnabled) return
+                    val stream = intent?.getIntExtra("android.media.EXTRA_VOLUME_STREAM_TYPE", -1) ?: -1
+                    if (stream == AudioManager.STREAM_MUSIC || stream == -1) {
+                        platformChannel?.invokeMethod("onHardwareVolumeChanged", readHardwareVolumeMap())
+                    }
+                }
+            }
+            val filter = IntentFilter("android.media.VOLUME_CHANGED_ACTION")
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED)
+            } else {
+                @Suppress("DEPRECATION")
+                registerReceiver(receiver, filter)
+            }
+            volumeBroadcastReceiver = receiver
+        } else if (!enabled && volumeBroadcastReceiver != null) {
+            try {
+                unregisterReceiver(volumeBroadcastReceiver!!)
+            } catch (_: IllegalArgumentException) {
+                // Already unregistered
+            }
+            volumeBroadcastReceiver = null
         }
     }
 

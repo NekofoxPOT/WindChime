@@ -14,6 +14,8 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.drawable.Icon
 import android.media.AudioAttributes
+import android.media.AudioDeviceCallback
+import android.media.AudioDeviceInfo
 import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.media.MediaMetadata
@@ -26,6 +28,7 @@ import android.os.IBinder
 import android.os.Looper
 import android.os.PowerManager
 import android.os.SystemClock
+import android.view.KeyEvent
 import java.io.File
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicLong
@@ -36,9 +39,14 @@ import java.util.concurrent.atomic.AtomicLong
  * Architectural boundaries:
  * - Zero audio decoding or queue logic here (owned exclusively by Rust).
  * - Strict notification throttling: notifications are rebuilt ONLY when discrete track
- *   metadata, favorite flag, or playing/paused state changes. Never called on 200ms ticks!
- * - Handles AudioFocus (pause/resume on transient loss, duck to 0.3 on duckable loss)
- *   and ACTION_AUDIO_BECOMING_NOISY (auto-pause when wired/Bluetooth headphones disconnect).
+ *   metadata, favorite flag, play mode, or playing/paused state changes. Never called on 200ms ticks!
+ * - Handles full device & hardware media lifecycle:
+ *   1. AudioFocus (pause/auto-resume on phone call / transient loss, delayed focus wait, 0.3x duck/unduck).
+ *   2. ACTION_AUDIO_BECOMING_NOISY + AudioDeviceCallback (wired/USB-C DAC/Bluetooth A2DP/BLE unplug pause).
+ *   3. Hardware media buttons (Bluetooth/wired/car remotes + HEADSETHOOK 1x/2x/3x click state machine).
+ *   4. Control Center / Lock Screen MediaSession card (WindChime bell badge, CD.png fallback art,
+ *      sakura tint, Favorite + Play Mode custom actions with verbatim rounded `glass_ui` vectors).
+ *   5. Device shutdown & Partial WakeLock lifecycle.
  */
 class WindChimePlaybackService : Service() {
 
@@ -51,9 +59,11 @@ class WindChimePlaybackService : Service() {
         const val ACTION_CMD_TOGGLE = "com.nekofox.windchime.action.TOGGLE"
         const val ACTION_CMD_NEXT = "com.nekofox.windchime.action.NEXT"
         const val ACTION_CMD_FAVORITE = "com.nekofox.windchime.action.FAVORITE"
+        const val ACTION_CMD_CYCLE_MODE = "com.nekofox.windchime.action.CYCLE_MODE"
         const val ACTION_CMD_STOP = "com.nekofox.windchime.action.STOP"
 
         const val CUSTOM_ACTION_TOGGLE_FAVORITE = "com.nekofox.windchime.custom.TOGGLE_FAVORITE"
+        const val CUSTOM_ACTION_CYCLE_PLAY_MODE = "com.nekofox.windchime.custom.CYCLE_PLAY_MODE"
 
         const val EXTRA_TRACK_ID = "track_id"
         const val EXTRA_TITLE = "title"
@@ -64,9 +74,12 @@ class WindChimePlaybackService : Service() {
         const val EXTRA_POSITION_MS = "position_ms"
         const val EXTRA_IS_PLAYING = "is_playing"
         const val EXTRA_IS_FAVORITE = "is_favorite"
+        const val EXTRA_PLAY_MODE = "play_mode"
         const val EXTRA_REASON = "reason"
 
         private const val WAKE_LOCK_TIMEOUT_MS = 4L * 60L * 60L * 1000L // 4h cap, refreshed per track
+        private const val HEADSET_HOOK_WINDOW_MS = 320L
+        private const val SAKURA_ACCENT_COLOR = 0xFFF4C6CE.toInt()
 
         @Volatile
         var commandListener: ((command: String, payload: Map<String, Any?>) -> Unit)? = null
@@ -84,6 +97,7 @@ class WindChimePlaybackService : Service() {
         val coverPath: String,
         val isPlaying: Boolean,
         val isFavorite: Boolean,
+        val playMode: String,
         val durationMs: Long,
     )
 
@@ -97,25 +111,65 @@ class WindChimePlaybackService : Service() {
 
     private var audioFocusRequest: AudioFocusRequest? = null
     private var hasAudioFocus = false
+    private var delayedFocusPending = false
     private var resumeOnFocusGain = false
     private var isDucked = false
     private var noisyReceiverRegistered = false
+    private var shutdownReceiverRegistered = false
+    private var audioDeviceCallbackRegistered = false
     private var isForegroundActive = false
 
     private var currentFingerprint: NotificationFingerprint? = null
     private var lastNotifiedFingerprint: NotificationFingerprint? = null
     private var currentPositionMs: Long = 0L
 
+    private var headsetHookClicks = 0
+    private val headsetHookCommitRunnable = Runnable {
+        val clicks = headsetHookClicks
+        headsetHookClicks = 0
+        when {
+            clicks == 1 -> emitCommand("toggle_play_pause", mapOf("reason" to "headset_hook_single"))
+            clicks == 2 -> emitCommand("next", mapOf("reason" to "headset_hook_double"))
+            clicks >= 3 -> emitCommand("prev", mapOf("reason" to "headset_hook_triple"))
+        }
+    }
+
     @Volatile
     private var cachedCoverPath: String = ""
     @Volatile
     private var cachedCoverBitmap: Bitmap? = null
+    @Volatile
+    private var defaultCoverBitmap: Bitmap? = null
 
     private val becomingNoisyReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             if (intent?.action == AudioManager.ACTION_AUDIO_BECOMING_NOISY) {
                 resumeOnFocusGain = false
+                delayedFocusPending = false
                 emitCommand("pause", mapOf("reason" to "becoming_noisy"))
+            }
+        }
+    }
+
+    private val shutdownReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (intent?.action == Intent.ACTION_SHUTDOWN) {
+                resumeOnFocusGain = false
+                delayedFocusPending = false
+                emitCommand("pause", mapOf("reason" to "device_shutdown"))
+                shutdownForegroundAndStop()
+            }
+        }
+    }
+
+    private val audioDeviceCallback = object : AudioDeviceCallback() {
+        override fun onAudioDevicesRemoved(removedDevices: Array<out AudioDeviceInfo>?) {
+            if (removedDevices.isNullOrEmpty()) return
+            if (currentFingerprint?.isPlaying != true) return
+            if (removedDevices.any { isExternalPlaybackRoute(it) }) {
+                resumeOnFocusGain = false
+                delayedFocusPending = false
+                emitCommand("pause", mapOf("reason" to "audio_device_removed"))
             }
         }
     }
@@ -124,6 +178,7 @@ class WindChimePlaybackService : Service() {
         when (focusChange) {
             AudioManager.AUDIOFOCUS_GAIN -> {
                 hasAudioFocus = true
+                delayedFocusPending = false
                 if (isDucked) {
                     isDucked = false
                     emitCommand("unduck", mapOf("volume" to 1.0))
@@ -135,12 +190,16 @@ class WindChimePlaybackService : Service() {
             }
             AudioManager.AUDIOFOCUS_LOSS -> {
                 hasAudioFocus = false
+                delayedFocusPending = false
                 resumeOnFocusGain = false
                 isDucked = false
                 emitCommand("pause", mapOf("reason" to "audio_focus_loss"))
             }
             AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> {
                 val wasPlaying = currentFingerprint?.isPlaying == true
+                // CRITICAL: Reset focus flag so manual Play tap after a phone call always re-acquires focus!
+                hasAudioFocus = false
+                delayedFocusPending = false
                 resumeOnFocusGain = wasPlaying
                 emitCommand("pause", mapOf("reason" to "audio_focus_loss_transient"))
             }
@@ -167,6 +226,8 @@ class WindChimePlaybackService : Service() {
 
         ensureNotificationChannel()
         initMediaSession()
+        registerShutdownReceiver()
+        registerAudioDeviceCallback()
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -174,16 +235,26 @@ class WindChimePlaybackService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_SYNC_STATE -> handleSyncState(intent)
-            ACTION_CMD_PREV -> emitCommand("prev")
+            ACTION_CMD_PREV -> emitCommand("prev", mapOf("reason" to "notification"))
             ACTION_CMD_TOGGLE -> {
                 val playing = currentFingerprint?.isPlaying == true
+                if (playing) {
+                    resumeOnFocusGain = false
+                    delayedFocusPending = false
+                }
                 emitCommand(if (playing) "pause" else "play", mapOf("reason" to "notification"))
             }
-            ACTION_CMD_NEXT -> emitCommand("next")
-            ACTION_CMD_FAVORITE -> emitCommand("toggle_favorite")
+            ACTION_CMD_NEXT -> emitCommand("next", mapOf("reason" to "notification"))
+            ACTION_CMD_FAVORITE -> emitCommand("toggle_favorite", mapOf("reason" to "notification"))
+            ACTION_CMD_CYCLE_MODE -> emitCommand("cycle_play_mode", mapOf("reason" to "notification"))
             ACTION_CMD_STOP -> {
+                resumeOnFocusGain = false
+                delayedFocusPending = false
                 emitCommand("stop", mapOf("reason" to "notification"))
                 shutdownForegroundAndStop()
+            }
+            Intent.ACTION_MEDIA_BUTTON -> {
+                extractKeyEvent(intent)?.let { handleMediaKeyEvent(it) }
             }
         }
         return START_NOT_STICKY
@@ -198,6 +269,9 @@ class WindChimePlaybackService : Service() {
     }
 
     override fun onDestroy() {
+        mainHandler.removeCallbacks(headsetHookCommitRunnable)
+        unregisterAudioDeviceCallback()
+        unregisterShutdownReceiver()
         unregisterNoisyReceiver()
         abandonAudioFocus()
         releaseWakeLock()
@@ -214,7 +288,7 @@ class WindChimePlaybackService : Service() {
                 "铃音播放控制",
                 NotificationManager.IMPORTANCE_LOW,
             ).apply {
-                description = "控制后台播放、切歌与锁屏媒体卡片"
+                description = "控制后台播放、切歌、控制中心与锁屏媒体卡片"
                 setShowBadge(false)
                 lockscreenVisibility = Notification.VISIBILITY_PUBLIC
             }
@@ -224,13 +298,43 @@ class WindChimePlaybackService : Service() {
 
     private fun initMediaSession() {
         mediaSession = MediaSession(this, "WindChimeSession").apply {
+            setSessionActivity(buildContentPendingIntent())
+            try {
+                val mediaBtnIntent = Intent(this@WindChimePlaybackService, WindChimePlaybackService::class.java).apply {
+                    action = Intent.ACTION_MEDIA_BUTTON
+                }
+                val mutFlag = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    PendingIntent.FLAG_MUTABLE
+                } else {
+                    0
+                }
+                val mbr = PendingIntent.getService(
+                    this@WindChimePlaybackService,
+                    99,
+                    mediaBtnIntent,
+                    PendingIntent.FLAG_UPDATE_CURRENT or mutFlag,
+                )
+                setMediaButtonReceiver(mbr)
+            } catch (_: Throwable) {
+                // Safe fallback on OEM ROMs restricting mutable media button intents
+            }
             setCallback(object : MediaSession.Callback() {
+                override fun onMediaButtonEvent(mediaButtonIntent: Intent): Boolean {
+                    val event = extractKeyEvent(mediaButtonIntent) ?: return super.onMediaButtonEvent(mediaButtonIntent)
+                    return if (handleMediaKeyEvent(event)) {
+                        true
+                    } else {
+                        super.onMediaButtonEvent(mediaButtonIntent)
+                    }
+                }
+
                 override fun onPlay() {
                     emitCommand("play", mapOf("reason" to "media_session"))
                 }
 
                 override fun onPause() {
                     resumeOnFocusGain = false
+                    delayedFocusPending = false
                     emitCommand("pause", mapOf("reason" to "media_session"))
                 }
 
@@ -242,8 +346,17 @@ class WindChimePlaybackService : Service() {
                     emitCommand("prev", mapOf("reason" to "media_session"))
                 }
 
+                override fun onFastForward() {
+                    emitCommand("fast_forward", mapOf("reason" to "media_session"))
+                }
+
+                override fun onRewind() {
+                    emitCommand("rewind", mapOf("reason" to "media_session"))
+                }
+
                 override fun onStop() {
                     resumeOnFocusGain = false
+                    delayedFocusPending = false
                     emitCommand("stop", mapOf("reason" to "media_session"))
                     shutdownForegroundAndStop()
                 }
@@ -253,13 +366,82 @@ class WindChimePlaybackService : Service() {
                 }
 
                 override fun onCustomAction(action: String, extras: Bundle?) {
-                    if (action == CUSTOM_ACTION_TOGGLE_FAVORITE) {
-                        emitCommand("toggle_favorite", mapOf("reason" to "media_session"))
+                    when (action) {
+                        CUSTOM_ACTION_TOGGLE_FAVORITE -> {
+                            emitCommand("toggle_favorite", mapOf("reason" to "media_session"))
+                        }
+                        CUSTOM_ACTION_CYCLE_PLAY_MODE -> {
+                            emitCommand("cycle_play_mode", mapOf("reason" to "media_session"))
+                        }
                     }
                 }
             })
             isActive = true
         }
+    }
+
+    private fun extractKeyEvent(intent: Intent): KeyEvent? {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            intent.getParcelableExtra(Intent.EXTRA_KEY_EVENT, KeyEvent::class.java)
+        } else {
+            @Suppress("DEPRECATION")
+            intent.getParcelableExtra(Intent.EXTRA_KEY_EVENT)
+        }
+    }
+
+    private fun handleMediaKeyEvent(event: KeyEvent): Boolean {
+        val code = event.keyCode
+        val isHandledKey = when (code) {
+            KeyEvent.KEYCODE_MEDIA_PLAY,
+            KeyEvent.KEYCODE_MEDIA_PAUSE,
+            KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE,
+            KeyEvent.KEYCODE_MEDIA_NEXT,
+            KeyEvent.KEYCODE_MEDIA_PREVIOUS,
+            KeyEvent.KEYCODE_MEDIA_STOP,
+            KeyEvent.KEYCODE_MEDIA_FAST_FORWARD,
+            KeyEvent.KEYCODE_MEDIA_REWIND,
+            KeyEvent.KEYCODE_HEADSETHOOK -> true
+            else -> false
+        }
+        if (!isHandledKey) return false
+        if (event.action != KeyEvent.ACTION_DOWN) return true
+        if (event.repeatCount > 0) return true
+
+        when (code) {
+            KeyEvent.KEYCODE_MEDIA_PLAY -> emitCommand("play", mapOf("reason" to "media_button"))
+            KeyEvent.KEYCODE_MEDIA_PAUSE -> {
+                resumeOnFocusGain = false
+                delayedFocusPending = false
+                emitCommand("pause", mapOf("reason" to "media_button"))
+            }
+            KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE -> {
+                if (currentFingerprint?.isPlaying == true) {
+                    resumeOnFocusGain = false
+                    delayedFocusPending = false
+                }
+                emitCommand("toggle_play_pause", mapOf("reason" to "media_button"))
+            }
+            KeyEvent.KEYCODE_MEDIA_NEXT -> emitCommand("next", mapOf("reason" to "media_button"))
+            KeyEvent.KEYCODE_MEDIA_PREVIOUS -> emitCommand("prev", mapOf("reason" to "media_button"))
+            KeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> emitCommand("fast_forward", mapOf("reason" to "media_button"))
+            KeyEvent.KEYCODE_MEDIA_REWIND -> emitCommand("rewind", mapOf("reason" to "media_button"))
+            KeyEvent.KEYCODE_MEDIA_STOP -> {
+                resumeOnFocusGain = false
+                delayedFocusPending = false
+                emitCommand("stop", mapOf("reason" to "media_button"))
+                shutdownForegroundAndStop()
+            }
+            KeyEvent.KEYCODE_HEADSETHOOK -> {
+                headsetHookClicks += 1
+                mainHandler.removeCallbacks(headsetHookCommitRunnable)
+                if (headsetHookClicks >= 3) {
+                    headsetHookCommitRunnable.run()
+                } else {
+                    mainHandler.postDelayed(headsetHookCommitRunnable, HEADSET_HOOK_WINDOW_MS)
+                }
+            }
+        }
+        return true
     }
 
     private fun handleSyncState(intent: Intent) {
@@ -270,7 +452,7 @@ class WindChimePlaybackService : Service() {
         }
 
         val trackId = intent.getLongExtra(EXTRA_TRACK_ID, -1L)
-        val title = intent.getStringExtra(EXTRA_TITLE)?.ifBlank { "铃音 WindChime" } ?: "铃音 WindChime"
+        val title = intent.getStringExtra(EXTRA_TITLE)?.ifBlank { "铃音" } ?: "铃音"
         val artist = intent.getStringExtra(EXTRA_ARTIST) ?: ""
         val album = intent.getStringExtra(EXTRA_ALBUM) ?: ""
         val coverPath = intent.getStringExtra(EXTRA_COVER_PATH) ?: ""
@@ -278,6 +460,7 @@ class WindChimePlaybackService : Service() {
         val positionMs = intent.getLongExtra(EXTRA_POSITION_MS, 0L).coerceAtLeast(0L)
         val isPlaying = intent.getBooleanExtra(EXTRA_IS_PLAYING, false)
         val isFavorite = intent.getBooleanExtra(EXTRA_IS_FAVORITE, false)
+        val playMode = intent.getStringExtra(EXTRA_PLAY_MODE)?.ifBlank { "listLoop" } ?: "listLoop"
 
         val nextFp = NotificationFingerprint(
             trackId = trackId,
@@ -287,13 +470,14 @@ class WindChimePlaybackService : Service() {
             coverPath = coverPath,
             isPlaying = isPlaying,
             isFavorite = isFavorite,
+            playMode = playMode,
             durationMs = durationMs,
         )
         currentFingerprint = nextFp
         currentPositionMs = positionMs
 
         // Always keep MediaSession PlaybackState anchored accurately (system interpolates progress).
-        updateMediaSessionPlaybackState(isPlaying, isFavorite, positionMs)
+        updateMediaSessionPlaybackState(isPlaying, isFavorite, playMode, positionMs)
 
         // Manage AudioFocus, BecomingNoisy receiver, and Partial WakeLock on discrete transitions.
         if (isPlaying) {
@@ -315,7 +499,7 @@ class WindChimePlaybackService : Service() {
             return
         }
 
-        // Update MediaMetadata & Notification immediately with cached cover (or null),
+        // Update MediaMetadata & Notification immediately with cached cover (or default CD.png),
         // then asynchronously decode new cover off the main thread if path changed.
         if (coverPath != cachedCoverPath) {
             cachedCoverBitmap = null
@@ -326,6 +510,17 @@ class WindChimePlaybackService : Service() {
         }
 
         publishMetadataAndNotification(nextFp, cachedCoverBitmap)
+    }
+
+    private fun getDefaultCoverBitmap(): Bitmap? {
+        defaultCoverBitmap?.let { return it }
+        return try {
+            BitmapFactory.decodeResource(resources, R.drawable.cd_default)?.also {
+                defaultCoverBitmap = it
+            }
+        } catch (_: Throwable) {
+            null
+        }
     }
 
     private fun loadCoverAsync(coverPath: String, expectedFp: NotificationFingerprint) {
@@ -357,9 +552,24 @@ class WindChimePlaybackService : Service() {
         }
     }
 
+    private fun playModeIconRes(playMode: String): Int = when (playMode) {
+        "singleLoop" -> R.drawable.ic_notif_mode_single
+        "sequential" -> R.drawable.ic_notif_mode_order
+        "shuffle" -> R.drawable.ic_notif_mode_shuffle
+        else -> R.drawable.ic_notif_mode_loop
+    }
+
+    private fun playModeLabel(playMode: String): String = when (playMode) {
+        "singleLoop" -> "单曲循环"
+        "sequential" -> "列表停止"
+        "shuffle" -> "随机播放"
+        else -> "列表循环"
+    }
+
     private fun updateMediaSessionPlaybackState(
         isPlaying: Boolean,
         isFavorite: Boolean,
+        playMode: String,
         positionMs: Long,
     ) {
         val actions = PlaybackState.ACTION_PLAY or
@@ -368,6 +578,8 @@ class WindChimePlaybackService : Service() {
             PlaybackState.ACTION_SKIP_TO_NEXT or
             PlaybackState.ACTION_SKIP_TO_PREVIOUS or
             PlaybackState.ACTION_SEEK_TO or
+            PlaybackState.ACTION_FAST_FORWARD or
+            PlaybackState.ACTION_REWIND or
             PlaybackState.ACTION_STOP
 
         val favIcon = if (isFavorite) R.drawable.ic_notif_favorite else R.drawable.ic_notif_favorite_border
@@ -378,12 +590,19 @@ class WindChimePlaybackService : Service() {
             favIcon,
         ).build()
 
+        val modeAction = PlaybackState.CustomAction.Builder(
+            CUSTOM_ACTION_CYCLE_PLAY_MODE,
+            playModeLabel(playMode),
+            playModeIconRes(playMode),
+        ).build()
+
         val stateCode = if (isPlaying) PlaybackState.STATE_PLAYING else PlaybackState.STATE_PAUSED
         val speed = if (isPlaying) 1.0f else 0.0f
 
         val state = PlaybackState.Builder()
             .setActions(actions)
             .addCustomAction(favoriteAction)
+            .addCustomAction(modeAction)
             .setState(stateCode, positionMs, speed, SystemClock.elapsedRealtime())
             .build()
 
@@ -391,19 +610,27 @@ class WindChimePlaybackService : Service() {
     }
 
     private fun publishMetadataAndNotification(fp: NotificationFingerprint, cover: Bitmap?) {
+        val effectiveCover = cover ?: getDefaultCoverBitmap()
+        val subtitle = fp.artist.ifBlank { fp.album }
+
         val metaBuilder = MediaMetadata.Builder()
+            .putString(MediaMetadata.METADATA_KEY_MEDIA_ID, fp.trackId.toString())
             .putString(MediaMetadata.METADATA_KEY_TITLE, fp.title)
+            .putString(MediaMetadata.METADATA_KEY_DISPLAY_TITLE, fp.title)
             .putString(MediaMetadata.METADATA_KEY_ARTIST, fp.artist)
+            .putString(MediaMetadata.METADATA_KEY_DISPLAY_SUBTITLE, subtitle)
             .putString(MediaMetadata.METADATA_KEY_ALBUM, fp.album)
+            .putString(MediaMetadata.METADATA_KEY_DISPLAY_DESCRIPTION, fp.album)
             .putLong(MediaMetadata.METADATA_KEY_DURATION, fp.durationMs)
-        if (cover != null) {
-            metaBuilder.putBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART, cover)
-            metaBuilder.putBitmap(MediaMetadata.METADATA_KEY_ART, cover)
+        if (effectiveCover != null) {
+            metaBuilder.putBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART, effectiveCover)
+            metaBuilder.putBitmap(MediaMetadata.METADATA_KEY_ART, effectiveCover)
+            metaBuilder.putBitmap(MediaMetadata.METADATA_KEY_DISPLAY_ICON, effectiveCover)
         }
         mediaSession.setMetadata(metaBuilder.build())
         mediaSession.isActive = true
 
-        val notification = buildMediaNotification(fp, cover)
+        val notification = buildMediaNotification(fp, effectiveCover)
         lastNotifiedFingerprint = fp
         notifRebuildCounter.incrementAndGet()
 
@@ -427,16 +654,20 @@ class WindChimePlaybackService : Service() {
         }
     }
 
-    private fun buildMediaNotification(fp: NotificationFingerprint, cover: Bitmap?): Notification {
+    private fun buildContentPendingIntent(): PendingIntent {
         val launchIntent = Intent(this, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
         }
-        val contentIntent = PendingIntent.getActivity(
+        return PendingIntent.getActivity(
             this,
             0,
             launchIntent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
+    }
+
+    private fun buildMediaNotification(fp: NotificationFingerprint, cover: Bitmap?): Notification {
+        val contentIntent = buildContentPendingIntent()
 
         val prevAction = Notification.Action.Builder(
             Icon.createWithResource(this, R.drawable.ic_notif_prev),
@@ -468,6 +699,12 @@ class WindChimePlaybackService : Service() {
             servicePendingIntent(ACTION_CMD_FAVORITE, 4),
         ).build()
 
+        val modeAction = Notification.Action.Builder(
+            Icon.createWithResource(this, playModeIconRes(fp.playMode)),
+            playModeLabel(fp.playMode),
+            servicePendingIntent(ACTION_CMD_CYCLE_MODE, 5),
+        ).build()
+
         val style = Notification.MediaStyle()
             .setMediaSession(mediaSession.sessionToken)
             .setShowActionsInCompactView(0, 1, 2)
@@ -481,6 +718,9 @@ class WindChimePlaybackService : Service() {
 
         builder
             .setSmallIcon(R.drawable.ic_notif_music)
+            .setColor(SAKURA_ACCENT_COLOR)
+            .setColorized(true)
+            .setCategory(Notification.CATEGORY_TRANSPORT)
             .setContentTitle(fp.title)
             .setContentText(fp.artist.ifBlank { fp.album })
             .setSubText(fp.album.takeIf { it.isNotBlank() && fp.artist.isNotBlank() })
@@ -493,6 +733,7 @@ class WindChimePlaybackService : Service() {
             .addAction(playPauseAction)
             .addAction(nextAction)
             .addAction(favAction)
+            .addAction(modeAction)
             .setStyle(style)
 
         if (cover != null) {
@@ -536,11 +777,26 @@ class WindChimePlaybackService : Service() {
                 AudioManager.AUDIOFOCUS_GAIN,
             )
         }
-        hasAudioFocus = (result == AudioManager.AUDIOFOCUS_REQUEST_GRANTED)
+        when (result) {
+            AudioManager.AUDIOFOCUS_REQUEST_GRANTED -> {
+                hasAudioFocus = true
+                delayedFocusPending = false
+            }
+            AudioManager.AUDIOFOCUS_REQUEST_DELAYED -> {
+                hasAudioFocus = false
+                delayedFocusPending = true
+                resumeOnFocusGain = true
+                emitCommand("pause", mapOf("reason" to "audio_focus_delayed"))
+            }
+            else -> {
+                hasAudioFocus = false
+                delayedFocusPending = false
+            }
+        }
     }
 
     private fun abandonAudioFocus() {
-        if (!hasAudioFocus) return
+        if (!hasAudioFocus && !delayedFocusPending && audioFocusRequest == null) return
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             audioFocusRequest?.let { audioManager.abandonAudioFocusRequest(it) }
             audioFocusRequest = null
@@ -549,8 +805,41 @@ class WindChimePlaybackService : Service() {
             audioManager.abandonAudioFocus(audioFocusChangeListener)
         }
         hasAudioFocus = false
+        delayedFocusPending = false
         resumeOnFocusGain = false
         isDucked = false
+    }
+
+    private fun isExternalPlaybackRoute(device: AudioDeviceInfo): Boolean {
+        if (!device.isSink) return false
+        return when (device.type) {
+            AudioDeviceInfo.TYPE_WIRED_HEADSET,
+            AudioDeviceInfo.TYPE_WIRED_HEADPHONES,
+            AudioDeviceInfo.TYPE_USB_HEADSET,
+            AudioDeviceInfo.TYPE_USB_DEVICE,
+            AudioDeviceInfo.TYPE_BLUETOOTH_A2DP,
+            AudioDeviceInfo.TYPE_LINE_ANALOG,
+            AudioDeviceInfo.TYPE_LINE_DIGITAL -> true
+            else -> Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+                (device.type == AudioDeviceInfo.TYPE_BLE_HEADSET ||
+                    device.type == AudioDeviceInfo.TYPE_BLE_SPEAKER)
+        }
+    }
+
+    private fun registerAudioDeviceCallback() {
+        if (audioDeviceCallbackRegistered) return
+        audioManager.registerAudioDeviceCallback(audioDeviceCallback, mainHandler)
+        audioDeviceCallbackRegistered = true
+    }
+
+    private fun unregisterAudioDeviceCallback() {
+        if (!audioDeviceCallbackRegistered) return
+        try {
+            audioManager.unregisterAudioDeviceCallback(audioDeviceCallback)
+        } catch (_: Throwable) {
+            // Safe ignore
+        }
+        audioDeviceCallbackRegistered = false
     }
 
     private fun registerNoisyReceiver() {
@@ -573,6 +862,28 @@ class WindChimePlaybackService : Service() {
             // Already unregistered
         }
         noisyReceiverRegistered = false
+    }
+
+    private fun registerShutdownReceiver() {
+        if (shutdownReceiverRegistered) return
+        val filter = IntentFilter(Intent.ACTION_SHUTDOWN)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            registerReceiver(shutdownReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
+        } else {
+            @Suppress("DEPRECATION")
+            registerReceiver(shutdownReceiver, filter)
+        }
+        shutdownReceiverRegistered = true
+    }
+
+    private fun unregisterShutdownReceiver() {
+        if (!shutdownReceiverRegistered) return
+        try {
+            unregisterReceiver(shutdownReceiver)
+        } catch (_: IllegalArgumentException) {
+            // Already unregistered
+        }
+        shutdownReceiverRegistered = false
     }
 
     private fun acquireWakeLock() {

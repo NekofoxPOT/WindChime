@@ -73,6 +73,25 @@ pub trait RealtimeOutputStream: Send {
     fn start(&mut self) -> Result<(), AudioSinkError>;
     fn pause(&mut self) -> Result<(), AudioSinkError>;
     fn stop(&mut self) -> Result<(), AudioSinkError>;
+
+    /// True if the OS has disconnected or invalidated the hardware audio stream
+    /// (e.g. phone call interruption, Bluetooth/headset route change, exclusive focus hijack).
+    fn is_disconnected(&self) -> bool {
+        false
+    }
+
+    /// Ensures the underlying hardware stream is started and healthy, automatically
+    /// reopening a fresh stream if disconnected, and returns the live sample rate.
+    fn ensure_running(&mut self) -> Result<u32, AudioSinkError> {
+        self.start()?;
+        Ok(self.actual_sample_rate_hz())
+    }
+
+    /// Forces a clean close + reopen of the hardware stream while preserving the
+    /// bound [`RealtimeConsumer`], returning the newly negotiated sample rate.
+    fn recover_stream(&mut self) -> Result<u32, AudioSinkError> {
+        self.ensure_running()
+    }
 }
 
 /// Opens the native hardware output stream for the current platform, binding `consumer`

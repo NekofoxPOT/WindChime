@@ -1,14 +1,17 @@
+import 'dart:math' as math;
+
 import 'package:material_ui/material_ui.dart';
 import 'package:windchime/app/widgets/feather_mask.dart';
 
-/// 1:1 original `glass_ui` continuous one-way marquee (`title.css` & `files_slide frame.css`):
+/// Seamless continuous one-way liquid-glass marquee for Player, Queue, and Library titles:
 ///
 /// - Renders zero-overhead static `Text` whenever content fits inside available width.
-/// - Measures exact rendered width using `MediaQuery.textScalerOf(context)` and merged
-///   `DefaultTextStyle` so CJK/bold/scaled fonts never miss overflow detection.
-/// - When overflowing, applies soft edge feathering and scrolls continuously right-to-left
-///   (`8s linear infinite`, `+115% -> -110%`, zero pause, zero rewind) via a single GPU
-///   `Transform.translate` inside an isolated `RepaintBoundary`.
+/// - Measures exact rendered width & single-line height using `MediaQuery.textScalerOf(context)`
+///   and merged `DefaultTextStyle` so CJK/bold/scaled fonts never miss overflow detection and
+///   never collapse or hide sibling artist lines inside unbounded `Column` rows.
+/// - When overflowing, starts immediately visible at `dx = 0` (zero blank leading gap!) and
+///   loops seamlessly `[text] + gap + [text]` at a comfortable constant reading speed (~36 px/s)
+///   inside an isolated GPU `RepaintBoundary`.
 class WindChimeMarqueeText extends StatefulWidget {
   const WindChimeMarqueeText({
     super.key,
@@ -16,7 +19,7 @@ class WindChimeMarqueeText extends StatefulWidget {
     required this.style,
     this.textAlign = TextAlign.left,
     this.featherPreset = WindChimeFeatherPreset.horizontal8,
-    this.cycleDuration = const Duration(seconds: 8),
+    this.pixelsPerSecond = 36.0,
     this.enabled = true,
   });
 
@@ -24,7 +27,7 @@ class WindChimeMarqueeText extends StatefulWidget {
   final TextStyle style;
   final TextAlign textAlign;
   final WindChimeFeatherPreset featherPreset;
-  final Duration cycleDuration;
+  final double pixelsPerSecond;
   final bool enabled;
 
   @override
@@ -41,30 +44,35 @@ class _WindChimeMarqueeTextState extends State<WindChimeMarqueeText>
     super.initState();
     _controller = AnimationController(
       vsync: this,
-      duration: widget.cycleDuration,
+      duration: const Duration(seconds: 8),
     );
   }
 
   @override
   void didUpdateWidget(covariant WindChimeMarqueeText oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.cycleDuration != widget.cycleDuration) {
-      _controller.duration = widget.cycleDuration;
-    }
     if (oldWidget.text != widget.text) {
-      _controller.reset();
+      _controller.value = 0.0;
       if (_isAnimating) {
         _controller.repeat();
       }
     }
   }
 
-  void _syncAnimation(bool shouldRun) {
-    if (shouldRun == _isAnimating) return;
-    _isAnimating = shouldRun;
+  void _syncAnimation(bool shouldRun, Duration targetDuration) {
     if (shouldRun) {
-      _controller.repeat();
-    } else {
+      final durationChanged = _controller.duration != targetDuration;
+      if (!_isAnimating || durationChanged) {
+        _isAnimating = true;
+        final prevProgress = _controller.value;
+        _controller.duration = targetDuration;
+        _controller.repeat(min: 0.0, max: 1.0, period: targetDuration);
+        if (durationChanged && prevProgress > 0.0 && prevProgress < 1.0) {
+          _controller.value = prevProgress;
+        }
+      }
+    } else if (_isAnimating) {
+      _isAnimating = false;
       _controller
         ..stop()
         ..value = 0.0;
@@ -94,6 +102,7 @@ class _WindChimeMarqueeTextState extends State<WindChimeMarqueeText>
         )..layout();
 
         final double textWidth = painter.width;
+        final double textHeight = painter.height.ceilToDouble();
         final double maxW = constraints.maxWidth;
         final bool overflows =
             widget.enabled &&
@@ -102,7 +111,17 @@ class _WindChimeMarqueeTextState extends State<WindChimeMarqueeText>
             maxW > 8.0 &&
             textWidth > maxW - 1.0;
 
-        _syncAnimation(overflows);
+        final double gap = math.max(40.0, maxW.isFinite ? maxW * 0.24 : 40.0);
+        final double cycleDistance = textWidth + gap;
+        final double speed = widget.pixelsPerSecond.clamp(16.0, 120.0);
+        final Duration targetDuration = Duration(
+          milliseconds: ((cycleDistance / speed) * 1000.0).round().clamp(
+            4000,
+            24000,
+          ),
+        );
+
+        _syncAnimation(overflows, targetDuration);
 
         if (!overflows) {
           return Text(
@@ -114,12 +133,6 @@ class _WindChimeMarqueeTextState extends State<WindChimeMarqueeText>
           );
         }
 
-        // Exact CSS `@keyframes marquee`: starts just past right edge (+maxW * 1.08),
-        // travels linearly across to completely past left edge (-textWidth * 1.05).
-        final double startX = maxW * 1.05;
-        final double endX = -(textWidth + maxW * 0.08);
-        final double span = startX - endX;
-
         final Widget staticText = Text(
           widget.text,
           maxLines: 1,
@@ -128,21 +141,36 @@ class _WindChimeMarqueeTextState extends State<WindChimeMarqueeText>
           style: effectiveStyle,
         );
 
+        final Widget seamlessTrack = Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            staticText,
+            SizedBox(width: gap),
+            staticText,
+          ],
+        );
+
+        // Pin exact single-line `height: textHeight` so `OverflowBox` inside an
+        // unbounded `Column` (Queue/Library track rows) NEVER collapses to 0 or
+        // pushes sibling artist text off-screen!
         return RepaintBoundary(
           child: SizedBox(
             width: maxW,
+            height: textHeight,
             child: WindChimeFeatherMask(
               preset: widget.featherPreset,
               child: ClipRect(
                 child: AnimatedBuilder(
                   animation: _controller,
-                  child: staticText,
+                  child: seamlessTrack,
                   builder: (context, child) {
-                    final dx = startX - (_controller.value * span);
+                    final dx = -(_controller.value * cycleDistance);
                     return OverflowBox(
                       alignment: Alignment.centerLeft,
                       minWidth: 0,
                       maxWidth: double.infinity,
+                      minHeight: textHeight,
+                      maxHeight: textHeight,
                       child: Transform.translate(
                         offset: Offset(dx, 0),
                         child: child,

@@ -62,6 +62,13 @@ class _WindChimePlayerPageState extends ConsumerState<WindChimePlayerPage> {
       HapticFeedback.selectionClick();
       setState(() => _hwVolume = snap);
     });
+    unawaited(_syncInitialVolume());
+  }
+
+  Future<void> _syncInitialVolume() async {
+    final snap = await WindChimePlatformBridge.instance.getSystemVolume();
+    if (!mounted) return;
+    setState(() => _hwVolume = snap);
   }
 
   @override
@@ -364,27 +371,46 @@ class _WindChimePlayerPageState extends ConsumerState<WindChimePlayerPage> {
     const double expandedW = 150.0;
     const double capsuleH = 40.0;
 
-    final maxSteps = _hwVolume.max.clamp(1, 30);
-    final currentStep = _hwVolume.current.clamp(0, maxSteps);
-    final ratio = currentStep / maxSteps;
+    // Honor the exact OEM-reported [min..max] volume scale (e.g. 0..15 AOSP, 0..30,
+    // or 0..150 HyperOS/MIUI/Samsung Sound Assistant — NEVER artificially cap at 30!).
+    final minStep = _hwVolume.min;
+    final maxStep = math.max(_hwVolume.max, minStep + 1);
+    final currentStep = _hwVolume.current.clamp(minStep, maxStep);
+    final ratio = ((currentStep - minStep) / (maxStep - minStep)).clamp(
+      0.0,
+      1.0,
+    );
     final Color targetIconColor =
         (!expanded && _volumePressed && glass.buttonHighlightEnabled)
         ? glass.accentColor
         : glass.foregroundStrongColor;
 
     void handleDrag(double localDx, double liveWidth) {
-      final denom = math.max(liveWidth, expandedW);
+      final denom = liveWidth > 1.0 ? liveWidth : expandedW;
       final nextRatio = (localDx / denom).clamp(0.0, 1.0);
-      final nextLevel = (nextRatio * maxSteps).round();
+      final nextLevel = (minStep + (nextRatio * (maxStep - minStep)).round())
+          .clamp(minStep, maxStep);
       if (nextLevel != _hwVolume.current) {
         HapticFeedback.selectionClick();
         setState(
           () => _hwVolume = HardwareVolumeSnapshot(
+            min: minStep,
             current: nextLevel,
-            max: maxSteps,
+            max: maxStep,
           ),
         );
-        unawaited(WindChimePlatformBridge.instance.setSystemVolume(nextLevel));
+        unawaited(
+          WindChimePlatformBridge.instance.setSystemVolume(nextLevel).then((
+            actual,
+          ) {
+            if (!mounted || _volumeDragging) return;
+            if (actual.current != _hwVolume.current ||
+                actual.max != _hwVolume.max ||
+                actual.min != _hwVolume.min) {
+              setState(() => _hwVolume = actual);
+            }
+          }),
+        );
       }
     }
 

@@ -28,6 +28,9 @@ enum WindChimeIconData {
   dragHandle,
   trash,
   search,
+  audioWave,
+  windChimeBell,
+  communityJoin,
 }
 
 class _SvgSpec {
@@ -210,6 +213,31 @@ const Map<WindChimeIconData, _SvgSpec> _kIconSpecs = {
       'M15.5 14H14.71L14.43 13.73C15.41 12.59 16 11.11 16 9.5C16 5.91 13.09 3 9.5 3C5.91 3 3 5.91 3 9.5C3 13.09 5.91 16 9.5 16C11.11 16 12.59 15.41 13.73 14.43L14 14.71V15.5L19 20.49L20.49 19L15.5 14ZM9.5 14C7.01 14 5 11.99 5 9.5C5 7.01 7.01 5 9.5 5C11.99 5 14 7.01 14 9.5C14 11.99 11.99 14 9.5 14Z',
     ],
   ),
+  // Audio & Diagnostics: 5-bar rounded Hi-Res audio waveform matching `glass_ui` pill stroke weight
+  WindChimeIconData.audioWave: _SvgSpec(
+    viewBox: 24,
+    paths: [
+      'M3.25 8.75C2.56 8.75 2 9.31 2 10V14C2 14.69 2.56 15.25 3.25 15.25C3.94 15.25 4.5 14.69 4.5 14V10C4.5 9.31 3.94 8.75 3.25 8.75Z',
+      'M7.62 5.25C6.93 5.25 6.37 5.81 6.37 6.5V17.5C6.37 18.19 6.93 18.75 7.62 18.75C8.31 18.75 8.87 18.19 8.87 17.5V6.5C8.87 5.81 8.31 5.25 7.62 5.25Z',
+      'M12 2.5C11.31 2.5 10.75 3.06 10.75 3.75V20.25C10.75 20.94 11.31 21.5 12 21.5C12.69 21.5 13.25 20.94 13.25 20.25V3.75C13.25 3.06 12.69 2.5 12 2.5Z',
+      'M16.38 5.25C15.69 5.25 15.13 5.81 15.13 6.5V17.5C15.13 18.19 15.69 18.75 16.38 18.75C17.07 18.75 17.63 18.19 17.63 17.5V6.5C17.63 5.81 17.07 5.25 16.38 5.25Z',
+      'M20.75 8.75C20.06 8.75 19.5 9.31 19.5 10V14C19.5 14.69 20.06 15.25 20.75 15.25C21.44 15.25 22 14.69 22 14V10C22 9.31 21.44 8.75 20.75 8.75Z',
+    ],
+  ),
+  // Original WindChime engine bell icon (verbatim `setting/lin_player.svg`)
+  WindChimeIconData.windChimeBell: _SvgSpec(
+    viewBox: 1024,
+    paths: [
+      'M557.143415 84.579902V36.514341C557.143415 26.22439 546.990829 12.487805 533.441561 12.487805c-10.165073 0-16.945951 10.302439-16.945951 24.026536v51.499708c-101.613268 6.868293-182.921366 72.092098-182.921366 147.618341 0 30.907317 13.561756 61.802146 37.26361 85.828683l3.396683 3.434147c33.866927 34.341463 84.679805 54.933854 142.261073 61.802146v116.723512h-94.844878c-6.76839 0-13.549268 6.868293-16.933464 10.302439-3.384195 3.421659-3.384195 6.868293-3.384195 10.289951 0 3.434146 0 6.868293 3.371707 10.302439 60.977951 154.486634-71.130537 329.578146-94.83239 353.604683h-6.780878c-3.384195 3.434146-3.384195 6.868293-3.384195 13.736586 0 3.434146 3.384195 10.302439 3.384195 13.736585 3.384195 3.421659 10.165073 6.868293 23.714342 6.868293 155.822829-34.341463 206.635707 72.07961 206.635707 72.079609 0 10.302439 13.549268 17.170732 16.933463 17.170732 10.165073 0 13.549268-3.434146 13.549269-6.868293 50.812878-51.499707 81.29561-151.052488 91.460683-288.380878 6.76839-102.986927 0-188.81561 0-188.815609 0-10.302439-10.165073-20.604878-23.72683-20.604878h-81.295609v-123.579317c57.593756-3.434146 108.406634-24.039024 142.273561-58.368 3.396683 0 6.780878-3.434146 6.780878-6.868293 27.098537-20.604878 37.26361-48.053073 37.263609-82.394537 3.384195-82.394537-77.911415-144.184195-179.53717-151.052488z m94.857365 223.157074c-33.879415 20.604878-77.923902 30.894829-118.559219 30.894829-44.044488 0-84.692293-10.302439-115.175024-30.894829 44.032-24.039024 135.492683-61.802146 233.734243 0z m-111.790829-75.538732c-23.714341 0-47.416195 3.434146-64.362146 10.302439-40.647805 10.302439-67.746341 27.473171-88.064 37.763122-10.165073-13.736585-13.549268-30.894829-13.549268-44.631415 0-61.789659 71.130537-106.421073 159.207024-106.421073 91.448195 0 165.975415 48.065561 165.975415 106.421073 0 17.170732-3.384195 30.907317-13.549269 44.631415-54.197073-37.763122-105.009951-48.065561-145.657756-48.065561z m10.165073 717.524293c-10.165073-13.736585-23.714341-27.473171-44.032-37.77561-27.098537-17.158244-67.758829-37.763122-128.724292-37.763122h-10.165073c16.933463-24.026537 33.879415-51.48722 47.428682-82.382049 44.032-89.262829 54.197073-175.091512 33.866927-250.630244h67.746342c0 10.302439 10.165073 20.604878 20.330146 20.604878s20.317659-10.302439 20.317659-20.604878h54.197073c10.165073 65.236293 13.549268 298.683317-60.965464 408.551025z',
+    ],
+  ),
+  // Original Join Community paper-plane icon (verbatim `setting/join.svg`)
+  WindChimeIconData.communityJoin: _SvgSpec(
+    viewBox: 24,
+    paths: [
+      'M21.65 14.09Q22.51 13.73 22.84 12.88Q23.16 12.02 22.84 11.18Q22.51 10.34 21.65 9.96L4.18 2.26Q3.29 1.87 2.39 2.27Q1.49 2.66 1.12 3.54Q0.74 4.42 1.22 5.26L4.25 10.85L18.12 11.59Q18.41 11.59 18.52 11.81Q18.62 12.02 18.52 12.22Q18.41 12.41 18.12 12.41L4.27 13.18L1.22 18.74Q0.74 19.58 1.12 20.46Q1.49 21.34 2.39 21.74Q3.29 22.15 4.18 21.74L21.65 14.09Z',
+    ],
+  ),
 };
 
 final Map<WindChimeIconData, List<Path>> _cachedPaths = {};
@@ -303,20 +331,23 @@ class _WindChimeSvgPainter extends CustomPainter {
   }
 }
 
-/// Lightweight standards-compliant SVG path parser supporting M/m, L/l, H/h, V/v, Q/q, C/c, Z/z.
+/// Lightweight standards-compliant SVG path parser supporting M/m, L/l, H/h, V/v, Q/q, C/c, S/s, Z/z.
 Path _parseSvgPath(String d) {
   final path = Path()..fillType = PathFillType.evenOdd;
   final tokenReg = RegExp(
-    r'[MmLlHhVvQqCcZz]|[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?',
+    r'[MmLlHhVvQqCcSsZz]|[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?',
   );
   final tokens = tokenReg.allMatches(d).map((m) => m.group(0)!).toList();
 
   var i = 0;
   var cmd = '';
+  var lastCmd = '';
   var curX = 0.0;
   var curY = 0.0;
   var startX = 0.0;
   var startY = 0.0;
+  var lastCtrlX = 0.0;
+  var lastCtrlY = 0.0;
 
   bool isCommand(String s) => s.length == 1 && RegExp(r'[A-Za-z]').hasMatch(s);
   double nextNum() => double.parse(tokens[i++]);
@@ -376,6 +407,8 @@ Path _parseSvgPath(String d) {
         final cy = nextNum();
         curX = nextNum();
         curY = nextNum();
+        lastCtrlX = cx;
+        lastCtrlY = cy;
         path.quadraticBezierTo(cx, cy, curX, curY);
         break;
       case 'q':
@@ -383,6 +416,8 @@ Path _parseSvgPath(String d) {
         final cy = curY + nextNum();
         curX += nextNum();
         curY += nextNum();
+        lastCtrlX = cx;
+        lastCtrlY = cy;
         path.quadraticBezierTo(cx, cy, curX, curY);
         break;
       case 'C':
@@ -392,6 +427,8 @@ Path _parseSvgPath(String d) {
         final c2y = nextNum();
         curX = nextNum();
         curY = nextNum();
+        lastCtrlX = c2x;
+        lastCtrlY = c2y;
         path.cubicTo(c1x, c1y, c2x, c2y, curX, curY);
         break;
       case 'c':
@@ -401,6 +438,34 @@ Path _parseSvgPath(String d) {
         final c2y = curY + nextNum();
         curX += nextNum();
         curY += nextNum();
+        lastCtrlX = c2x;
+        lastCtrlY = c2y;
+        path.cubicTo(c1x, c1y, c2x, c2y, curX, curY);
+        break;
+      case 'S':
+        final hasPrevCubic =
+            lastCmd == 'C' || lastCmd == 'c' || lastCmd == 'S' || lastCmd == 's';
+        final c1x = hasPrevCubic ? (2.0 * curX - lastCtrlX) : curX;
+        final c1y = hasPrevCubic ? (2.0 * curY - lastCtrlY) : curY;
+        final c2x = nextNum();
+        final c2y = nextNum();
+        curX = nextNum();
+        curY = nextNum();
+        lastCtrlX = c2x;
+        lastCtrlY = c2y;
+        path.cubicTo(c1x, c1y, c2x, c2y, curX, curY);
+        break;
+      case 's':
+        final hasPrevCubic =
+            lastCmd == 'C' || lastCmd == 'c' || lastCmd == 'S' || lastCmd == 's';
+        final c1x = hasPrevCubic ? (2.0 * curX - lastCtrlX) : curX;
+        final c1y = hasPrevCubic ? (2.0 * curY - lastCtrlY) : curY;
+        final c2x = curX + nextNum();
+        final c2y = curY + nextNum();
+        curX += nextNum();
+        curY += nextNum();
+        lastCtrlX = c2x;
+        lastCtrlY = c2y;
         path.cubicTo(c1x, c1y, c2x, c2y, curX, curY);
         break;
       case 'Z':
@@ -413,6 +478,7 @@ Path _parseSvgPath(String d) {
         i++;
         break;
     }
+    lastCmd = cmd;
   }
   return path;
 }

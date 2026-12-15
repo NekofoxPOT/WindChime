@@ -22,14 +22,21 @@ class PlatformPermissions {
   );
 }
 
-/// Hardware media volume step snapshot (0..max, typically 0..15 on Android).
+/// Hardware media volume step snapshot (`min..max`, e.g. `0..15`, `0..30`, or `0..150` on HyperOS/MIUI).
 class HardwareVolumeSnapshot {
-  const HardwareVolumeSnapshot({required this.current, required this.max});
+  const HardwareVolumeSnapshot({
+    this.min = 0,
+    required this.current,
+    required this.max,
+  });
 
+  final int min;
   final int current;
   final int max;
 
-  double get ratio => max <= 0 ? 0.0 : (current / max).clamp(0.0, 1.0);
+  int get span => (max - min) <= 0 ? 1 : (max - min);
+
+  double get ratio => ((current - min) / span).clamp(0.0, 1.0);
 }
 
 /// Suggested local music directory candidate returned by Android host.
@@ -118,19 +125,20 @@ class WindChimePlatformBridge {
         }
         break;
       case 'onHardwareVolumeChanged':
-        final current = (args['current'] as num?)?.toInt() ?? 0;
+        final min = (args['min'] as num?)?.toInt() ?? 0;
+        final current = (args['current'] as num?)?.toInt() ?? min;
         final max = (args['max'] as num?)?.toInt() ?? 15;
         _hardwareVolumeController.add(
-          HardwareVolumeSnapshot(current: current, max: max),
+          HardwareVolumeSnapshot(min: min, current: current, max: max),
         );
         break;
     }
   }
 
-  /// Syncs discrete track / play-state / seek transitions to Android Foreground Service.
+  /// Syncs discrete track / play-state / mode / seek transitions to Android Foreground Service.
   ///
   /// NEVER call this on 200ms position ticks — only pass `reason`:
-  /// `"track"`, `"state"`, `"favorite"`, `"seek"`, or `"stop"`.
+  /// `"track"`, `"state"`, `"favorite"`, `"mode"`, `"seek"`, or `"stop"`.
   Future<void> syncMediaState({
     required int trackId,
     required String title,
@@ -141,6 +149,7 @@ class WindChimePlatformBridge {
     required int positionMs,
     required bool isPlaying,
     required bool isFavorite,
+    String playMode = 'listLoop',
     required String reason,
   }) async {
     if (!isAndroidHost) return;
@@ -155,6 +164,7 @@ class WindChimePlatformBridge {
         'positionMs': positionMs,
         'isPlaying': isPlaying,
         'isFavorite': isFavorite,
+        'playMode': playMode,
         'reason': reason,
       });
     } on MissingPluginException {
@@ -186,6 +196,7 @@ class WindChimePlatformBridge {
         {'enabled': enabled},
       );
       return HardwareVolumeSnapshot(
+        min: (res?['min'] as num?)?.toInt() ?? 0,
         current: (res?['current'] as num?)?.toInt() ?? 12,
         max: (res?['max'] as num?)?.toInt() ?? 15,
       );
@@ -203,6 +214,7 @@ class WindChimePlatformBridge {
         'getSystemVolume',
       );
       return HardwareVolumeSnapshot(
+        min: (res?['min'] as num?)?.toInt() ?? 0,
         current: (res?['current'] as num?)?.toInt() ?? 12,
         max: (res?['max'] as num?)?.toInt() ?? 15,
       );
@@ -221,6 +233,7 @@ class WindChimePlatformBridge {
         {'level': level},
       );
       return HardwareVolumeSnapshot(
+        min: (res?['min'] as num?)?.toInt() ?? 0,
         current: (res?['current'] as num?)?.toInt() ?? level,
         max: (res?['max'] as num?)?.toInt() ?? 15,
       );

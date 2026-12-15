@@ -74,6 +74,11 @@ class _WindChimeFloatingTaskbarState
   Animation<double>? _miniSlideAnimation;
   double _miniSlotWidth = 280.0;
   double _miniSlideOffset = 0.0;
+  double _miniBaseOffset = 0.0;
+  double _miniLastPointerX = 0.0;
+  int _miniLastPointerUs = 0;
+  double _miniVelocityPxPerSec = 0.0;
+  int _miniAnimToken = 0;
   bool _miniThresholdCrossed = false;
   bool _miniCommitting = false;
   String? _frozenCurrentTitle;
@@ -86,7 +91,9 @@ class _WindChimeFloatingTaskbarState
   Timer? _optimisticClearTimer;
 
   static const double _navIconSize = 25.0;
-  static const double _switchThresholdPx = 50.0;
+  static const double _switchThresholdPx = 36.0;
+  static const double _quickFlickMinDx = 18.0;
+  static const double _quickFlickVelocityPxPerSec = 220.0;
 
   static const List<WindChimeIconData> _navIcons = [
     WindChimeIconData.queue,
@@ -229,26 +236,41 @@ class _WindChimeFloatingTaskbarState
     required Curve curve,
     VoidCallback? onComplete,
   }) {
+    final token = ++_miniAnimToken;
     _miniSlideController.stop();
     _miniSlideController.duration = duration;
     _miniSlideAnimation = Tween<double>(begin: _miniSlideOffset, end: to)
         .animate(CurvedAnimation(parent: _miniSlideController, curve: curve));
-    _miniSlideController.forward(from: 0.0).whenCompleteOrCancel(() {
-      if (mounted) {
-        onComplete?.call();
-      }
-    });
+    _miniSlideController.forward(from: 0.0).then<void>(
+      (_) {
+        // Strictly ignore cancelled/superseded animations so catching a rebound
+        // mid-flight NEVER wipes freshly frozen prev/next tracks!
+        if (mounted && token == _miniAnimToken) {
+          onComplete?.call();
+        }
+      },
+      onError: (_) {},
+    );
   }
 
   void _onMiniPointerDown(PointerDownEvent event) {
     if (_miniCommitting) return;
+    // Invalidate any in-flight rebound animation BEFORE stopping it so its completion
+    // callback cannot fire later and clear `_frozenPrevTrack` / `_frozenNextTrack`.
+    _miniAnimToken++;
     _miniSlideController.stop();
+
     final pos = ref.read(playbackPositionProvider);
     final pb = ref.read(playbackProvider);
     final l10n = ref.read(windChimeL10nProvider);
     final dur = pos.durationMs > 0 ? pos.durationMs : pb.durationMs;
 
+    final caughtMidRebound = _miniSlideOffset.abs() > 1.0;
     _miniStartGlobalX = event.position.dx;
+    _miniBaseOffset = caughtMidRebound ? _miniSlideOffset : 0.0;
+    _miniLastPointerX = event.position.dx;
+    _miniLastPointerUs = event.timeStamp.inMicroseconds;
+    _miniVelocityPxPerSec = 0.0;
     _scrubStartMs = pos.positionMs;
     _scrubPreviewMs = pos.positionMs;
     _scrubDurationMs = dur;
@@ -261,35 +283,49 @@ class _WindChimeFloatingTaskbarState
 
     setState(() {
       _miniPressed = true;
-      _miniDraggingSong = false;
-      _miniSlideOffset = 0.0;
+      _miniDraggingSong = caughtMidRebound;
+      if (!caughtMidRebound) {
+        _miniSlideOffset = 0.0;
+      }
     });
 
     _miniLongPressTimer?.cancel();
-    _miniLongPressTimer = Timer(const Duration(milliseconds: 500), () {
-      if (!mounted || !_miniPressed || _miniDraggingSong) return;
-      final latestPos = ref.read(playbackPositionProvider);
-      final latestDur = latestPos.durationMs > 0
-          ? latestPos.durationMs
-          : ref.read(playbackProvider).durationMs;
-      if (latestDur <= 0) return;
-      HapticFeedback.mediumImpact();
-      ref
-          .read(playbackPositionProvider.notifier)
-          .setScrubbing(true, previewPositionMs: latestPos.positionMs);
-      ref.read(shellNavigationProvider.notifier).setFullscreenScrubActive(true);
-      _showScrubOverlay(latestPos.positionMs, latestDur);
-    });
+    if (!caughtMidRebound) {
+      _miniLongPressTimer = Timer(const Duration(milliseconds: 500), () {
+        if (!mounted || !_miniPressed || _miniDraggingSong) return;
+        final latestPos = ref.read(playbackPositionProvider);
+        final latestDur = latestPos.durationMs > 0
+            ? latestPos.durationMs
+            : ref.read(playbackProvider).durationMs;
+        if (latestDur <= 0) return;
+        HapticFeedback.mediumImpact();
+        ref
+            .read(playbackPositionProvider.notifier)
+            .setScrubbing(true, previewPositionMs: latestPos.positionMs);
+        ref
+            .read(shellNavigationProvider.notifier)
+            .setFullscreenScrubActive(true);
+        _showScrubOverlay(latestPos.positionMs, latestDur);
+      });
+    }
   }
 
   void _onMiniPointerMove(PointerMoveEvent event) {
     if (!_miniPressed) return;
-    final dx = event.position.dx - _miniStartGlobalX;
+    final rawDx = event.position.dx - _miniStartGlobalX;
+    final nowUs = event.timeStamp.inMicroseconds;
+    final dtUs = nowUs - _miniLastPointerUs;
+    if (dtUs > 1000) {
+      final instantV = (event.position.dx - _miniLastPointerX) / (dtUs / 1e6);
+      _miniVelocityPxPerSec = _miniVelocityPxPerSec * 0.35 + instantV * 0.65;
+      _miniLastPointerX = event.position.dx;
+      _miniLastPointerUs = nowUs;
+    }
 
     if (_miniFullscreenScrub) {
       final dur = _scrubDurationMs;
       if (dur > 0) {
-        final deltaMs = (dx * (dur / 400.0)).round();
+        final deltaMs = (rawDx * (dur / 400.0)).round();
         final nextMs = (_scrubStartMs + deltaMs).clamp(0, dur);
         setState(() => _scrubPreviewMs = nextMs);
         ref
@@ -299,28 +335,29 @@ class _WindChimeFloatingTaskbarState
       return;
     }
 
-    // 10px deadzone cancels 500ms long-press timer and enters live neighbor-preview drag
-    if (!_miniDraggingSong && dx.abs() > 10.0) {
+    // 10px deadzone cancels 500ms long-press timer and enters stacked swipe drag
+    if (!_miniDraggingSong && rawDx.abs() > 10.0) {
       _miniLongPressTimer?.cancel();
       _miniDraggingSong = true;
     }
     if (_miniDraggingSong) {
-      final bool hasNeighbor = dx < 0
+      final combinedDx = _miniBaseOffset + rawDx;
+      final bool hasNeighbor = combinedDx < 0
           ? _frozenNextTrack != null
           : _frozenPrevTrack != null;
       final double nextOffset;
       if (hasNeighbor) {
-        nextOffset = dx.clamp(-_miniSlotWidth, _miniSlotWidth);
+        nextOffset = combinedDx.clamp(-_miniSlotWidth, _miniSlotWidth);
         if (!_miniThresholdCrossed && nextOffset.abs() >= _switchThresholdPx) {
           _miniThresholdCrossed = true;
           HapticFeedback.selectionClick();
         } else if (_miniThresholdCrossed &&
-            nextOffset.abs() < _switchThresholdPx - 6.0) {
+            nextOffset.abs() < _switchThresholdPx - 5.0) {
           _miniThresholdCrossed = false;
         }
       } else {
         // Gentle rubber-band resistance when there is no adjacent song in this direction
-        nextOffset = (dx * 0.28).clamp(-36.0, 36.0);
+        nextOffset = (combinedDx * 0.28).clamp(-32.0, 32.0);
       }
       setState(() => _miniSlideOffset = nextOffset);
     }
@@ -333,6 +370,7 @@ class _WindChimeFloatingTaskbarState
     final wasFullscreenScrub = _miniFullscreenScrub;
     final wasDraggingSong = _miniDraggingSong;
     final currentOffset = _miniSlideOffset;
+    final releaseVelocity = _miniVelocityPxPerSec;
 
     setState(() {
       _miniPressed = false;
@@ -351,7 +389,14 @@ class _WindChimeFloatingTaskbarState
       final MiniTrackPreviewDto? neighbor = goNext
           ? _frozenNextTrack
           : _frozenPrevTrack;
-      if (currentOffset.abs() >= _switchThresholdPx &&
+      final double sameDirVelocity = goNext
+          ? -releaseVelocity
+          : releaseVelocity;
+      final bool passedDistance = currentOffset.abs() >= _switchThresholdPx;
+      final bool passedQuickFlick =
+          currentOffset.abs() >= _quickFlickMinDx &&
+          sameDirVelocity >= _quickFlickVelocityPxPerSec;
+      if ((passedDistance || passedQuickFlick) &&
           neighbor != null &&
           _frozenCurrentTrackId != null) {
         _commitCarouselSwitch(goNext: goNext, targetPreview: neighbor);
@@ -365,6 +410,7 @@ class _WindChimeFloatingTaskbarState
             if (!mounted) return;
             setState(() {
               _miniSlideOffset = 0.0;
+              _miniBaseOffset = 0.0;
               _frozenPrevTrack = null;
               _frozenNextTrack = null;
             });
@@ -816,9 +862,10 @@ class _WindChimeFloatingTaskbarState
     required MiniTrackPreviewDto? nextTrack,
     required WindChimeL10n l10n,
   }) {
-    // Freeze active title & neighbors during live drag / commit slide for zero visual jump.
-    // Album cover stays completely stationary on the left (never slides horizontally!).
-    final bool useFrozen = _miniDraggingSong || _miniCommitting;
+    // Freeze active title & neighbors during live drag / commit / rebound so catching
+    // mid-rebound NEVER drops neighbor previews or slides the current title unexpectedly!
+    final bool useFrozen =
+        _miniDraggingSong || _miniCommitting || _miniSlideOffset.abs() > 0.5;
     final String centerTitle = useFrozen
         ? (_frozenCurrentTitle ?? title)
         : (_optimisticTrack != null
@@ -833,10 +880,10 @@ class _WindChimeFloatingTaskbarState
         ? _frozenCurrentTrackId
         : (_optimisticTrack != null ? _optimisticTrack!.trackId : trackId);
     final MiniTrackPreviewDto? activePrev = useFrozen
-        ? _frozenPrevTrack
+        ? (_frozenPrevTrack ?? prevTrack)
         : prevTrack;
     final MiniTrackPreviewDto? activeNext = useFrozen
-        ? _frozenNextTrack
+        ? (_frozenNextTrack ?? nextTrack)
         : nextTrack;
 
     return DecoratedBox(
@@ -893,10 +940,13 @@ class _WindChimeFloatingTaskbarState
                           _miniSlotWidth = slotW;
                           final dx = _miniSlideOffset;
                           final absDx = dx.abs();
-                          final bool commitReady = absDx >= _switchThresholdPx;
-                          final double neighborOpacity =
-                              (0.50 +
-                                      0.50 *
+                          final double depth = (absDx / (slotW * 0.85)).clamp(
+                            0.0,
+                            1.0,
+                          );
+                          final double incomingOpacity =
+                              (0.60 +
+                                      0.40 *
                                           (absDx / _switchThresholdPx).clamp(
                                             0.0,
                                             1.0,
@@ -913,35 +963,33 @@ class _WindChimeFloatingTaskbarState
                             );
                           }
 
-                          // Swipe LEFT (`dx < 0` -> Next): Current stationary on bottom [0..splitX],
-                          // Next slides in on top at `left: splitX`!
+                          // Swipe LEFT (`dx < 0` -> Next): Current stays stationary on bottom
+                          // and smoothly scales BACKWARD into depth (1.0 -> 0.84) & fades (1.0 -> 0.18)
+                          // as Next slides in from the right (and scales forward when Next withdraws!).
                           if (dx < 0 && activeNext != null) {
                             final splitX = (slotW + dx).clamp(0.0, slotW);
-                            final progress = (absDx / slotW).clamp(0.0, 1.0);
+                            final bottomScale = lerpDouble(1.0, 0.84, depth)!;
+                            final bottomOpacity = lerpDouble(1.0, 0.18, depth)!;
                             return ClipRect(
                               child: Stack(
                                 clipBehavior: Clip.none,
                                 children: [
-                                  // Bottom layer: Current title stays 100% STILL in place
                                   if (splitX > 0.5)
                                     _buildStationaryClippedTitle(
                                       clipWidth: splitX,
                                       fullWidth: slotW,
                                       text: centerTitle,
                                       color: glass.foregroundStrongColor,
-                                      opacity: (1.0 - progress * 0.42).clamp(
-                                        0.58,
-                                        1.0,
-                                      ),
+                                      opacity: bottomOpacity,
+                                      scale: bottomScale,
                                     ),
-                                  // Top layer: Next title glides in from right over Current
                                   Positioned(
                                     left: splitX,
                                     top: 0,
                                     bottom: 0,
                                     width: slotW,
                                     child: Opacity(
-                                      opacity: neighborOpacity,
+                                      opacity: incomingOpacity,
                                       child: Align(
                                         alignment: Alignment.centerLeft,
                                         child: _buildMiniTitleText(
@@ -949,9 +997,7 @@ class _WindChimeFloatingTaskbarState
                                             activeNext,
                                             l10n,
                                           ),
-                                          color: commitReady
-                                              ? glass.accentColor
-                                              : glass.foregroundStrongColor,
+                                          color: glass.foregroundStrongColor,
                                         ),
                                       ),
                                     ),
@@ -961,16 +1007,17 @@ class _WindChimeFloatingTaskbarState
                             );
                           }
 
-                          // Swipe RIGHT (`dx > 0` -> Prev): Previous stationary on bottom [0..splitX],
-                          // Current slides rightward off the top at `left: splitX`!
+                          // Swipe RIGHT (`dx > 0` -> Prev): Previous stays stationary on bottom
+                          // and smoothly scales FORWARD out of depth (0.84 -> 1.0) & fades in (0.18 -> 1.0)
+                          // as Current slides rightward off the stack!
                           if (dx > 0 && activePrev != null) {
                             final splitX = dx.clamp(0.0, slotW);
-                            final progress = (absDx / slotW).clamp(0.0, 1.0);
+                            final bottomScale = lerpDouble(0.84, 1.0, depth)!;
+                            final bottomOpacity = lerpDouble(0.18, 1.0, depth)!;
                             return ClipRect(
                               child: Stack(
                                 clipBehavior: Clip.none,
                                 children: [
-                                  // Bottom layer: Previous title stays 100% STILL in place!
                                   if (splitX > 0.5)
                                     _buildStationaryClippedTitle(
                                       clipWidth: splitX,
@@ -979,20 +1026,18 @@ class _WindChimeFloatingTaskbarState
                                         activePrev,
                                         l10n,
                                       ),
-                                      color: commitReady
-                                          ? glass.accentColor
-                                          : glass.foregroundStrongColor,
-                                      opacity: neighborOpacity,
+                                      color: glass.foregroundStrongColor,
+                                      opacity: bottomOpacity,
+                                      scale: bottomScale,
                                     ),
-                                  // Top layer: Current title slides rightward uncovering Previous
                                   Positioned(
                                     left: splitX,
                                     top: 0,
                                     bottom: 0,
                                     width: slotW,
                                     child: Opacity(
-                                      opacity: (1.0 - progress * 0.35).clamp(
-                                        0.65,
+                                      opacity: (1.0 - depth * 0.25).clamp(
+                                        0.75,
                                         1.0,
                                       ),
                                       child: Align(
@@ -1063,44 +1108,53 @@ class _WindChimeFloatingTaskbarState
     required String text,
     required Color color,
     required double opacity,
+    required double scale,
   }) {
     final double fadePx = math.min(
       14.0,
       math.min(clipWidth, math.max(0.0, fullWidth - clipWidth)),
     );
-    Widget clipped = ClipRect(
-      child: Opacity(
-        opacity: opacity,
-        child: OverflowBox(
-          alignment: Alignment.centerLeft,
-          minWidth: fullWidth,
-          maxWidth: fullWidth,
-          child: Align(
-            alignment: Alignment.centerLeft,
-            child: _buildMiniTitleText(text: text, color: color),
-          ),
-        ),
-      ),
-    );
-    if (fadePx > 1.0 && clipWidth > 1.0) {
-      final stop = ((clipWidth - fadePx) / clipWidth).clamp(0.0, 1.0);
-      clipped = ShaderMask(
-        blendMode: BlendMode.dstIn,
-        shaderCallback: (bounds) => LinearGradient(
-          begin: Alignment.centerLeft,
-          end: Alignment.centerRight,
-          colors: const [Colors.white, Colors.white, Colors.transparent],
-          stops: [0.0, stop, 1.0],
-        ).createShader(bounds),
-        child: clipped,
-      );
-    }
+    final bool applyFeather = fadePx > 0.5 && clipWidth > 0.5;
+    final double stop = applyFeather
+        ? ((clipWidth - fadePx) / clipWidth).clamp(0.0, 1.0)
+        : 1.0;
+
     return Positioned(
       left: 0,
       top: 0,
       bottom: 0,
       width: clipWidth,
-      child: clipped,
+      child: ShaderMask(
+        blendMode: BlendMode.dstIn,
+        shaderCallback: (bounds) => LinearGradient(
+          begin: Alignment.centerLeft,
+          end: Alignment.centerRight,
+          colors: [
+            Colors.white,
+            Colors.white,
+            applyFeather ? Colors.transparent : Colors.white,
+          ],
+          stops: [0.0, stop, 1.0],
+        ).createShader(bounds),
+        child: ClipRect(
+          child: Opacity(
+            opacity: opacity,
+            child: OverflowBox(
+              alignment: Alignment.centerLeft,
+              minWidth: fullWidth,
+              maxWidth: fullWidth,
+              child: Transform.scale(
+                scale: scale,
+                alignment: Alignment.centerLeft,
+                child: Align(
+                  alignment: Alignment.centerLeft,
+                  child: _buildMiniTitleText(text: text, color: color),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
     );
   }
 

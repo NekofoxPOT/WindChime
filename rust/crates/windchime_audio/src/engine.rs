@@ -12,7 +12,7 @@ use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use rtrb::Producer;
 use windchime_dsp::{EqBand, FilterKind, StereoResampler, TenBandEqChain};
@@ -156,8 +156,6 @@ impl AudioEngine {
         let worker = thread::Builder::new()
             .name("windchime-decode".to_string())
             .spawn(move || {
-                // Keep hardware stream alive for the exact lifetime of the decode thread
-                let _keep_stream_alive = output_stream;
                 run_decode_loop(
                     cmd_rx,
                     producer,
@@ -165,6 +163,7 @@ impl AudioEngine {
                     worker_source_sr,
                     worker_duration,
                     worker_base_pos,
+                    output_stream,
                     on_event,
                 );
             })
@@ -283,6 +282,7 @@ struct PreloadedTrack {
     generation_id: u64,
 }
 
+#[allow(clippy::too_many_arguments)]
 fn run_decode_loop<F>(
     cmd_rx: Receiver<EngineCommand>,
     mut producer: Producer<f32>,
@@ -290,6 +290,7 @@ fn run_decode_loop<F>(
     source_sr: Arc<AtomicU32>,
     duration_ms: Arc<AtomicU64>,
     base_position_ms: Arc<AtomicU64>,
+    mut output_stream: Option<Box<dyn RealtimeOutputStream>>,
     on_event: F,
 ) where
     F: Fn(AudioEngineEvent),
@@ -311,6 +312,42 @@ fn run_decode_loop<F>(
     let mut pending_offset: usize = 0;
 
     let mut total_written_samples: u64 = 0;
+
+    // Hardware stream lifecycle & self-healing watchdog (fixes post-call / route-switch hangs!)
+    let mut hardware_paused = false;
+    let mut paused_since: Option<Instant> = None;
+    let mut last_watchdog_check = Instant::now();
+    let mut last_observed_frames = shared.played_frames();
+    let mut stalled_since: Option<Instant> = None;
+    let mut last_recover_attempt: Option<Instant> = None;
+
+    let ensure_hardware_running = |output_stream: &mut Option<Box<dyn RealtimeOutputStream>>,
+                                   shared: &Arc<RealtimeSharedState>,
+                                   resampler: &mut StereoResampler,
+                                   eq: &mut TenBandEqChain,
+                                   decoder: &Option<Box<dyn AudioDecoder>>,
+                                   hardware_paused: &mut bool,
+                                   paused_since: &mut Option<Instant>,
+                                   force_recover: bool| {
+        *paused_since = None;
+        if let Some(stream) = output_stream.as_mut() {
+            let res = if force_recover || stream.is_disconnected() {
+                stream.recover_stream()
+            } else {
+                stream.ensure_running()
+            };
+            if let Ok(new_sr) = res {
+                *hardware_paused = false;
+                if new_sr != shared.output_sample_rate_hz() {
+                    shared.set_output_sample_rate_hz(new_sr);
+                    eq.set_sample_rate(new_sr);
+                    if let Some(dec) = decoder.as_ref() {
+                        *resampler = StereoResampler::new(dec.output_spec().sample_rate_hz, new_sr);
+                    }
+                }
+            }
+        }
+    };
 
     loop {
         // Process all pending control commands without blocking when actively decoding
@@ -343,15 +380,31 @@ fn run_decode_loop<F>(
                     }
                     EngineCommand::Play => {
                         pending_start_play = false;
+                        ensure_hardware_running(
+                            &mut output_stream,
+                            &shared,
+                            &mut resampler,
+                            &mut eq,
+                            &decoder,
+                            &mut hardware_paused,
+                            &mut paused_since,
+                            false,
+                        );
+                        stalled_since = None;
+                        last_observed_frames = shared.played_frames();
                         shared.set_playing(true);
                     }
                     EngineCommand::Pause => {
                         pending_start_play = false;
+                        stalled_since = None;
                         shared.set_playing(false);
+                        paused_since = Some(Instant::now());
                     }
                     EngineCommand::Stop => {
                         pending_start_play = false;
+                        stalled_since = None;
                         shared.set_playing(false);
+                        paused_since = Some(Instant::now());
                         shared.mark_stale_up_to(total_written_samples);
                         shared.reset_played_frames(0);
                         base_position_ms.store(0, Ordering::Release);
@@ -378,8 +431,20 @@ fn run_decode_loop<F>(
                         pending_offset = 0;
                         preloaded_next = None;
                         decoder_eof = false;
+                        stalled_since = None;
                         eq.reset_state();
                         active_gen = generation_id;
+
+                        ensure_hardware_running(
+                            &mut output_stream,
+                            &shared,
+                            &mut resampler,
+                            &mut eq,
+                            &decoder,
+                            &mut hardware_paused,
+                            &mut paused_since,
+                            false,
+                        );
 
                         match open_decoder(&path, dsd_enabled) {
                             Ok(mut dec) => {
@@ -400,6 +465,7 @@ fn run_decode_loop<F>(
                                 duration_ms.store(dur, Ordering::Release);
                                 base_position_ms.store(actual_start, Ordering::Release);
                                 shared.reset_played_frames(0);
+                                last_observed_frames = 0;
                                 // Wait for the first decoded PCM block to enter `rtrb` before
                                 // opening the RT gate so AAudio never sees startup xruns.
                                 shared.set_playing(false);
@@ -431,8 +497,19 @@ fn run_decode_loop<F>(
                         if resume_after_seek {
                             shared.set_playing(false);
                             pending_start_play = true;
+                            ensure_hardware_running(
+                                &mut output_stream,
+                                &shared,
+                                &mut resampler,
+                                &mut eq,
+                                &decoder,
+                                &mut hardware_paused,
+                                &mut paused_since,
+                                false,
+                            );
                         }
                         active_gen = generation_id;
+                        stalled_since = None;
                         shared.mark_stale_up_to(total_written_samples);
                         pending_out.clear();
                         pending_offset = 0;
@@ -444,6 +521,7 @@ fn run_decode_loop<F>(
                                 decoder_eof = false;
                                 base_position_ms.store(actual_ms, Ordering::Release);
                                 shared.reset_played_frames(0);
+                                last_observed_frames = 0;
                             }
                         }
                     }
@@ -453,6 +531,62 @@ fn run_decode_loop<F>(
 
         if !drain_cmds() {
             break;
+        }
+
+        // Periodic hardware stream lifecycle & stall watchdog (runs even when ring buffer is full!)
+        if let Some(stream) = output_stream.as_ref() {
+            let now = Instant::now();
+            if shared.is_playing() {
+                if now.duration_since(last_watchdog_check) >= Duration::from_millis(200) {
+                    last_watchdog_check = now;
+                    let disconnected = stream.is_disconnected();
+                    let cur_frames = shared.played_frames();
+                    let ring_has_audio =
+                        producer.slots() < DEFAULT_RING_SAMPLES.saturating_sub(256);
+
+                    let stalled = if cur_frames != last_observed_frames {
+                        last_observed_frames = cur_frames;
+                        stalled_since = None;
+                        false
+                    } else if ring_has_audio {
+                        let start = *stalled_since.get_or_insert(now);
+                        now.duration_since(start) >= Duration::from_millis(750)
+                    } else {
+                        stalled_since = None;
+                        false
+                    };
+
+                    if disconnected || stalled {
+                        let can_retry = last_recover_attempt
+                            .is_none_or(|t| now.duration_since(t) >= Duration::from_millis(600));
+                        if can_retry {
+                            last_recover_attempt = Some(now);
+                            stalled_since = None;
+                            ensure_hardware_running(
+                                &mut output_stream,
+                                &shared,
+                                &mut resampler,
+                                &mut eq,
+                                &decoder,
+                                &mut hardware_paused,
+                                &mut paused_since,
+                                true,
+                            );
+                        }
+                    }
+                }
+            } else if !pending_start_play && !hardware_paused {
+                if let Some(since) = paused_since {
+                    // Yield the hardware AAudio stream cleanly ~80ms after pause (well past 5ms micro-fade)
+                    if now.duration_since(since) >= Duration::from_millis(80) {
+                        if let Some(stream_mut) = output_stream.as_mut() {
+                            let _ = stream_mut.pause();
+                        }
+                        hardware_paused = true;
+                        paused_since = None;
+                    }
+                }
+            }
         }
 
         // Flush any already-processed samples into the lock-free SPSC ring buffer first
@@ -474,6 +608,16 @@ fn run_decode_loop<F>(
                     total_written_samples += to_write as u64;
                     if pending_start_play {
                         pending_start_play = false;
+                        ensure_hardware_running(
+                            &mut output_stream,
+                            &shared,
+                            &mut resampler,
+                            &mut eq,
+                            &decoder,
+                            &mut hardware_paused,
+                            &mut paused_since,
+                            false,
+                        );
                         shared.set_playing(true);
                     }
                 }

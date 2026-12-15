@@ -469,7 +469,7 @@ class _WindChimeSettingsPageState extends ConsumerState<WindChimeSettingsPage> {
                       mainAxisAlignment: MainAxisAlignment.center,
                       children: [
                         WindChimeIcon(
-                          WindChimeIconData.settingsGear,
+                          WindChimeIconData.audioWave,
                           size: 27,
                           color: fg,
                         ),
@@ -655,6 +655,12 @@ class _WindChimeSettingsPageState extends ConsumerState<WindChimeSettingsPage> {
                 padding: const EdgeInsets.symmetric(horizontal: 16),
                 child: Row(
                   children: [
+                    Icon(
+                      Icons.auto_awesome_rounded,
+                      size: 22,
+                      color: glass.foregroundColor,
+                    ),
+                    const SizedBox(width: 12),
                     Expanded(
                       child: Column(
                         mainAxisAlignment: MainAxisAlignment.center,
@@ -705,8 +711,10 @@ class _WindChimeSettingsPageState extends ConsumerState<WindChimeSettingsPage> {
                 onTap: () => ref
                     .read(shellNavigationProvider.notifier)
                     .openModal(ActiveModalKind.colorPicker),
-                builder: (_, _, _) => Row(
+                builder: (_, fg, _) => Row(
                   children: [
+                    Icon(Icons.palette_outlined, size: 22, color: fg),
+                    const SizedBox(width: 12),
                     Expanded(
                       child: Column(
                         mainAxisAlignment: MainAxisAlignment.center,
@@ -913,13 +921,25 @@ class _WindChimeSettingsPageState extends ConsumerState<WindChimeSettingsPage> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(
-                      l10n.engineLiveStatusTitle,
-                      style: TextStyle(
-                        fontSize: 14.5,
-                        fontWeight: FontWeight.w700,
-                        color: glass.foregroundStrongColor,
-                      ),
+                    Row(
+                      children: [
+                        WindChimeIcon(
+                          WindChimeIconData.windChimeBell,
+                          size: 20,
+                          color: glass.accentColor,
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            l10n.engineLiveStatusTitle,
+                            style: TextStyle(
+                              fontSize: 14.5,
+                              fontWeight: FontWeight.w700,
+                              color: glass.foregroundStrongColor,
+                            ),
+                          ),
+                        ),
+                      ],
                     ),
                     const SizedBox(height: 10),
                     _diagLine(
@@ -961,13 +981,25 @@ class _WindChimeSettingsPageState extends ConsumerState<WindChimeSettingsPage> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(
-                      l10n.backendFallbackTitle,
-                      style: TextStyle(
-                        fontSize: 14.5,
-                        fontWeight: FontWeight.w700,
-                        color: glass.foregroundStrongColor,
-                      ),
+                    Row(
+                      children: [
+                        WindChimeIcon(
+                          WindChimeIconData.audioWave,
+                          size: 19,
+                          color: glass.foregroundColor,
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            l10n.backendFallbackTitle,
+                            style: TextStyle(
+                              fontSize: 14.5,
+                              fontWeight: FontWeight.w700,
+                              color: glass.foregroundStrongColor,
+                            ),
+                          ),
+                        ),
+                      ],
                     ),
                     const SizedBox(height: 4),
                     Text(
@@ -1420,10 +1452,10 @@ class _WindChimeSettingsPageState extends ConsumerState<WindChimeSettingsPage> {
                 ),
                 const SizedBox(height: 12),
 
-                // Join Community (QQ Group 1080024537)
+                // Join Community (QQ Group 1080024537) using original `join.svg` vector
                 _settingsRow(
                   glass: glass,
-                  icon: Icons.forum_outlined,
+                  customIcon: WindChimeIconData.communityJoin,
                   title: l10n.communityLabel,
                   subtitle: l10n.communitySubtitle,
                   onTap: () => unawaited(
@@ -1525,7 +1557,8 @@ class _WindChimeSettingsPageState extends ConsumerState<WindChimeSettingsPage> {
 
   Widget _settingsRow({
     required WindChimeGlassTheme glass,
-    required IconData icon,
+    IconData? icon,
+    WindChimeIconData? customIcon,
     required String title,
     String? subtitle,
     required VoidCallback onTap,
@@ -1542,7 +1575,10 @@ class _WindChimeSettingsPageState extends ConsumerState<WindChimeSettingsPage> {
       onTap: onTap,
       builder: (_, fg, _) => Row(
         children: [
-          Icon(icon, size: 22, color: fg),
+          if (customIcon != null)
+            WindChimeIcon(customIcon, size: 22, color: fg)
+          else if (icon != null)
+            Icon(icon, size: 22, color: fg),
           const SizedBox(width: 12),
           Expanded(
             child: Column(

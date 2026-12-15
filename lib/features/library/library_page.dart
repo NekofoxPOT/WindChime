@@ -1495,13 +1495,33 @@ class _LibraryTabCardState extends ConsumerState<_LibraryTabCard>
                     shape: BoxShape.circle,
                   ),
                   alignment: Alignment.center,
-                  child: WindChimeIcon(
-                    isPlaylist
-                        ? WindChimeIconData.queue
-                        : WindChimeIconData.folder,
-                    size: 14,
-                    color: Colors.white.withValues(alpha: 0.92),
-                  ),
+                  child: switch (tab) {
+                    LibraryTabId.playlists => WindChimeIcon(
+                      WindChimeIconData.queue,
+                      size: 14,
+                      color: Colors.white.withValues(alpha: 0.92),
+                    ),
+                    LibraryTabId.artists || LibraryTabId.albumArtists => Icon(
+                      Icons.person_rounded,
+                      size: 15,
+                      color: Colors.white.withValues(alpha: 0.92),
+                    ),
+                    LibraryTabId.albums => Icon(
+                      Icons.album_rounded,
+                      size: 15,
+                      color: Colors.white.withValues(alpha: 0.92),
+                    ),
+                    LibraryTabId.genres => Icon(
+                      Icons.music_note_rounded,
+                      size: 15,
+                      color: Colors.white.withValues(alpha: 0.92),
+                    ),
+                    _ => WindChimeIcon(
+                      WindChimeIconData.folder,
+                      size: 14,
+                      color: Colors.white.withValues(alpha: 0.92),
+                    ),
+                  },
                 ),
               const SizedBox(width: 12.5),
               Expanded(

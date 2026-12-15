@@ -1236,9 +1236,13 @@ class WindChimeEngineController {
         final prev = _ref.read(playbackProvider);
         _ref.read(playbackProvider.notifier).applyPlaybackState(ev);
         final next = _ref.read(playbackProvider);
-        if (prev.status != next.status || prev.isFavorite != next.isFavorite) {
+        if (prev.status != next.status ||
+            prev.isFavorite != next.isFavorite ||
+            prev.playMode != next.playMode) {
           _syncAndroidNotification(
-            reason: next.status == PlaybackStatusDto.stopped ? 'stop' : 'state',
+            reason: next.status == PlaybackStatusDto.stopped
+                ? 'stop'
+                : (prev.playMode != next.playMode ? 'mode' : 'state'),
           );
         }
       }),
@@ -1352,6 +1356,7 @@ class WindChimeEngineController {
       positionMs: pos.positionMs,
       isPlaying: pb.isPlaying,
       isFavorite: pb.isFavorite,
+      playMode: pb.playMode.name,
       reason: reason,
     );
   }
@@ -1364,6 +1369,13 @@ class WindChimeEngineController {
           break;
         case 'pause':
           await rust_pb.pause();
+          break;
+        case 'toggle_play_pause':
+          if (_ref.read(playbackProvider).isPlaying) {
+            await rust_pb.pause();
+          } else {
+            await rust_pb.play();
+          }
           break;
         case 'next':
           await rust_pb.nextTrack();
@@ -1379,13 +1391,41 @@ class WindChimeEngineController {
             await seekAndSync(cmd.positionMs!);
           }
           break;
+        case 'fast_forward':
+          final ffPos = _ref.read(playbackPositionProvider);
+          final ffDur = ffPos.durationMs > 0
+              ? ffPos.durationMs
+              : _ref.read(playbackProvider).durationMs;
+          final ffTarget = ffDur > 0
+              ? (ffPos.positionMs + 10000).clamp(0, ffDur)
+              : ffPos.positionMs + 10000;
+          await seekAndSync(ffTarget);
+          break;
+        case 'rewind':
+          final rwPos = _ref.read(playbackPositionProvider).positionMs;
+          await seekAndSync((rwPos - 10000).clamp(0, 1 << 30));
+          break;
         case 'toggle_favorite':
           await toggleCurrentFavorite();
+          break;
+        case 'cycle_play_mode':
+          final current = _ref.read(playbackProvider).playMode;
+          final next = switch (current) {
+            PlayModeDto.listLoop => PlayModeDto.singleLoop,
+            PlayModeDto.singleLoop => PlayModeDto.shuffle,
+            PlayModeDto.shuffle => PlayModeDto.sequential,
+            PlayModeDto.sequential => PlayModeDto.listLoop,
+          };
+          final l10n = WindChimeL10n(_ref.read(uiPrefsProvider).language);
+          _ref.read(toastProvider.notifier).show(l10n.playModeLabel(next));
+          await rust_pb.setPlayMode(mode: next);
           break;
         case 'duck':
           _preDuckVolume = _ref.read(playbackProvider).volume;
           final duckVol = (cmd.volume ?? 0.3).clamp(0.0, 1.0);
-          await rust_pb.setVolume(volume: (_preDuckVolume * duckVol).clamp(0.0, 1.0));
+          await rust_pb.setVolume(
+            volume: (_preDuckVolume * duckVol).clamp(0.0, 1.0),
+          );
           break;
         case 'unduck':
           await rust_pb.setVolume(volume: _preDuckVolume.clamp(0.0, 1.0));

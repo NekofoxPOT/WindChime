@@ -1,6 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:windchime/app/platform/platform_bridge.dart';
 import 'package:windchime/app/shell/navigation_state.dart';
 import 'package:windchime/app/state/windchime_state.dart';
 import 'package:windchime/app/theme/windchime_copywriting.dart';
@@ -11,6 +12,7 @@ import 'package:windchime/app/widgets/capsule_progress_bar.dart';
 import 'package:windchime/app/widgets/glass_container.dart';
 import 'package:windchime/app/widgets/glass_scrollbar.dart';
 import 'package:windchime/app/widgets/glass_toggle.dart';
+import 'package:windchime/app/widgets/marquee_text.dart';
 import 'package:windchime/app/widgets/tactile_glass_button.dart';
 import 'package:windchime/app/widgets/windchime_icons.dart';
 import 'package:windchime/features/player/player_page.dart';
@@ -421,6 +423,70 @@ void main() {
                 w.icon == WindChimeIconData.playShuffle),
       );
       expect(modeIcons, findsOneWidget);
+    });
+
+    testWidgets(
+      'WindChimeMarqueeText preserves non-zero height and sibling artist inside unbounded Column rows',
+      (tester) async {
+        const veryLongTitle =
+            '【超长测试标题】这是一首标题非常非常长一定会超出屏幕宽度的交响曲 Remastered 2026 Hi-Res 192kHz/24bit';
+        const veryLongArtist =
+            '超级长的合作艺术家列表 feat. 某某交响乐团 & 合唱团 & 特别嘉宾指挥';
+
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: buildWindChimeThemeData(WindChimeGlassTheme.fromState()),
+            home: const Scaffold(
+              body: SizedBox(
+                width: 240,
+                height: 62,
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    WindChimeMarqueeText(
+                      text: veryLongTitle,
+                      style: TextStyle(fontSize: 15, height: 1.25),
+                    ),
+                    SizedBox(height: 2),
+                    WindChimeMarqueeText(
+                      text: veryLongArtist,
+                      style: TextStyle(fontSize: 12, height: 1.2),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pump(const Duration(milliseconds: 200));
+
+        final marquees = find.byType(WindChimeMarqueeText);
+        expect(marquees, findsNWidgets(2));
+        final titleSize = tester.getSize(marquees.first);
+        final artistSize = tester.getSize(marquees.last);
+        expect(titleSize.width, closeTo(240.0, 1.0));
+        expect(titleSize.height, greaterThan(12.0));
+        expect(artistSize.width, closeTo(240.0, 1.0));
+        expect(artistSize.height, greaterThan(10.0));
+      },
+    );
+
+    test('HardwareVolumeSnapshot maps standard 15/30-step and 150-step OEM volume scales accurately', () {
+      const std15 = HardwareVolumeSnapshot(current: 7, max: 15);
+      expect(std15.span, 15);
+      expect(std15.ratio, closeTo(7 / 15, 0.001));
+
+      const hyperOs150 = HardwareVolumeSnapshot(current: 75, max: 150);
+      expect(hyperOs150.span, 150);
+      expect(hyperOs150.ratio, closeTo(0.5, 0.001));
+
+      const hyperOsFull = HardwareVolumeSnapshot(current: 150, max: 150);
+      expect(hyperOsFull.ratio, closeTo(1.0, 0.001));
+
+      const offsetMin = HardwareVolumeSnapshot(min: 1, current: 8, max: 15);
+      expect(offsetMin.span, 14);
+      expect(offsetMin.ratio, closeTo(0.5, 0.001));
     });
   });
 }
