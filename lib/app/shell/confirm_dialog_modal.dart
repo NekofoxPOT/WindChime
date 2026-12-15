@@ -66,34 +66,50 @@ class WindChimeConfirmDialogModal extends ConsumerWidget {
                           color: glass.foregroundColor,
                         ),
                       ),
+                      if (payload.imageAsset != null &&
+                          payload.imageAsset!.isNotEmpty) ...[
+                        const SizedBox(height: 14),
+                        ClipRRect(
+                          borderRadius: BorderRadius.circular(16),
+                          child: ConstrainedBox(
+                            constraints: const BoxConstraints(maxHeight: 220),
+                            child: Image.asset(
+                              payload.imageAsset!,
+                              fit: BoxFit.contain,
+                            ),
+                          ),
+                        ),
+                      ],
                       const SizedBox(height: 18),
                       Row(
                         children: [
-                          Expanded(
-                            child: WindChimeTactileButton(
-                              useGlassContainer: true,
-                              width: double.infinity,
-                              height: 42,
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 14,
-                              ),
-                              borderRadius: BorderRadius.circular(21),
-                              onTap: () => ref
-                                  .read(shellNavigationProvider.notifier)
-                                  .closeModal(),
-                              builder: (_, fg, _) => Text(
-                                l10n.cancel,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
-                                  fontSize: 14,
-                                  fontWeight: FontWeight.w600,
-                                  color: fg,
+                          if (payload.showCancel) ...[
+                            Expanded(
+                              child: WindChimeTactileButton(
+                                useGlassContainer: true,
+                                width: double.infinity,
+                                height: 42,
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 14,
+                                ),
+                                borderRadius: BorderRadius.circular(21),
+                                onTap: () => ref
+                                    .read(shellNavigationProvider.notifier)
+                                    .closeModal(),
+                                builder: (_, fg, _) => Text(
+                                  l10n.cancel,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontSize: 14,
+                                    fontWeight: FontWeight.w600,
+                                    color: fg,
+                                  ),
                                 ),
                               ),
                             ),
-                          ),
-                          const SizedBox(width: 10),
+                            const SizedBox(width: 10),
+                          ],
                           Expanded(
                             child: WindChimeTactileButton(
                               useGlassContainer: true,

@@ -163,6 +163,49 @@ impl QueueNavigator {
         }
     }
 
+    /// Peeks the manual Next track index (for Mini-Bar swipe preview) without mutating state.
+    pub fn peek_manual_next(&self) -> Option<usize> {
+        let cur = self.current_index?;
+        if self.len == 0 {
+            return None;
+        }
+        match self.mode {
+            PlayMode::Shuffle => {
+                if self.shuffle_order.len() == self.len && self.shuffle_pos + 1 < self.len {
+                    return self.shuffle_order.get(self.shuffle_pos + 1).copied();
+                }
+                Some((cur + 1) % self.len)
+            }
+            PlayMode::SingleLoop | PlayMode::ListLoop | PlayMode::Sequential => {
+                Some((cur + 1) % self.len)
+            }
+        }
+    }
+
+    /// Peeks the manual Previous track index (for Mini-Bar swipe preview) without mutating state.
+    pub fn peek_prev(&self) -> Option<usize> {
+        let cur = self.current_index?;
+        if self.len == 0 {
+            return None;
+        }
+        match self.mode {
+            PlayMode::Shuffle => {
+                if self.shuffle_order.len() == self.len {
+                    let prev_pos = if self.shuffle_pos > 0 {
+                        self.shuffle_pos - 1
+                    } else {
+                        self.len - 1
+                    };
+                    return self.shuffle_order.get(prev_pos).copied();
+                }
+                Some(if cur > 0 { cur - 1 } else { self.len - 1 })
+            }
+            PlayMode::SingleLoop | PlayMode::ListLoop | PlayMode::Sequential => {
+                Some(if cur > 0 { cur - 1 } else { self.len - 1 })
+            }
+        }
+    }
+
     /// Advances to next track (`manual = true` when user taps Next; `manual = false` on natural EOF).
     pub fn next(&mut self, manual: bool) -> NavigationOutcome {
         if self.len == 0 {

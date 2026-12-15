@@ -50,6 +50,7 @@ class _WindChimePlayerPageState extends ConsumerState<WindChimePlayerPage> {
   StreamSubscription<HardwareVolumeSnapshot>? _hwVolSub;
   double _heartScale = 1.0;
   bool _volumePressed = false;
+  bool _volumeDragging = false;
 
   @override
   void initState() {
@@ -348,12 +349,13 @@ class _WindChimePlayerPageState extends ConsumerState<WindChimePlayerPage> {
     );
   }
 
-  /// True sliding-track volume morph reproducing `vol_control.css`:
-  /// - Outer capsule springs `40px -> 150px` leftward (`300ms jelly`).
-  /// - Uses `LayoutBuilder` live animated width + `48px` left bleed so jelly overshoot
-  ///   NEVER leaves an empty gap on the left even at 15/15 max volume!
-  /// - Volume icon shares exact `300ms ease` `TweenAnimationBuilder<Color?>` & press bounce
-  ///   with sibling buttons so color transitions stay 100% synchronized!
+  /// Clean single-curve morphing volume capsule (`vol_control.css`) with ZERO secondary
+  /// leftward bounce:
+  /// - Outer glass capsule springs `40px -> 150px` (`300ms jelly`).
+  /// - Fill bar (`AnimatedFractionallySizedBox`) + volume number are pinned via `Positioned.fill`
+  ///   so they track the exact live capsule width in 100% lockstep (zero left gap on overshoot,
+  ///   zero conflicting inner `AnimatedPositioned` width oscillation!).
+  /// - Speaker icon slides smoothly right off-edge (`0 -> -40`) and fades out cleanly.
   Widget _buildMorphingVolumeCapsule({
     required WindChimeGlassTheme glass,
     required bool expanded,
@@ -361,7 +363,6 @@ class _WindChimePlayerPageState extends ConsumerState<WindChimePlayerPage> {
     const double collapsedW = 40.0;
     const double expandedW = 150.0;
     const double capsuleH = 40.0;
-    const double leftBleed = 48.0;
 
     final maxSteps = _hwVolume.max.clamp(1, 30);
     final currentStep = _hwVolume.current.clamp(0, maxSteps);
@@ -424,11 +425,6 @@ class _WindChimePlayerPageState extends ConsumerState<WindChimePlayerPage> {
                 final liveW = constraints.maxWidth.isFinite
                     ? constraints.maxWidth
                     : (expanded ? expandedW : collapsedW);
-                // Track section always stretches to cover full `jelly` overshoot width!
-                final trackW = math.max(expandedW, liveW);
-                final fillWidth = ratio <= 0.0
-                    ? 0.0
-                    : (ratio * trackW) + leftBleed;
 
                 return GestureDetector(
                   behavior: HitTestBehavior.opaque,
@@ -438,88 +434,91 @@ class _WindChimePlayerPageState extends ConsumerState<WindChimePlayerPage> {
                   onTapDown: expanded
                       ? (d) => handleDrag(d.localPosition.dx, liveW)
                       : null,
+                  onHorizontalDragStart: expanded
+                      ? (_) => setState(() => _volumeDragging = true)
+                      : null,
                   onHorizontalDragUpdate: expanded
                       ? (d) => handleDrag(d.localPosition.dx, liveW)
                       : null,
+                  onHorizontalDragEnd: expanded
+                      ? (_) => setState(() => _volumeDragging = false)
+                      : null,
+                  onHorizontalDragCancel: expanded
+                      ? () => setState(() => _volumeDragging = false)
+                      : null,
                   child: Stack(
+                    fit: StackFit.expand,
                     children: [
+                      // Layer 1: Volume fill bar + centered number strictly pinned to live capsule bounds
+                      Positioned.fill(
+                        child: AnimatedOpacity(
+                          opacity: expanded ? 1.0 : 0.0,
+                          duration: const Duration(milliseconds: 220),
+                          curve: Curves.ease,
+                          child: Stack(
+                            fit: StackFit.expand,
+                            children: [
+                              Align(
+                                alignment: Alignment.centerLeft,
+                                child: AnimatedFractionallySizedBox(
+                                  duration: _volumeDragging
+                                      ? Duration.zero
+                                      : const Duration(milliseconds: 100),
+                                  curve: Curves.ease,
+                                  widthFactor: ratio.clamp(0.0, 1.0),
+                                  heightFactor: 1.0,
+                                  child: DecoratedBox(
+                                    decoration: BoxDecoration(
+                                      color: glass.accentColor,
+                                      borderRadius: BorderRadius.circular(20),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                              IgnorePointer(
+                                child: Center(
+                                  child: Text(
+                                    '$currentStep',
+                                    style: TextStyle(
+                                      fontSize: 15,
+                                      fontWeight: FontWeight.w700,
+                                      color: glass.foregroundStrongColor,
+                                      fontFeatures: const [
+                                        FontFeature.tabularFigures(),
+                                      ],
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+
+                      // Layer 2: Speaker SVG smoothly slides right out of view on expand
                       AnimatedPositioned(
                         duration: WindChimeMotion.standard,
                         curve: Curves.ease,
                         top: 0,
                         bottom: 0,
                         right: expanded ? -collapsedW : 0.0,
-                        width: trackW + collapsedW,
-                        child: Row(
-                          children: [
-                            // Left elastic track: negative left bleed covers any jelly overshoot!
-                            SizedBox(
-                              width: trackW,
-                              height: capsuleH,
-                              child: Stack(
-                                clipBehavior: Clip.none,
-                                fit: StackFit.expand,
-                                children: [
-                                  AnimatedPositioned(
-                                    duration: const Duration(milliseconds: 100),
-                                    curve: Curves.ease,
-                                    top: 0,
-                                    bottom: 0,
-                                    left: -leftBleed,
-                                    width: fillWidth,
-                                    child: Container(
-                                      decoration: BoxDecoration(
-                                        color: glass.accentColor,
-                                        borderRadius: BorderRadius.circular(20),
-                                      ),
-                                    ),
-                                  ),
-                                  // IgnorePointer permanently fixes legacy Bug B2!
-                                  IgnorePointer(
-                                    child: Center(
-                                      child: TweenAnimationBuilder<Color?>(
-                                        tween: ColorTween(
-                                          end: glass.foregroundStrongColor,
-                                        ),
-                                        duration: WindChimeMotion.standard,
-                                        curve: Curves.ease,
-                                        builder: (_, color, _) => Text(
-                                          '$currentStep',
-                                          style: TextStyle(
-                                            fontSize: 15,
-                                            fontWeight: FontWeight.w700,
-                                            color:
-                                                color ??
-                                                glass.foregroundStrongColor,
-                                            fontFeatures: const [
-                                              FontFeature.tabularFigures(),
-                                            ],
-                                          ),
-                                        ),
-                                      ),
-                                    ),
-                                  ),
-                                ],
+                        width: collapsedW,
+                        child: AnimatedOpacity(
+                          opacity: expanded ? 0.0 : 1.0,
+                          duration: const Duration(milliseconds: 180),
+                          curve: Curves.ease,
+                          child: Center(
+                            child: TweenAnimationBuilder<Color?>(
+                              tween: ColorTween(end: targetIconColor),
+                              duration: WindChimeMotion.standard,
+                              curve: Curves.ease,
+                              builder: (_, color, _) => WindChimeIcon(
+                                WindChimeIconData.volume,
+                                size: 20,
+                                color: color ?? targetIconColor,
                               ),
                             ),
-                            // Right 40px: Synchronized 300ms ease color-transitioning speaker SVG
-                            SizedBox(
-                              width: collapsedW,
-                              height: capsuleH,
-                              child: Center(
-                                child: TweenAnimationBuilder<Color?>(
-                                  tween: ColorTween(end: targetIconColor),
-                                  duration: WindChimeMotion.standard,
-                                  curve: Curves.ease,
-                                  builder: (_, color, _) => WindChimeIcon(
-                                    WindChimeIconData.volume,
-                                    size: 20,
-                                    color: color ?? targetIconColor,
-                                  ),
-                                ),
-                              ),
-                            ),
-                          ],
+                          ),
                         ),
                       ),
                     ],

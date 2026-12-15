@@ -166,8 +166,41 @@ class WindChimeL10n {
   String get aboutTitle => isEn ? 'About WindChime' : '关于铃音';
   String get aboutSlogan =>
       isEn ? 'Just a music player, nothing much to say.' : WindChimeCopy.pageAboutSlogan;
+  String get aboutCredits => isEn
+      ? 'Build with "Nekofox POT" and "Nekofox LIN"'
+      : '笙尘 x 洛铃 共同制作';
   String get communityLabel =>
-      isEn ? 'Community' : WindChimeCopy.menuCommunity;
+      isEn ? 'Join Community' : WindChimeCopy.menuCommunity;
+  String get communitySubtitle =>
+      isEn ? 'QQ Group: ${WindChimeCopy.qqGroupNumber}' : 'QQ 群：${WindChimeCopy.qqGroupNumber}';
+  String get projectRepoLabel => isEn ? 'Project Repository' : '访问项目地址';
+  String get projectRepoSubtitle => 'github.com/NekofoxPOT/WindChime';
+  String get donateSnackLabel => isEn ? 'Buy Us a Snack' : '讨点吃的';
+  String get donateSnackMessage => isEn
+      ? 'Haven\'t bought a begging bowl yet — keep the money for yourself.'
+      : '还没买乞讨碗，先把钱留给自己。';
+  String get qqGroupCopiedToast => isEn
+      ? 'QQ group ${WindChimeCopy.qqGroupNumber} copied to clipboard'
+      : '未检测到 QQ，已复制群号 ${WindChimeCopy.qqGroupNumber}';
+  String get linkOpenFailedToast => isEn
+      ? 'Could not open link — copied to clipboard'
+      : '无法打开链接，已复制到剪贴板';
+
+  // Reset App
+  String get resetAppTitle => isEn ? 'Reset App' : '重置软件';
+  String get resetAppSubtitle => isEn
+      ? 'Clear all caches, library data & preferences'
+      : '清除所有缓存、曲库数据与设置并回到初始状态';
+  String get confirmResetAppTitle =>
+      isEn ? 'Reset WindChime?' : '确认重置软件？';
+  String get confirmResetAppMessage => isEn
+      ? 'All music folders, cached covers, playlists, playback history, and preferences will be erased to fresh-install defaults. Your local audio files will NOT be touched.'
+      : '将清除所有音乐目录记录、封面缓存、播放列表、播放进度与个性化设置并恢复到刚安装的初始状态（不会删除本地音频文件）。';
+  String get confirmResetAppAction => isEn ? 'Reset Now' : '确认重置';
+  String get resetAppDoneToast =>
+      isEn ? 'App reset to initial state' : '软件已重置为初始状态';
+  String resetAppFailedToast(String err) =>
+      isEn ? 'Reset failed: $err' : '重置失败：$err';
 
   // UI Appearance
   String get buttonHighlightTitle => isEn ? 'Button Press Highlight' : '允许图标点击高亮';

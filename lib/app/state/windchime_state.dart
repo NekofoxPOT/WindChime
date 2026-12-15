@@ -145,6 +145,8 @@ class PlaybackViewState {
     this.queueIndex,
     this.track,
     this.coverPalette,
+    this.prevTrack,
+    this.nextTrack,
     this.positionMs = 0,
     this.durationMs = 0,
     this.isScrubbing = false,
@@ -161,6 +163,8 @@ class PlaybackViewState {
   final int? queueIndex;
   final TrackDetailDto? track;
   final CoverPaletteDto? coverPalette;
+  final MiniTrackPreviewDto? prevTrack;
+  final MiniTrackPreviewDto? nextTrack;
   final int positionMs;
   final int durationMs;
   final bool isScrubbing;
@@ -216,6 +220,10 @@ class PlaybackViewState {
     bool clearTrack = false,
     CoverPaletteDto? coverPalette,
     bool clearCoverPalette = false,
+    MiniTrackPreviewDto? prevTrack,
+    bool clearPrevTrack = false,
+    MiniTrackPreviewDto? nextTrack,
+    bool clearNextTrack = false,
     int? positionMs,
     int? durationMs,
     bool? isScrubbing,
@@ -231,6 +239,8 @@ class PlaybackViewState {
       coverPalette: clearCoverPalette
           ? null
           : (coverPalette ?? this.coverPalette),
+      prevTrack: clearPrevTrack ? null : (prevTrack ?? this.prevTrack),
+      nextTrack: clearNextTrack ? null : (nextTrack ?? this.nextTrack),
       positionMs: positionMs ?? this.positionMs,
       durationMs: durationMs ?? this.durationMs,
       isScrubbing: isScrubbing ?? this.isScrubbing,
@@ -478,8 +488,12 @@ class PlaybackNotifier extends Notifier<PlaybackViewState> {
       clearTrack: ev.track == null,
       coverPalette: ev.coverPalette,
       clearCoverPalette: ev.coverPalette == null,
+      prevTrack: ev.prevTrack,
+      clearPrevTrack: ev.prevTrack == null,
+      nextTrack: ev.nextTrack,
+      clearNextTrack: ev.nextTrack == null,
       isFavorite: ev.track?.isFavorite ?? state.isFavorite,
-      durationMs: dur > 0 ? dur : state.durationMs,
+      durationMs: dur > 0 ? dur : (ev.track == null ? 0 : state.durationMs),
       positionMs: ev.track == null ? 0 : state.positionMs,
     );
   }
@@ -516,8 +530,13 @@ final playbackProvider =
     NotifierProvider<PlaybackNotifier, PlaybackViewState>(PlaybackNotifier.new);
 
 class PlaybackPositionNotifier extends Notifier<PlaybackPositionState> {
+  int? _lastTrackId;
+
   @override
-  PlaybackPositionState build() => PlaybackPositionState.initial();
+  PlaybackPositionState build() {
+    _lastTrackId = null;
+    return PlaybackPositionState.initial();
+  }
 
   void applyPosition(PositionEvent ev) {
     if (state.isScrubbing) return;
@@ -542,12 +561,22 @@ class PlaybackPositionNotifier extends Notifier<PlaybackPositionState> {
     required BigInt generationId,
     required int durationMs,
     required bool clearTrack,
+    int? trackId,
   }) {
     if (generationId < state.generationId) return;
+    // Preserve cold-start restored position when `PositionEvent` and `NowPlayingEvent`
+    // arrive with the exact same generation_id; reset to 0 on actual track switch or clear!
+    final bool trackSwitched =
+        _lastTrackId != null && trackId != null && trackId != _lastTrackId;
+    final bool resetPos =
+        clearTrack || trackSwitched || generationId > state.generationId;
+    _lastTrackId = clearTrack ? null : trackId;
     state = state.copyWith(
       generationId: generationId,
-      positionMs: 0,
-      durationMs: clearTrack ? 0 : (durationMs > 0 ? durationMs : state.durationMs),
+      positionMs: resetPos ? 0 : state.positionMs,
+      durationMs: clearTrack
+          ? 0
+          : (durationMs > 0 ? durationMs : state.durationMs),
       isScrubbing: false,
     );
   }
@@ -1002,6 +1031,11 @@ class UiPrefsNotifier extends Notifier<UiPrefsState> {
     await _persistSetting('ui.language', language.code);
   }
 
+  /// Resets all UI preferences back to fresh-install defaults (Sakura Pink, 50px blur, zh).
+  void resetToDefaults() {
+    state = const UiPrefsState();
+  }
+
   Future<void> markOnboardingDone() async {
     state = state.copyWith(onboardingDone: true);
     await _persistSetting('app.onboarding_done', 'true');
@@ -1219,6 +1253,7 @@ class WindChimeEngineController {
               generationId: ev.generationId,
               durationMs: ev.track?.durationMs.toInt() ?? 0,
               clearTrack: ev.track == null,
+              trackId: ev.track?.id,
             );
         _ref
             .read(queueProvider.notifier)
@@ -1289,6 +1324,16 @@ class WindChimeEngineController {
       _ref.read(toastProvider.notifier).show(WindChimeCopy.toastLikeAdded);
     }
     await _syncAndroidNotification(reason: 'favorite');
+  }
+
+  /// Wipes all cached files, SQLite tables, playback state, and UI prefs to fresh-install defaults.
+  Future<void> resetAppData() async {
+    await rust_app.resetAppData();
+    PaintingBinding.instance.imageCache.clear();
+    PaintingBinding.instance.imageCache.clearLiveImages();
+    _ref.read(uiPrefsProvider.notifier).resetToDefaults();
+    _ref.read(shellNavigationProvider.notifier).resetToInitial();
+    await _syncAndroidNotification(reason: 'stop');
   }
 
   Future<void> _syncAndroidNotification({required String reason}) async {

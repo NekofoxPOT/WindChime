@@ -25,30 +25,35 @@ class _ScrollbarMetrics {
 
   double get fraction =>
       maxScrollExtent > 0.0 ? (pixels / maxScrollExtent).clamp(0.0, 1.0) : 0.0;
+
+  double get overscroll {
+    if (pixels < 0.0) return -pixels;
+    if (pixels > maxScrollExtent) return pixels - maxScrollExtent;
+    return 0.0;
+  }
 }
 
-/// Pure Native Liquid Glass White-Ring Capsule Scrollbar (`胶囊白圈滑块 / 滑条`):
+/// Pure Native Rimless Frosted-Glass Capsule Scrollbar (`无白圈液态玻璃滑块 / 滑条`):
 ///
-/// - Appears smoothly (`120ms easeOut`) as soon as the user scrolls and fades out cleanly
-///   (`320ms easeIn`) `1.1s` after scrolling settles.
-/// - Zero 120fps list rebuild overhead: scroll position updates flow through a dedicated
-///   `ValueNotifier` inside a `RepaintBoundary`.
-/// - Supports direct vertical fast-scrubbing on the right-edge capsule thumb when a
-///   [ScrollController] is supplied, expanding smoothly (`7px -> 11px`) with tactile
-///   haptic feedback and subtle accent glow — ideal for 674 / 10k / 1M track lists!
+/// - Smooth fade-in (`240ms easeOut`) + gentle horizontal slide-in on scroll start, and
+///   smooth fade-out (`360ms easeIn`) `1.15s` after scrolling settles.
+/// - Rimless frosted translucent capsule (NO stark white ring) that smoothly expands &
+///   blossoms into `glass.accentColor` (`260ms ease` / `280ms jelly`) upon touch-down or
+///   drag, while fading a subtle vertical rail in/out with zero abrupt popping.
+/// - Soft rubber-band thumb compression at overscroll boundaries (`限位`) and 120fps
+///   zero-rebuild tracking via `ValueNotifier` + `RepaintBoundary`.
 class WindChimeGlassScrollbar extends StatefulWidget {
   const WindChimeGlassScrollbar({
     super.key,
     required this.child,
     this.controller,
-    this.rightInset = 5.0,
+    this.rightInset = 3.5,
     this.topInset = 12.0,
     this.bottomInset = 18.0,
-    this.thumbWidth = 8.0,
-    this.hitWidth = 20.0,
-    this.minThumbHeight = 44.0,
-    this.maxThumbHeight = 116.0,
-    this.alwaysShowTrack = false,
+    this.thumbWidth = 12.0,
+    this.hitWidth = 22.0,
+    this.minThumbHeight = 46.0,
+    this.maxThumbHeight = 118.0,
   });
 
   final Widget child;
@@ -60,7 +65,6 @@ class WindChimeGlassScrollbar extends StatefulWidget {
   final double hitWidth;
   final double minThumbHeight;
   final double maxThumbHeight;
-  final bool alwaysShowTrack;
 
   @override
   State<WindChimeGlassScrollbar> createState() =>
@@ -73,10 +77,23 @@ class _WindChimeGlassScrollbarState extends State<WindChimeGlassScrollbar> {
   );
 
   bool _visible = false;
+  bool _pressed = false;
   bool _dragging = false;
+  bool _hasValidMetrics = false;
   Timer? _fadeOutTimer;
   double _dragStartLocalY = 0.0;
   double _dragStartPixels = 0.0;
+
+  bool get _active => _pressed || _dragging;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      _syncInitialMetricsFromController();
+    });
+  }
 
   @override
   void dispose() {
@@ -85,31 +102,48 @@ class _WindChimeGlassScrollbarState extends State<WindChimeGlassScrollbar> {
     super.dispose();
   }
 
+  void _syncInitialMetricsFromController() {
+    final ctrl = widget.controller;
+    if (ctrl == null || ctrl.positions.length != 1) return;
+    final pos = ctrl.position;
+    if (pos.hasContentDimensions && pos.maxScrollExtent > 1.0) {
+      _metrics.value = _ScrollbarMetrics(
+        pixels: pos.pixels,
+        maxScrollExtent: pos.maxScrollExtent,
+        viewportDimension: pos.viewportDimension,
+      );
+      _hasValidMetrics = true;
+    }
+  }
+
+  void _scheduleHide() {
+    _fadeOutTimer?.cancel();
+    if (_active) return;
+    _fadeOutTimer = Timer(const Duration(milliseconds: 1150), () {
+      if (mounted && !_active && _visible) {
+        setState(() => _visible = false);
+      }
+    });
+  }
+
   void _revealTemporarily() {
     _fadeOutTimer?.cancel();
     if (!_visible && mounted) {
       setState(() => _visible = true);
     }
-    if (!_dragging) {
-      _fadeOutTimer = Timer(const Duration(milliseconds: 1100), () {
-        if (mounted && !_dragging && _visible) {
-          setState(() => _visible = false);
-        }
-      });
-    }
+    _scheduleHide();
   }
 
   void _commitMetrics(_ScrollbarMetrics next, {required bool reveal}) {
-    _metrics.value = next;
-    if (!next.canScroll) {
-      if (_visible && !_dragging && mounted) {
-        _fadeOutTimer?.cancel();
-        setState(() => _visible = false);
+    if (next.canScroll) {
+      _metrics.value = next;
+      _hasValidMetrics = true;
+      if (reveal) {
+        _revealTemporarily();
       }
-      return;
-    }
-    if (reveal) {
-      _revealTemporarily();
+    } else if (!_active && _visible && mounted) {
+      _fadeOutTimer?.cancel();
+      setState(() => _visible = false);
     }
   }
 
@@ -144,6 +178,24 @@ class _WindChimeGlassScrollbarState extends State<WindChimeGlassScrollbar> {
     return false;
   }
 
+  void _onPointerDown(PointerDownEvent _) {
+    if (!_visible) return;
+    _fadeOutTimer?.cancel();
+    HapticFeedback.selectionClick();
+    if (!_pressed && mounted) {
+      setState(() => _pressed = true);
+    }
+  }
+
+  void _onPointerEnd() {
+    if (_pressed && mounted) {
+      setState(() => _pressed = false);
+    }
+    if (!_dragging) {
+      _scheduleHide();
+    }
+  }
+
   void _onDragStart(DragStartDetails details) {
     final ctrl = widget.controller;
     if (ctrl == null || ctrl.positions.length != 1) return;
@@ -151,10 +203,13 @@ class _WindChimeGlassScrollbarState extends State<WindChimeGlassScrollbar> {
     if (pos.maxScrollExtent <= 0) return;
 
     _fadeOutTimer?.cancel();
-    HapticFeedback.selectionClick();
+    if (!_pressed) {
+      HapticFeedback.selectionClick();
+    }
     _dragStartLocalY = details.localPosition.dy;
     _dragStartPixels = pos.pixels;
     setState(() {
+      _pressed = true;
       _dragging = true;
       _visible = true;
     });
@@ -168,7 +223,7 @@ class _WindChimeGlassScrollbarState extends State<WindChimeGlassScrollbar> {
     if (maxExtent <= 0 || trackHeight <= 0) return;
 
     final m = _metrics.value;
-    final thumbHeight = _computeThumbHeight(m, trackHeight);
+    final thumbHeight = _computeBaseThumbHeight(m, trackHeight);
     final travel = math.max(1.0, trackHeight - thumbHeight);
     final deltaY = details.localPosition.dy - _dragStartLocalY;
     final nextPixels = (_dragStartPixels + (deltaY / travel) * maxExtent).clamp(
@@ -184,12 +239,15 @@ class _WindChimeGlassScrollbarState extends State<WindChimeGlassScrollbar> {
   }
 
   void _onDragEnd() {
-    if (!_dragging) return;
-    setState(() => _dragging = false);
-    _revealTemporarily();
+    if (!_dragging && !_pressed) return;
+    setState(() {
+      _dragging = false;
+      _pressed = false;
+    });
+    _scheduleHide();
   }
 
-  double _computeThumbHeight(_ScrollbarMetrics m, double trackHeight) {
+  double _computeBaseThumbHeight(_ScrollbarMetrics m, double trackHeight) {
     if (!m.canScroll || trackHeight <= 0) return widget.minThumbHeight;
     final totalContent = m.maxScrollExtent + m.viewportDimension;
     final raw = (m.viewportDimension / totalContent) * trackHeight;
@@ -210,7 +268,7 @@ class _WindChimeGlassScrollbarState extends State<WindChimeGlassScrollbar> {
         children: [
           widget.child,
 
-          // Right-edge floating Liquid Glass white-ring capsule scrollbar
+          // Right-edge floating rimless frosted-glass capsule scrollbar
           Positioned(
             top: widget.topInset,
             bottom: widget.bottomInset,
@@ -225,110 +283,162 @@ class _WindChimeGlassScrollbarState extends State<WindChimeGlassScrollbar> {
                     return const SizedBox.shrink();
                   }
 
-                  return GestureDetector(
+                  return Listener(
                     behavior: HitTestBehavior.translucent,
-                    onVerticalDragStart: _onDragStart,
-                    onVerticalDragUpdate: (d) => _onDragUpdate(d, trackHeight),
-                    onVerticalDragEnd: (_) => _onDragEnd(),
-                    onVerticalDragCancel: _onDragEnd,
-                    child: AnimatedOpacity(
-                      opacity: _visible ? 1.0 : 0.0,
-                      duration: _visible
-                          ? const Duration(milliseconds: 120)
-                          : const Duration(milliseconds: 320),
-                      curve: _visible ? Curves.easeOut : Curves.easeIn,
-                      child: RepaintBoundary(
-                        child: ValueListenableBuilder<_ScrollbarMetrics>(
-                          valueListenable: _metrics,
-                          builder: (context, m, _) {
-                            if (!m.canScroll) {
-                              return const SizedBox.shrink();
-                            }
-                            final thumbH = _computeThumbHeight(m, trackHeight);
-                            final travel = math.max(0.0, trackHeight - thumbH);
-                            final thumbTop = m.fraction * travel;
-                            final double activeW = _dragging
-                                ? widget.thumbWidth + 3.5
-                                : widget.thumbWidth;
-                            final Color ringColor = glass.isLightCover
-                                ? Colors.white.withValues(alpha: 0.96)
-                                : Colors.white.withValues(alpha: 0.88);
-                            final Color fillColor = _dragging
-                                ? glass.accentColor.withValues(alpha: 0.34)
-                                : (glass.isLightCover
-                                      ? Colors.white.withValues(alpha: 0.24)
-                                      : Colors.white.withValues(alpha: 0.14));
+                    onPointerDown: _onPointerDown,
+                    onPointerUp: (_) => _onPointerEnd(),
+                    onPointerCancel: (_) => _onPointerEnd(),
+                    child: GestureDetector(
+                      behavior: HitTestBehavior.translucent,
+                      onVerticalDragStart: _onDragStart,
+                      onVerticalDragUpdate: (d) =>
+                          _onDragUpdate(d, trackHeight),
+                      onVerticalDragEnd: (_) => _onDragEnd(),
+                      onVerticalDragCancel: _onDragEnd,
+                      child: AnimatedOpacity(
+                        opacity: _visible ? 1.0 : 0.0,
+                        duration: _visible
+                            ? const Duration(milliseconds: 240)
+                            : const Duration(milliseconds: 360),
+                        curve: _visible ? Curves.easeOut : Curves.easeIn,
+                        child: AnimatedSlide(
+                          offset: _visible
+                              ? Offset.zero
+                              : const Offset(0.32, 0.0),
+                          duration: _visible
+                              ? const Duration(milliseconds: 260)
+                              : const Duration(milliseconds: 340),
+                          curve: _visible
+                              ? WindChimeMotion.jelly
+                              : Curves.easeIn,
+                          child: RepaintBoundary(
+                            child: ValueListenableBuilder<_ScrollbarMetrics>(
+                              valueListenable: _metrics,
+                              builder: (context, m, _) {
+                                if (!_hasValidMetrics && !m.canScroll) {
+                                  return const SizedBox.shrink();
+                                }
+                                final baseH = _computeBaseThumbHeight(
+                                  m,
+                                  trackHeight,
+                                );
+                                // Soft rubber-band compression at top/bottom overscroll limits
+                                final compress =
+                                    1.0 -
+                                    (m.overscroll / 180.0).clamp(0.0, 0.36);
+                                final thumbH = (baseH * compress).clamp(
+                                  24.0,
+                                  baseH,
+                                );
+                                final travel = math.max(
+                                  0.0,
+                                  trackHeight - thumbH,
+                                );
+                                final thumbTop = m.fraction * travel;
+                                final double activeW = _active
+                                    ? widget.thumbWidth + 3.5
+                                    : widget.thumbWidth;
+                                final Color thumbColor = _active
+                                    ? glass.accentColor.withValues(alpha: 0.88)
+                                    : (glass.isLightCover
+                                          ? Colors.black.withValues(alpha: 0.24)
+                                          : Colors.white.withValues(
+                                              alpha: 0.36,
+                                            ));
+                                final Color shadowColor = _active
+                                    ? glass.accentColor.withValues(alpha: 0.36)
+                                    : Colors.black.withValues(
+                                        alpha: glass.isLightCover ? 0.12 : 0.22,
+                                      );
 
-                            return Stack(
-                              clipBehavior: Clip.none,
-                              children: [
-                                // Optional ultra-subtle glass rail when dragging
-                                if (widget.alwaysShowTrack || _dragging)
-                                  Positioned(
-                                    top: 0,
-                                    bottom: 0,
-                                    right:
-                                        widget.rightInset +
-                                        (activeW - 2.0) * 0.5,
-                                    width: 2.0,
-                                    child: DecoratedBox(
-                                      decoration: BoxDecoration(
-                                        color: glass.isLightCover
-                                            ? Colors.black.withValues(
-                                                alpha: 0.08,
-                                              )
-                                            : Colors.white.withValues(
-                                                alpha: 0.14,
+                                return Stack(
+                                  clipBehavior: Clip.none,
+                                  children: [
+                                    // Subtle track rail smoothly fades in/out during press/drag (zero popping!)
+                                    Positioned(
+                                      top: 0,
+                                      bottom: 0,
+                                      right:
+                                          widget.rightInset +
+                                          (widget.thumbWidth - 3.0) * 0.5,
+                                      width: 3.0,
+                                      child: IgnorePointer(
+                                        child: AnimatedOpacity(
+                                          opacity: _active ? 1.0 : 0.0,
+                                          duration: const Duration(
+                                            milliseconds: 240,
+                                          ),
+                                          curve: Curves.ease,
+                                          child: DecoratedBox(
+                                            decoration: BoxDecoration(
+                                              color: glass.isLightCover
+                                                  ? Colors.black.withValues(
+                                                      alpha: 0.08,
+                                                    )
+                                                  : Colors.white.withValues(
+                                                      alpha: 0.14,
+                                                    ),
+                                              borderRadius:
+                                                  BorderRadius.circular(1.5),
+                                            ),
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+
+                                    // Rimless frosted liquid-glass plump capsule (NO white ring!)
+                                    Positioned(
+                                      top: thumbTop,
+                                      right: widget.rightInset,
+                                      child: AnimatedScale(
+                                        scale: _visible
+                                            ? (_active ? 1.04 : 1.0)
+                                            : 0.82,
+                                        duration: const Duration(
+                                          milliseconds: 280,
+                                        ),
+                                        curve: WindChimeMotion.jelly,
+                                        child: AnimatedContainer(
+                                          duration: const Duration(
+                                            milliseconds: 260,
+                                          ),
+                                          curve: _active
+                                              ? WindChimeMotion.jelly
+                                              : Curves.easeOutCubic,
+                                          width: activeW,
+                                          height: thumbH,
+                                          decoration: BoxDecoration(
+                                            color: thumbColor,
+                                            borderRadius: BorderRadius.circular(
+                                              activeW * 0.5,
+                                            ),
+                                            boxShadow: [
+                                              BoxShadow(
+                                                color: shadowColor,
+                                                blurRadius: _active ? 10 : 5,
+                                                spreadRadius: _active
+                                                    ? 0.5
+                                                    : 0.0,
                                               ),
-                                        borderRadius: BorderRadius.circular(1),
+                                              BoxShadow(
+                                                color: Colors.white.withValues(
+                                                  alpha: glass.isLightCover
+                                                      ? 0.32
+                                                      : 0.22,
+                                                ),
+                                                blurRadius: 3,
+                                                blurStyle: BlurStyle.inner,
+                                              ),
+                                            ],
+                                          ),
+                                        ),
                                       ),
                                     ),
-                                  ),
-
-                                // Capsule white-ring liquid glass thumb (`胶囊白圈`)
-                                Positioned(
-                                  top: thumbTop,
-                                  right: widget.rightInset,
-                                  child: AnimatedContainer(
-                                    duration: WindChimeMotion.fast,
-                                    curve: WindChimeMotion.jelly,
-                                    width: activeW,
-                                    height: thumbH,
-                                    decoration: BoxDecoration(
-                                      color: fillColor,
-                                      borderRadius: BorderRadius.circular(
-                                        activeW * 0.5,
-                                      ),
-                                      border: Border.all(
-                                        color: ringColor,
-                                        width: _dragging ? 2.0 : 1.8,
-                                      ),
-                                      boxShadow: [
-                                        BoxShadow(
-                                          color: Colors.black.withValues(
-                                            alpha: glass.isLightCover
-                                                ? 0.22
-                                                : 0.30,
-                                          ),
-                                          blurRadius: 5.5,
-                                          spreadRadius: 0.2,
-                                        ),
-                                        BoxShadow(
-                                          color: Colors.white.withValues(
-                                            alpha: glass.isLightCover
-                                                ? 0.65
-                                                : 0.35,
-                                          ),
-                                          blurRadius: 3,
-                                          blurStyle: BlurStyle.inner,
-                                        ),
-                                      ],
-                                    ),
-                                  ),
-                                ),
-                              ],
-                            );
-                          },
+                                  ],
+                                );
+                              },
+                            ),
+                          ),
                         ),
                       ),
                     ),

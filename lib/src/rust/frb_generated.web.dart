@@ -102,6 +102,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   int dco_decode_box_autoadd_i_32(dynamic raw);
 
   @protected
+  MiniTrackPreviewDto dco_decode_box_autoadd_mini_track_preview_dto(
+    dynamic raw,
+  );
+
+  @protected
   PageRequestDto dco_decode_box_autoadd_page_request_dto(dynamic raw);
 
   @protected
@@ -210,6 +215,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   MigrationStatusDto dco_decode_migration_status_dto(dynamic raw);
 
   @protected
+  MiniTrackPreviewDto dco_decode_mini_track_preview_dto(dynamic raw);
+
+  @protected
   NowPlayingEvent dco_decode_now_playing_event(dynamic raw);
 
   @protected
@@ -220,6 +228,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   int? dco_decode_opt_box_autoadd_i_32(dynamic raw);
+
+  @protected
+  MiniTrackPreviewDto? dco_decode_opt_box_autoadd_mini_track_preview_dto(
+    dynamic raw,
+  );
 
   @protected
   TrackDetailDto? dco_decode_opt_box_autoadd_track_detail_dto(dynamic raw);
@@ -383,6 +396,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   int sse_decode_box_autoadd_i_32(SseDeserializer deserializer);
 
   @protected
+  MiniTrackPreviewDto sse_decode_box_autoadd_mini_track_preview_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   PageRequestDto sse_decode_box_autoadd_page_request_dto(
     SseDeserializer deserializer,
   );
@@ -527,6 +545,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  MiniTrackPreviewDto sse_decode_mini_track_preview_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   NowPlayingEvent sse_decode_now_playing_event(SseDeserializer deserializer);
 
   @protected
@@ -539,6 +562,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   int? sse_decode_opt_box_autoadd_i_32(SseDeserializer deserializer);
+
+  @protected
+  MiniTrackPreviewDto? sse_decode_opt_box_autoadd_mini_track_preview_dto(
+    SseDeserializer deserializer,
+  );
 
   @protected
   TrackDetailDto? sse_decode_opt_box_autoadd_track_detail_dto(
@@ -731,6 +759,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_box_autoadd_i_32(int self, SseSerializer serializer);
 
   @protected
+  void sse_encode_box_autoadd_mini_track_preview_dto(
+    MiniTrackPreviewDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_box_autoadd_page_request_dto(
     PageRequestDto self,
     SseSerializer serializer,
@@ -920,6 +954,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_mini_track_preview_dto(
+    MiniTrackPreviewDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_now_playing_event(
     NowPlayingEvent self,
     SseSerializer serializer,
@@ -936,6 +976,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_opt_box_autoadd_i_32(int? self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_opt_box_autoadd_mini_track_preview_dto(
+    MiniTrackPreviewDto? self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_opt_box_autoadd_track_detail_dto(

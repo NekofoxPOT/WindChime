@@ -427,6 +427,15 @@ pub struct PlaybackStateEvent {
     pub generation_id: u64,
 }
 
+/// Lightweight adjacent track preview used by the Mini-Bar horizontal swipe carousel.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MiniTrackPreviewDto {
+    pub track_id: i64,
+    pub file_name: String,
+    pub title: String,
+    pub thumb_cover_path: Option<String>,
+}
+
 /// Stream 2: Active track & ambient cover palette (guarded by monotonic `generation_id`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NowPlayingEvent {
@@ -434,6 +443,8 @@ pub struct NowPlayingEvent {
     pub queue_index: Option<u32>,
     pub track: Option<TrackDetailDto>,
     pub cover_palette: Option<CoverPaletteDto>,
+    pub prev_track: Option<MiniTrackPreviewDto>,
+    pub next_track: Option<MiniTrackPreviewDto>,
 }
 
 /// Stream 3: Playback position (200ms while playing; immediate frame on seek).

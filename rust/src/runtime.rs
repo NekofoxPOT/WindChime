@@ -13,7 +13,8 @@ use windchime_bridge::core::{
     FailureCircuitBreaker, NavigationOutcome, PlayMode, QueueNavigator, ToastCode,
 };
 use windchime_bridge::library::{
-    self, CoverRecord, LibraryRoot, LibraryRootKind, QueueItemRow, TrackDetailRow,
+    self, CoverRecord, LibraryRoot, LibraryRootKind, MiniTrackPreviewRow, QueueItemRow,
+    TrackDetailRow,
 };
 use windchime_bridge::metadata::{AudioFormat, QualityBadge};
 
@@ -21,9 +22,10 @@ use crate::api::commands::library::map_filter;
 use crate::api::dto::{
     ApiError, ApiErrorCode, AudioBackendKindDto, AudioBackendPreferenceDto, AudioDiagnosticsDto,
     AudioFormatDto, CoverPaletteDto, EngineInitReportDto, LibraryEvent, LibraryRootDto,
-    LibraryRootKindDto, LibraryScopeDto, NowPlayingEvent, PlayModeDto, PlaybackStateEvent,
-    PlaybackStatusDto, PositionEvent, QualityBadgeDto, QueueEvent, QueueItemDto, QueuePageDto,
-    SleepTimerEvent, ToastCodeDto, ToastEvent, TrackDetailDto, TrackFilterDto,
+    LibraryRootKindDto, LibraryScopeDto, MiniTrackPreviewDto, NowPlayingEvent, PlayModeDto,
+    PlaybackStateEvent, PlaybackStatusDto, PositionEvent, QualityBadgeDto, QueueEvent,
+    QueueItemDto, QueuePageDto, SleepTimerEvent, ToastCodeDto, ToastEvent, TrackDetailDto,
+    TrackFilterDto,
 };
 use crate::frb_generated::StreamSink;
 
@@ -70,6 +72,9 @@ pub(crate) struct EngineRuntime {
     queue: Mutex<QueueState>,
     sleep_timer: Mutex<SleepTimerEvent>,
     sleep_waiting_track_end: AtomicBool,
+    pending_resume_position_ms: AtomicU64,
+    queue_dirty: AtomicBool,
+    state_dirty: AtomicBool,
     backend_pref: Mutex<AudioBackendPreferenceDto>,
     playback_sink: Mutex<Option<StreamSink<PlaybackStateEvent>>>,
     now_playing_sink: Mutex<Option<StreamSink<NowPlayingEvent>>>,
@@ -103,6 +108,8 @@ impl EngineRuntime {
                 queue_index: None,
                 track: None,
                 cover_palette: None,
+                prev_track: None,
+                next_track: None,
             }),
             position: Mutex::new(PositionEvent {
                 generation_id: 1,
@@ -119,6 +126,9 @@ impl EngineRuntime {
                 stop_after_current: false,
             }),
             sleep_waiting_track_end: AtomicBool::new(false),
+            pending_resume_position_ms: AtomicU64::new(0),
+            queue_dirty: AtomicBool::new(false),
+            state_dirty: AtomicBool::new(false),
             backend_pref: Mutex::new(AudioBackendPreferenceDto::Auto),
             playback_sink: Mutex::new(None),
             now_playing_sink: Mutex::new(None),
@@ -222,8 +232,9 @@ impl EngineRuntime {
         }
         if let Some(idx) = next_idx {
             let gen_id = self.current_generation();
-            self.publish_now_playing_for_index(idx, gen_id)?;
+            self.publish_now_playing_for_index(idx, gen_id, 0)?;
             self.schedule_gapless_preload();
+            self.persist_playback_snapshot(false);
         }
         Ok(())
     }
@@ -273,6 +284,11 @@ impl EngineRuntime {
             cover_cache_dir: cache_dir_buf,
             conn,
         });
+        drop(guard);
+
+        // Restore last saved playback queue, play mode, volume, active track & position snapshot
+        // so reopening the app picks up right where the user left off!
+        self.restore_playback_snapshot();
 
         Ok(EngineInitReportDto {
             db_path,
@@ -281,6 +297,242 @@ impl EngineRuntime {
             root_count: roots.len() as u32,
             migration_v08_done,
         })
+    }
+
+    /// Persists playback state & dirty queue snapshot to SQLite WAL (`play_queue` + `app_kv`).
+    /// Triggered immediately on discrete user mutations AND every 10 seconds during playback!
+    pub(crate) fn persist_playback_snapshot(&self, force_queue: bool) {
+        let should_save_queue = force_queue || self.queue_dirty.swap(false, Ordering::AcqRel);
+        self.state_dirty.store(false, Ordering::Release);
+
+        let (track_ids_opt, current_idx, play_mode, volume, pos_ms) = {
+            let q = match self.queue.lock() {
+                Ok(g) => g,
+                Err(_) => return,
+            };
+            let pb = match self.playback.lock() {
+                Ok(g) => g,
+                Err(_) => return,
+            };
+            let pos = match self.position.lock() {
+                Ok(g) => g,
+                Err(_) => return,
+            };
+            let ids = should_save_queue.then(|| q.track_ids.clone());
+            (
+                ids,
+                q.navigator.current_index(),
+                pb.play_mode,
+                pb.volume,
+                pos.position_ms,
+            )
+        };
+
+        let ts = now_unix_ms();
+        let mode_str = play_mode_to_str(play_mode);
+        let idx_str = current_idx.map(|i| i.to_string()).unwrap_or_default();
+        let pos_str = pos_ms.to_string();
+        let vol_str = format!("{volume:.4}");
+
+        let _ = self.with_db_mut(|conn| {
+            if let Some(ids) = track_ids_opt.as_deref() {
+                library::save_play_queue(conn, ids)
+                    .map_err(|e| ApiError::storage(e.to_string()))?;
+            }
+            library::set_kv(conn, "playback.current_index", &idx_str, ts)
+                .map_err(|e| ApiError::storage(e.to_string()))?;
+            library::set_kv(conn, "playback.position_ms", &pos_str, ts)
+                .map_err(|e| ApiError::storage(e.to_string()))?;
+            library::set_kv(conn, "playback.play_mode", mode_str, ts)
+                .map_err(|e| ApiError::storage(e.to_string()))?;
+            library::set_kv(conn, "playback.volume", &vol_str, ts)
+                .map_err(|e| ApiError::storage(e.to_string()))?;
+            Ok(())
+        });
+    }
+
+    /// Restores the last saved queue, play mode, volume, active track & seek offset from SQLite.
+    fn restore_playback_snapshot(&self) {
+        let loaded = self.with_db(|conn| {
+            let ids =
+                library::load_play_queue(conn).map_err(|e| ApiError::storage(e.to_string()))?;
+            let idx_raw = library::get_kv(conn, "playback.current_index")
+                .map_err(|e| ApiError::storage(e.to_string()))?;
+            let pos_raw = library::get_kv(conn, "playback.position_ms")
+                .map_err(|e| ApiError::storage(e.to_string()))?;
+            let mode_raw = library::get_kv(conn, "playback.play_mode")
+                .map_err(|e| ApiError::storage(e.to_string()))?;
+            let vol_raw = library::get_kv(conn, "playback.volume")
+                .map_err(|e| ApiError::storage(e.to_string()))?;
+            Ok((ids, idx_raw, pos_raw, mode_raw, vol_raw))
+        });
+
+        let Ok((saved_ids, idx_raw, pos_raw, mode_raw, vol_raw)) = loaded else {
+            return;
+        };
+
+        let restored_mode = mode_raw
+            .as_deref()
+            .map(parse_play_mode)
+            .unwrap_or(PlayModeDto::ListLoop);
+        let restored_vol = vol_raw
+            .as_deref()
+            .and_then(|s| s.parse::<f32>().ok())
+            .filter(|v| v.is_finite())
+            .map(|v| v.clamp(0.0, 1.0))
+            .unwrap_or(1.0);
+        let restored_pos_ms = pos_raw
+            .as_deref()
+            .and_then(|s| s.parse::<u64>().ok())
+            .unwrap_or(0);
+
+        let domain_mode = map_play_mode_to_domain(restored_mode);
+        let gen_id = self.bump_generation();
+
+        if saved_ids.is_empty() {
+            if let Ok(mut q) = self.queue.lock() {
+                q.track_ids.clear();
+                q.navigator.set_mode(domain_mode);
+                q.navigator.set_queue(0, None);
+            }
+            if let Ok(mut pb) = self.playback.lock() {
+                pb.status = PlaybackStatusDto::Stopped;
+                pb.play_mode = restored_mode;
+                pb.volume = restored_vol;
+                pb.is_favorite = false;
+                pb.generation_id = gen_id;
+            }
+            if let Ok(mut np) = self.now_playing.lock() {
+                *np = NowPlayingEvent {
+                    generation_id: gen_id,
+                    queue_index: None,
+                    track: None,
+                    cover_palette: None,
+                    prev_track: None,
+                    next_track: None,
+                };
+            }
+            if let Ok(mut pos) = self.position.lock() {
+                *pos = PositionEvent {
+                    generation_id: gen_id,
+                    position_ms: 0,
+                    duration_ms: 0,
+                };
+            }
+            self.pending_resume_position_ms.store(0, Ordering::Release);
+            return;
+        }
+
+        let restored_idx = idx_raw
+            .as_deref()
+            .and_then(|s| s.parse::<usize>().ok())
+            .unwrap_or(0)
+            .min(saved_ids.len() - 1);
+
+        if let Ok(mut q) = self.queue.lock() {
+            q.navigator.set_mode(domain_mode);
+            q.navigator.set_queue(saved_ids.len(), Some(restored_idx));
+            q.track_ids = saved_ids;
+        }
+        if let Ok(mut pb) = self.playback.lock() {
+            pb.status = PlaybackStatusDto::Paused;
+            pb.play_mode = restored_mode;
+            pb.volume = restored_vol;
+            pb.generation_id = gen_id;
+        }
+
+        self.pending_resume_position_ms
+            .store(restored_pos_ms, Ordering::Release);
+        let _ = self.publish_now_playing_for_index(restored_idx, gen_id, restored_pos_ms);
+        if let Ok(snap_ev) = self.build_queue_snapshot_event(gen_id) {
+            self.emit_queue(snap_ev);
+        }
+    }
+
+    /// Wipes all cached covers, database rows, playback state & preferences back to fresh install.
+    pub(crate) fn reset_app_data(&'static self) -> Result<(), ApiError> {
+        // 1. Cancel any running background library scans
+        if let Ok(map) = self.active_scans.lock() {
+            for flag in map.values() {
+                flag.store(true, Ordering::Release);
+            }
+        }
+        // 2. Halt audio engine, sleep timer & circuit breaker
+        if let Some(engine) = self.audio_engine.get() {
+            engine.stop();
+        }
+        let _ = self.cancel_sleep_timer();
+        if let Ok(mut b) = self.breaker.lock() {
+            b.record_success();
+        }
+        self.pending_resume_position_ms.store(0, Ordering::Release);
+        self.queue_dirty.store(false, Ordering::Release);
+        self.state_dirty.store(false, Ordering::Release);
+
+        // 3. Wipe SQLite tables & cover cache files
+        let (_, cover_cache_dir) = self.db_paths()?;
+        self.with_db_mut(|conn| {
+            library::reset_all_data(conn).map_err(|e| ApiError::storage(e.to_string()))
+        })?;
+        if cover_cache_dir.exists() {
+            let _ = std::fs::remove_dir_all(&cover_cache_dir);
+        }
+        let _ = std::fs::create_dir_all(&cover_cache_dir);
+
+        // 4. Reset in-memory playback & queue state and broadcast clean events
+        let gen_id = self.bump_generation();
+        if let Ok(mut q) = self.queue.lock() {
+            q.track_ids.clear();
+            q.navigator.set_mode(PlayMode::ListLoop);
+            q.navigator.set_queue(0, None);
+        }
+        if let Ok(mut pref) = self.backend_pref.lock() {
+            *pref = AudioBackendPreferenceDto::Auto;
+        }
+        let pb_ev = PlaybackStateEvent {
+            status: PlaybackStatusDto::Stopped,
+            play_mode: PlayModeDto::ListLoop,
+            is_favorite: false,
+            volume: 1.0,
+            generation_id: gen_id,
+        };
+        if let Ok(mut pb) = self.playback.lock() {
+            *pb = pb_ev.clone();
+        }
+        let np_ev = NowPlayingEvent {
+            generation_id: gen_id,
+            queue_index: None,
+            track: None,
+            cover_palette: None,
+            prev_track: None,
+            next_track: None,
+        };
+        if let Ok(mut np) = self.now_playing.lock() {
+            *np = np_ev.clone();
+        }
+        let pos_ev = PositionEvent {
+            generation_id: gen_id,
+            position_ms: 0,
+            duration_ms: 0,
+        };
+        if let Ok(mut pos) = self.position.lock() {
+            *pos = pos_ev;
+        }
+
+        self.emit_queue(QueueEvent::Cleared {
+            generation_id: gen_id,
+        });
+        self.emit_now_playing(np_ev);
+        self.emit_playback(pb_ev);
+        self.emit_position(pos_ev);
+        self.emit_library_updated(vec![
+            LibraryScopeDto::Tracks,
+            LibraryScopeDto::Favorites,
+            LibraryScopeDto::Roots,
+            LibraryScopeDto::Playlists,
+            LibraryScopeDto::Settings,
+        ]);
+        Ok(())
     }
 
     pub(crate) fn with_db<T>(
@@ -664,7 +916,8 @@ impl EngineRuntime {
                 )
             })
             .unwrap_or(false)
-            || self.audio_engine.get().is_none();
+            || self.audio_engine.get().is_none()
+            || self.pending_resume_position_ms.load(Ordering::Acquire) > 0;
 
         if needs_reload {
             let current_idx = self
@@ -674,7 +927,8 @@ impl EngineRuntime {
                 .and_then(|q| q.navigator.current_index());
             if let Some(idx) = current_idx {
                 let gen_id = self.bump_generation();
-                return self.load_queue_index_into_engine(idx, gen_id);
+                let start_pos_ms = self.pending_resume_position_ms.swap(0, Ordering::AcqRel);
+                return self.load_queue_index_into_engine_at(idx, gen_id, start_pos_ms);
             }
         }
 
@@ -691,14 +945,19 @@ impl EngineRuntime {
         if let Some(engine) = self.audio_engine.get() {
             engine.pause();
         }
-        self.set_playback_status(PlaybackStatusDto::Paused)
+        let res = self.set_playback_status(PlaybackStatusDto::Paused);
+        self.persist_playback_snapshot(false);
+        res
     }
 
     pub(crate) fn stop(&'static self) -> Result<(), ApiError> {
         if let Some(engine) = self.audio_engine.get() {
             engine.stop();
         }
-        self.set_playback_status(PlaybackStatusDto::Stopped)
+        self.pending_resume_position_ms.store(0, Ordering::Release);
+        let res = self.set_playback_status(PlaybackStatusDto::Stopped);
+        self.persist_playback_snapshot(false);
+        res
     }
 
     pub(crate) fn set_playback_status(&self, status: PlaybackStatusDto) -> Result<(), ApiError> {
@@ -742,12 +1001,7 @@ impl EngineRuntime {
     }
 
     pub(crate) fn set_play_mode(&'static self, mode: PlayModeDto) -> Result<(), ApiError> {
-        let domain_mode = match mode {
-            PlayModeDto::Sequential => PlayMode::Sequential,
-            PlayModeDto::ListLoop => PlayMode::ListLoop,
-            PlayModeDto::SingleLoop => PlayMode::SingleLoop,
-            PlayModeDto::Shuffle => PlayMode::Shuffle,
-        };
+        let domain_mode = map_play_mode_to_domain(mode);
         {
             let mut q = self
                 .queue
@@ -765,7 +1019,9 @@ impl EngineRuntime {
             state.clone()
         };
         self.emit_playback(event);
+        self.refresh_neighbor_previews();
         self.schedule_gapless_preload();
+        self.persist_playback_snapshot(false);
         Ok(())
     }
 
@@ -787,14 +1043,13 @@ impl EngineRuntime {
             state.clone()
         };
         self.emit_playback(event);
+        self.state_dirty.store(true, Ordering::Release);
+        self.persist_playback_snapshot(false);
         Ok(())
     }
 
     pub(crate) fn seek_to(&self, position_ms: u64) -> Result<u64, ApiError> {
         let gen_id = self.bump_generation();
-        if let Some(engine) = self.audio_engine.get() {
-            engine.seek(position_ms, gen_id);
-        }
         let event = {
             let mut pos = self
                 .position
@@ -808,7 +1063,14 @@ impl EngineRuntime {
             };
             *pos
         };
+        if let Some(engine) = self.audio_engine.get() {
+            engine.seek(event.position_ms, gen_id);
+        } else {
+            self.pending_resume_position_ms
+                .store(event.position_ms, Ordering::Release);
+        }
         self.emit_position(event);
+        self.persist_playback_snapshot(false);
         Ok(gen_id)
     }
 
@@ -830,6 +1092,7 @@ impl EngineRuntime {
         } else {
             Some(start_index as usize)
         };
+        let queue_len = track_ids.len();
 
         {
             let mut q = self
@@ -839,6 +1102,8 @@ impl EngineRuntime {
             q.navigator.set_queue(track_ids.len(), selected_idx);
             q.track_ids = track_ids;
         }
+        self.pending_resume_position_ms.store(0, Ordering::Release);
+        self.queue_dirty.store(true, Ordering::Release);
         let snapshot_event = self.build_queue_snapshot_event(gen_id)?;
         self.emit_queue(snapshot_event);
 
@@ -846,6 +1111,13 @@ impl EngineRuntime {
             self.load_queue_index_into_engine(idx, gen_id)?;
         } else {
             self.stop()?;
+        }
+
+        // Persist immediately for <=5000 queues (sub-5ms in SQLite WAL); huge queues flush cleanly on next 10s snapshot
+        if queue_len <= 5_000 {
+            self.persist_playback_snapshot(true);
+        } else {
+            self.persist_playback_snapshot(false);
         }
 
         Ok(gen_id)
@@ -983,6 +1255,16 @@ impl EngineRuntime {
         idx: usize,
         gen_id: u64,
     ) -> Result<(), ApiError> {
+        self.pending_resume_position_ms.store(0, Ordering::Release);
+        self.load_queue_index_into_engine_at(idx, gen_id, 0)
+    }
+
+    fn load_queue_index_into_engine_at(
+        &'static self,
+        idx: usize,
+        gen_id: u64,
+        start_position_ms: u64,
+    ) -> Result<(), ApiError> {
         let track_id = {
             let q = self
                 .queue
@@ -992,12 +1274,15 @@ impl EngineRuntime {
         };
         let file_path = track_id.and_then(|tid| self.resolve_track_path(tid));
 
-        self.publish_now_playing_for_index(idx, gen_id)?;
+        self.publish_now_playing_for_index(idx, gen_id, start_position_ms)?;
 
         if let Some(path) = file_path {
             if path.is_file() {
                 let engine = self.ensure_audio_engine();
-                engine.load_and_play(&path, gen_id, 0);
+                if let Ok(pb) = self.playback.lock() {
+                    engine.set_volume(pb.volume);
+                }
+                engine.load_and_play(&path, gen_id, start_position_ms);
                 self.schedule_gapless_preload();
                 self.set_playback_status(PlaybackStatusDto::Playing)?;
             } else {
@@ -1011,10 +1296,70 @@ impl EngineRuntime {
         } else {
             self.set_playback_status(PlaybackStatusDto::Playing)?;
         }
+        self.persist_playback_snapshot(false);
         Ok(())
     }
 
-    fn publish_now_playing_for_index(&self, idx: usize, gen_id: u64) -> Result<(), ApiError> {
+    fn resolve_neighbor_previews(
+        &self,
+    ) -> (Option<MiniTrackPreviewDto>, Option<MiniTrackPreviewDto>) {
+        let (prev_id, next_id) = match self.queue.lock() {
+            Ok(q) => {
+                if q.track_ids.len() <= 1 {
+                    (None, None)
+                } else {
+                    let p = q
+                        .navigator
+                        .peek_prev()
+                        .and_then(|i| q.track_ids.get(i).copied());
+                    let n = q
+                        .navigator
+                        .peek_manual_next()
+                        .and_then(|i| q.track_ids.get(i).copied());
+                    (p, n)
+                }
+            }
+            Err(_) => (None, None),
+        };
+
+        let fetch = |tid: Option<i64>| -> Option<MiniTrackPreviewDto> {
+            let id = tid?;
+            self.with_db(|conn| {
+                library::get_mini_track_preview(conn, id)
+                    .map_err(|e| ApiError::storage(e.to_string()))
+            })
+            .ok()
+            .flatten()
+            .map(map_mini_preview)
+        };
+
+        (fetch(prev_id), fetch(next_id))
+    }
+
+    fn refresh_neighbor_previews(&self) {
+        let (prev_track, next_track) = self.resolve_neighbor_previews();
+        let updated = if let Ok(mut np) = self.now_playing.lock() {
+            if np.track.is_none() {
+                None
+            } else {
+                np.prev_track = prev_track;
+                np.next_track = next_track;
+                Some(np.clone())
+            }
+        } else {
+            None
+        };
+        if let Some(ev) = updated {
+            self.emit_now_playing(ev);
+        }
+    }
+
+    fn publish_now_playing_for_index(
+        &self,
+        idx: usize,
+        gen_id: u64,
+        initial_position_ms: u64,
+    ) -> Result<(), ApiError> {
         let track_id = {
             let q = self
                 .queue
@@ -1042,14 +1387,22 @@ impl EngineRuntime {
             (None, None)
         };
 
+        let (prev_track, next_track) = self.resolve_neighbor_previews();
         let is_fav = track_detail.as_ref().is_some_and(|t| t.is_favorite);
         let duration_ms = track_detail.as_ref().map_or(0, |t| t.duration_ms);
+        let clamped_pos = if duration_ms > 0 {
+            initial_position_ms.min(duration_ms)
+        } else {
+            initial_position_ms
+        };
 
         let np_event = NowPlayingEvent {
             generation_id: gen_id,
             queue_index: Some(idx as u32),
             track: track_detail,
             cover_palette: palette,
+            prev_track,
+            next_track,
         };
         if let Ok(mut np) = self.now_playing.lock() {
             *np = np_event.clone();
@@ -1064,7 +1417,7 @@ impl EngineRuntime {
 
         if let Ok(mut pos) = self.position.lock() {
             pos.generation_id = gen_id;
-            pos.position_ms = 0;
+            pos.position_ms = clamped_pos;
             pos.duration_ms = duration_ms;
             self.emit_position(*pos);
         }
@@ -1109,6 +1462,7 @@ impl EngineRuntime {
             (ev, was_current, next_idx)
         };
         self.emit_queue(event);
+        self.queue_dirty.store(true, Ordering::Release);
 
         // Exact HarmonyOS ArkTS `class_audio_player.ets:746-757` & Android `AudioPlayer.kt:428-438`:
         // Removing the currently playing track immediately auto-plays the next track (or new tail
@@ -1123,6 +1477,8 @@ impl EngineRuntime {
                     queue_index: None,
                     track: None,
                     cover_palette: None,
+                    prev_track: None,
+                    next_track: None,
                 };
                 if let Ok(mut np) = self.now_playing.lock() {
                     *np = empty_np.clone();
@@ -1136,8 +1492,10 @@ impl EngineRuntime {
                 }
             }
         } else {
+            self.refresh_neighbor_previews();
             self.schedule_gapless_preload();
         }
+        self.persist_playback_snapshot(true);
         Ok(())
     }
 
@@ -1170,7 +1528,10 @@ impl EngineRuntime {
             }
         };
         self.emit_queue(event);
+        self.queue_dirty.store(true, Ordering::Release);
+        self.refresh_neighbor_previews();
         self.schedule_gapless_preload();
+        self.persist_playback_snapshot(false);
         Ok(())
     }
 
@@ -1266,17 +1627,21 @@ impl EngineRuntime {
     }
 }
 
-/// 200ms position pusher (playing-only) & 1Hz sleep timer countdown (active-only).
+/// 200ms position pusher (playing-only), 1Hz sleep timer countdown (active-only),
+/// and 10-second crash-safe playback state + queue snapshot persistence (`50 × 200ms = 10s`).
 fn run_ticker_loop() {
     let mut sub_tick: u8 = 0;
+    let mut snapshot_tick: u8 = 0;
     loop {
         std::thread::sleep(Duration::from_millis(200));
         let rt = runtime();
+        let mut is_actively_playing = false;
 
         // 1. Position stream: push ONLY while playing (zero idle traffic when paused)
         if let Some(engine) = rt.audio_engine.get() {
             let snap = engine.snapshot();
             if snap.is_playing {
+                is_actively_playing = true;
                 let ev = if let Ok(mut pos) = rt.position.lock() {
                     let dur = if snap.duration_ms > 0 {
                         snap.duration_ms
@@ -1335,6 +1700,52 @@ fn run_ticker_loop() {
                 }
             }
         }
+
+        // 3. Crash-safe 10-second periodic snapshot (`50 × 200ms = 10s`)
+        snapshot_tick = (snapshot_tick + 1) % 50;
+        if snapshot_tick == 0
+            && (is_actively_playing
+                || rt.queue_dirty.load(Ordering::Acquire)
+                || rt.state_dirty.load(Ordering::Acquire))
+        {
+            rt.persist_playback_snapshot(false);
+        }
+    }
+}
+
+fn map_play_mode_to_domain(mode: PlayModeDto) -> PlayMode {
+    match mode {
+        PlayModeDto::Sequential => PlayMode::Sequential,
+        PlayModeDto::ListLoop => PlayMode::ListLoop,
+        PlayModeDto::SingleLoop => PlayMode::SingleLoop,
+        PlayModeDto::Shuffle => PlayMode::Shuffle,
+    }
+}
+
+fn play_mode_to_str(mode: PlayModeDto) -> &'static str {
+    match mode {
+        PlayModeDto::Sequential => "sequential",
+        PlayModeDto::ListLoop => "list_loop",
+        PlayModeDto::SingleLoop => "single_loop",
+        PlayModeDto::Shuffle => "shuffle",
+    }
+}
+
+fn parse_play_mode(raw: &str) -> PlayModeDto {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "sequential" => PlayModeDto::Sequential,
+        "single_loop" => PlayModeDto::SingleLoop,
+        "shuffle" => PlayModeDto::Shuffle,
+        _ => PlayModeDto::ListLoop,
+    }
+}
+
+fn map_mini_preview(row: MiniTrackPreviewRow) -> MiniTrackPreviewDto {
+    MiniTrackPreviewDto {
+        track_id: row.track_id,
+        file_name: row.file_name,
+        title: row.title,
+        thumb_cover_path: row.thumb_cover_path,
     }
 }
 
@@ -1612,6 +2023,96 @@ mod tests {
         );
         playback::set_sleep_timer(600, true).expect("set sleep timer");
         playback::cancel_sleep_timer().expect("cancel sleep timer");
+
+        // Verify cold-start snapshot persistence & restore (real DB tracks + prev/next preview)
+        let (t1, t2, t3) = runtime()
+            .with_db(|conn| {
+                let mk = |name: &str, title: &str, fp: &str| library::UpsertTrackInput {
+                    path: format!("/music/{name}"),
+                    source_type: "library".to_string(),
+                    root_dir: "/music".to_string(),
+                    parent_dir: "/music".to_string(),
+                    file_name: name.to_string(),
+                    file_size: 1024,
+                    mtime_ms: 1000,
+                    inode: None,
+                    content_fingerprint: fp.to_string(),
+                    format: AudioFormat::Flac,
+                    codec: "flac".to_string(),
+                    channels: 2,
+                    sample_rate_hz: 48_000,
+                    bit_depth: 24,
+                    bitrate_bps: 1_500_000,
+                    duration_ms: 240_000,
+                    title: title.to_string(),
+                    artist_display: "洛天依".to_string(),
+                    explicit_artists: Vec::new(),
+                    album_name: "Album".to_string(),
+                    album_artist: "洛天依".to_string(),
+                    genre: "Pop".to_string(),
+                    track_number: None,
+                    disc_number: None,
+                    year: None,
+                    cover_hash: None,
+                    has_embedded_lyrics: false,
+                    last_seen_gen: 1,
+                    added_at_ms: 1000,
+                };
+                let id1 = library::upsert_track(conn, &mk("01.flac", "Song 1", "fp_r1"))
+                    .map_err(|e| ApiError::storage(e.to_string()))?;
+                let id2 = library::upsert_track(conn, &mk("02.flac", "Song 2", "fp_r2"))
+                    .map_err(|e| ApiError::storage(e.to_string()))?;
+                let id3 = library::upsert_track(conn, &mk("03.flac", "Song 3", "fp_r3"))
+                    .map_err(|e| ApiError::storage(e.to_string()))?;
+                Ok((id1, id2, id3))
+            })
+            .expect("insert tracks for snapshot test");
+
+        playback::set_play_mode(PlayModeDto::Sequential).expect("set mode");
+        {
+            let mut q = runtime().queue.lock().unwrap();
+            q.navigator.set_queue(3, Some(1));
+            q.track_ids = vec![t1, t2, t3];
+        }
+        playback::seek_to(88_000).expect("seek to 88s");
+        runtime().persist_playback_snapshot(true);
+
+        // Simulate app cold restart by re-initializing against the same SQLite DB
+        app::init_engine(
+            db_path.to_string_lossy().into_owned(),
+            cache_dir.to_string_lossy().into_owned(),
+        )
+        .expect("re-init engine should restore snapshot");
+        {
+            let q = runtime().queue.lock().unwrap();
+            assert_eq!(q.track_ids, vec![t1, t2, t3]);
+            assert_eq!(q.navigator.current_index(), Some(1));
+        }
+        {
+            let pb = runtime().playback.lock().unwrap();
+            assert_eq!(pb.status, PlaybackStatusDto::Paused);
+            assert_eq!(pb.play_mode, PlayModeDto::Sequential);
+        }
+        {
+            let np = runtime().now_playing.lock().unwrap();
+            assert_eq!(np.track.as_ref().map(|t| t.id), Some(t2));
+            assert_eq!(np.prev_track.as_ref().map(|t| t.track_id), Some(t1));
+            assert_eq!(np.next_track.as_ref().map(|t| t.track_id), Some(t3));
+        }
+        assert_eq!(runtime().position.lock().unwrap().position_ms, 88_000);
+
+        // Verify reset_app_data wipes roots, settings, tracks, queue & cover cache cleanly
+        std::fs::write(cache_dir.join("dummy.webp"), b"test").expect("write dummy cover");
+        app::reset_app_data().expect("reset_app_data");
+        assert!(lib_cmd::list_library_roots()
+            .expect("roots after reset")
+            .is_empty());
+        assert_eq!(
+            settings::get_setting("ui.accent_color".to_string()).expect("setting after reset"),
+            None
+        );
+        assert!(runtime().queue.lock().unwrap().track_ids.is_empty());
+        assert!(!cache_dir.join("dummy.webp").exists());
 
         let _ = std::fs::remove_dir_all(&dir);
     }

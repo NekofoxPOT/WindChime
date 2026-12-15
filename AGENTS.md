@@ -4,7 +4,7 @@ description: WindChime（铃音）Rust + 纯原生 Flutter 重构项目持久记
 
 # AGENTS.md — WindChime（铃音）项目记忆点与工作台
 
-> **最后更新**：2026-12-15（已完成 **W22** 液态玻璃胶囊白圈滑块/滑条与播放模式切页重合根治：新增 120fps 零重建可拖拽 `WindChimeGlassScrollbar` 接入播放列表页与文件浏览页，四屏 `PageView` 独立 `ClipRect` 裁切 + `_PlayModeFlyCarousel` 静止态单图标渲染彻底消除切页重合；全部架构守卫 + Rust 38/38 + Flutter 20/20 全绿并真机截屏验收）
+> **最后更新**：2026-12-15（已完成 **W23** Version 0.8.1 全套升级：10s 定时快照 + 冷启恢复播放队列与进度、GitHub Actions SHA-256 仓库检出修复、迷你栏滑歌实时前后曲封面/歌名预览、无白圈更胖平滑过渡液态玻璃滑块/滑条、播放页音量条展开去左弹、曲库独立多卡水平轮播 + 四点错峰展开/快速扫描/左上扫描转圈、设置页版本号/新制作组署名/QQ群+GitHub+讨点吃的图文弹窗/重置软件）
 > **冲突裁决规则**：一切设计规格冲突以 [`doc/08_Rust与Flutter重构实施规划书.md`](doc/08_Rust与Flutter重构实施规划书.md) §9 决策日志（D1–D10）及下方新增拍板决策（D9 修订、D11、D12、D13）为准；视觉、布局与动效细节以 `[Archive] LinMusic/Build_with_Android/app/build/intermediates/assets/debug/mergeDebugAssets/ui/web_ui/glass_ui/` 实码为 1:1 基准。
 
 ---
@@ -177,7 +177,12 @@ description: WindChime（铃音）Rust + 纯原生 Flutter 重构项目持久记
 - `da0558d`（W19）：设置页 1:1 三列纯水平连续滑轨（`translateX(0 / -100% / -200%)`）+ `windchime_metadata` `Relaxed` 嗅探与 DSDIFF `DIIN`/`DITI`/`DIAR` 加固 + Redmi K20 Pro 同库逐屏对比 5 处像素级精修（竖排两点手柄、深色底零阶梯液态玻璃内发光、前景层 3px 樱花粉迷你进度条、分类栏左缘护字羽化、队列顶栏呼吸间距与垂直羽化）。
 - `8bbb5ee`（W20）：对照鸿蒙 ArkTS 与 `glass_ui` 原码落地 14 项实机微交互与逻辑修复（播放列表顶栏/原版垃圾桶/FLIP 多行连续拖拽排序/滚动防误触/删当前曲自动切下首、播放页列表停止手动回绕/音量加粗同步变色与过冲零露空、曲库先出后入换卡/未知歌名回退文件名/内嵌路径头/真 `0↔10px` 模糊渐变，冷启 `346ms`）。
 - `0ed347f`（W21）：20 项实机体验精修 + 无限虚拟化队列 + 中英双语完整支持（无曲拦截播放与未知歌曲/歌手空闲显示；修复 `WindChimeTactileButton` `double.infinity` 铺满排版根治睡眠定时/拾色器/设置多处按钮变形；Rust `set_queue_from_filter` + `query_queue_page` + 轻量 `Vec<i64>` 队列突破 200 首上限支持 1k/10k/1M+ 零截断；启动同步自定义曲库首分类；子分类钻取零大卡切换动画且根目录常驻内嵌路径指示器；设置页去迁移/手势小课堂、合并快/全扫描进曲库目录管理、去权限/推荐/开关换圆形玻璃垃圾桶、Rust 强校验路径存在与可读性、背景模糊值去高亮及去下方提示、主题色显示 `#RRGGBB` 十六进制、修正关于页小猫对齐并去除引擎宣传段、新增中英切换 `ui.language` 持久化与全界面双语）。
-- W22（本轮收口提交）：新增 120fps 零重建可拖拽液态玻璃胶囊白圈滑块组件 `WindChimeGlassScrollbar` 并接入播放列表页与文件浏览页（严格避让双点手柄与三点按钮，布局阶段延迟通知防重建异常）；`PageView` 四屏独立 `ClipRect` + `_PlayModeFlyCarousel` 静止态单图标渲染根治切页时四播放模式图标重合问题（Flutter 20/20 全绿，Redmi K20 Pro 实拍验收通过）。
+- `c3aa23a`（W22）：新增 120fps 零重建可拖拽液态玻璃胶囊滑块组件 `WindChimeGlassScrollbar` 并接入播放列表页与文件浏览页；`PageView` 四屏独立 `ClipRect` + `_PlayModeFlyCarousel` 静止态单图标渲染根治切页时四播放模式图标重合问题。
+- W23（Version 0.8.1 专项收口）：
+  - **全局与 CI**：版本升至 `Version 0.8.1`（`0.8.1+81`）；Rust 引擎新增每 10s 自动持久化播放队列/索引/进度/模式/音量快照并在冷启自动恢复（含 `pending_resume_position_ms` 精确续播）及 `reset_app_data` 一键重置；诊断并修复 `.github/workflows/ci.yml` 因仓库使用 Git SHA-256 对象格式导致 `actions/checkout@v4` 检出失败问题（改用原生 `git init --object-format=sha256`）。
+  - **迷你栏 & 播放页**：迷你栏支持 3 槽水平滑动实时预览上一首/下一首封面与文件名（过 50px 阈值触觉与强调色提示，松手 0ms 音频切换 + 无缝滑入）；根治播放页音量条展开后内部二次向左弹动问题。
+  - **播放列表 & 文件浏览页**：`WindChimeGlassScrollbar` 去白圈、加胖并补齐出现/消失渐变、按压强调色/缩放/轨道淡入与越界限位压缩动画；文件浏览页改用独立水平多卡 `PageView.builder`（严格按分类栏顺序排列，切分类横向平滑滑过且杜绝提前换内容）；右上四点菜单改为先向右滑出消失再展现「列表选项 + 快速扫描」，扫描时在四点左侧显示旋转圆圈。
+  - **设置页**：关于铃音项及页内显示 `Version 0.8.1`，制作署名改为「笙尘 x 洛铃 共同制作」/ `Build with "Nekofox POT" and "Nekofox LIN"`，新增 QQ 群 `1080024537`、GitHub 项目地址与「讨点吃的」（含 `assets/images/save.jpg` 图文弹窗），新增带确认弹窗的「重置软件」。
 
 ### 5.3 下一阶段演进蓝图（R1 真机日用收口 → R2/R3 发烧扩展）
 1. **R1 真机日用收口与已标记待办**：
@@ -201,4 +206,4 @@ description: WindChime（铃音）Rust + 纯原生 Flutter 重构项目持久记
   - `rust/Cargo.toml` 同时承担 Cargo Workspace 根与 `rust_lib_windchime` 包角色（`cargokit` 硬要求），切勿拆分。
   - Rust 1.100+ 新增 lint：`clippy::chunks_exact_to_as_chunks`（用 `.as_chunks::<N>().0`）、`cargo::unused_dependencies`。
   - Flutter 3.50+ 统一 `import 'package:material_ui/material_ui.dart'`（禁止 `package:flutter/material.dart`）；`ReorderableListView` 使用 `onReorderItem`（替代已弃用的 `onReorder`）。
-  - Windows 上若 `build_script_build.exe` 报 `0xC0000142`，检查仓库目录 NTFS 完整性级别是否为 `Medium`；ADB 截屏禁止用 PowerShell `>` 重定向（会破坏 PNG），必须 `adb shell screencap -p /data/local/tmp/x.png && adb pull`。
+  - 本仓库采用 **Git SHA-256 对象格式**（64 位 commit hash），CI 中不能直接使用默认 SHA-1 初始化的 `actions/checkout@v4`，必须使用 `git init --object-format=sha256` 检出；Windows 上若 `build_script_build.exe` 报 `0xC0000142`，检查仓库目录 NTFS 完整性级别是否为 `Medium`；ADB 截屏禁止用 PowerShell `>` 重定向（会破坏 PNG），必须 `adb shell screencap -p /data/local/tmp/x.png && adb pull`。

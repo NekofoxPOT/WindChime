@@ -151,6 +151,11 @@ class MainActivity : FlutterActivity() {
                 moveTaskToBack(true)
                 result.success(null)
             }
+            "openExternalUrl" -> {
+                val url = call.argument<String>("url") ?: ""
+                val fallbackUrl = call.argument<String>("fallbackUrl")
+                result.success(openExternalUrl(url, fallbackUrl))
+            }
             else -> result.notImplemented()
         }
     }
@@ -216,6 +221,30 @@ class MainActivity : FlutterActivity() {
         } else if (!enabled && volumeObserver != null) {
             contentResolver.unregisterContentObserver(volumeObserver!!)
             volumeObserver = null
+        }
+    }
+
+    private fun openExternalUrl(url: String, fallbackUrl: String?): Boolean {
+        if (url.isBlank()) return false
+        return try {
+            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            startActivity(intent)
+            true
+        } catch (_: Throwable) {
+            if (!fallbackUrl.isNullOrBlank()) {
+                try {
+                    val fbIntent = Intent(Intent.ACTION_VIEW, Uri.parse(fallbackUrl)).apply {
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                    startActivity(fbIntent)
+                    return true
+                } catch (_: Throwable) {
+                    return false
+                }
+            }
+            false
         }
     }
 

@@ -165,6 +165,44 @@ class _WindChimeSettingsPageState extends ConsumerState<WindChimeSettingsPage> {
     return '#${c.toARGB32().toRadixString(16).padLeft(8, '0').substring(2).toUpperCase()}';
   }
 
+  Future<void> _openExternalOrCopy({
+    required String url,
+    String? fallbackUrl,
+    required String clipboardText,
+    required String failureToast,
+  }) async {
+    HapticFeedback.selectionClick();
+    final opened = await WindChimePlatformBridge.instance.openExternalUrl(
+      url,
+      fallbackUrl: fallbackUrl,
+    );
+    if (!opened && mounted) {
+      await Clipboard.setData(ClipboardData(text: clipboardText));
+      if (!mounted) return;
+      ref.read(toastProvider.notifier).show(failureToast);
+    }
+  }
+
+  Future<void> _performResetApp() async {
+    final l10n = ref.read(windChimeL10nProvider);
+    HapticFeedback.mediumImpact();
+    try {
+      await ref.read(engineControllerProvider).resetAppData();
+      if (!mounted) return;
+      setState(() {
+        _roots = const [];
+        _audioDiag = null;
+        _manualPathController.clear();
+      });
+      ref.read(toastProvider.notifier).show(l10n.resetAppDoneToast);
+    } catch (e) {
+      if (!mounted) return;
+      ref
+          .read(toastProvider.notifier)
+          .show(l10n.resetAppFailedToast(l10n.formatError(e)));
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final nav = ref.watch(shellNavigationProvider);
@@ -550,6 +588,28 @@ class _WindChimeSettingsPageState extends ConsumerState<WindChimeSettingsPage> {
           ),
           const SizedBox(height: 10),
 
+          // Reset App (destructive confirm modal -> wipes caches, DB & preferences)
+          _settingsRow(
+            glass: glass,
+            icon: Icons.restart_alt_rounded,
+            title: l10n.resetAppTitle,
+            subtitle: l10n.resetAppSubtitle,
+            onTap: () {
+              ref
+                  .read(shellNavigationProvider.notifier)
+                  .openConfirmDialog(
+                    ConfirmDialogPayload(
+                      title: l10n.confirmResetAppTitle,
+                      message: l10n.confirmResetAppMessage,
+                      confirmLabel: l10n.confirmResetAppAction,
+                      isDestructive: true,
+                      onConfirm: () => unawaited(_performResetApp()),
+                    ),
+                  );
+            },
+          ),
+          const SizedBox(height: 10),
+
           // About with Cat-Fox Easter Egg (`ヽ(=^･ω･^=)丿` until leaving Settings, doc/01 §3.2)
           _settingsRow(
             glass: glass,
@@ -557,7 +617,7 @@ class _WindChimeSettingsPageState extends ConsumerState<WindChimeSettingsPage> {
             title: nav.aboutEasterEggTriggered
                 ? WindChimeCopy.menuAboutEasterEgg
                 : l10n.aboutTitle,
-            subtitle: l10n.aboutSlogan,
+            subtitle: WindChimeCopy.appVersion,
             onTap: () => ref
                 .read(shellNavigationProvider.notifier)
                 .openSettingsSubPage(SettingsSubPage.about),
@@ -1278,68 +1338,145 @@ class _WindChimeSettingsPageState extends ConsumerState<WindChimeSettingsPage> {
         const SizedBox(height: 18),
         Expanded(
           child: SingleChildScrollView(
+            physics: const BouncingScrollPhysics(),
             padding: EdgeInsets.only(bottom: bottomPad),
-            child: WindChimeGlassContainer(
-              width: double.infinity,
-              borderRadius: BorderRadius.circular(25),
-              padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 30),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  ClipRRect(
-                    borderRadius: BorderRadius.circular(20),
-                    child: Image.asset(
-                      kWindChimeBrandIconAsset,
-                      width: 72,
-                      height: 72,
-                      fit: BoxFit.cover,
-                    ),
+            child: Column(
+              children: [
+                WindChimeGlassContainer(
+                  width: double.infinity,
+                  borderRadius: BorderRadius.circular(25),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 24,
+                    vertical: 28,
                   ),
-                  const SizedBox(height: 18),
-                  // Proportional sans font with strict left alignment matching original `setting_about.ets`
-                  Center(
-                    child: Text(
-                      WindChimeCopy.asciiCat,
-                      textAlign: TextAlign.left,
-                      style: TextStyle(
-                        fontSize: 18,
-                        height: 1.35,
-                        fontWeight: FontWeight.w500,
-                        color: glass.readableAccentColor,
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      ClipRRect(
+                        borderRadius: BorderRadius.circular(20),
+                        child: Image.asset(
+                          kWindChimeBrandIconAsset,
+                          width: 72,
+                          height: 72,
+                          fit: BoxFit.cover,
+                        ),
                       ),
+                      const SizedBox(height: 16),
+                      // Proportional sans font with strict left alignment matching original `setting_about.ets`
+                      Center(
+                        child: Text(
+                          WindChimeCopy.asciiCat,
+                          textAlign: TextAlign.left,
+                          style: TextStyle(
+                            fontSize: 18,
+                            height: 1.35,
+                            fontWeight: FontWeight.w500,
+                            color: glass.readableAccentColor,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 18),
+                      Text(
+                        l10n.appName,
+                        style: TextStyle(
+                          fontSize: 21,
+                          fontWeight: FontWeight.w700,
+                          color: glass.foregroundStrongColor,
+                        ),
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        WindChimeCopy.appVersion,
+                        style: TextStyle(
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w600,
+                          color: glass.foregroundMutedColor,
+                          fontFeatures: const [FontFeature.tabularFigures()],
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      Text(
+                        l10n.aboutSlogan,
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                          fontSize: 13.5,
+                          color: glass.foregroundColor,
+                        ),
+                      ),
+                      const SizedBox(height: 18),
+                      Divider(color: glass.dividerColor, height: 1),
+                      const SizedBox(height: 14),
+                      Text(
+                        l10n.aboutCredits,
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w600,
+                          color: glass.foregroundStrongColor,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 12),
+
+                // Join Community (QQ Group 1080024537)
+                _settingsRow(
+                  glass: glass,
+                  icon: Icons.forum_outlined,
+                  title: l10n.communityLabel,
+                  subtitle: l10n.communitySubtitle,
+                  onTap: () => unawaited(
+                    _openExternalOrCopy(
+                      url:
+                          'mqqapi://card/show_pslcard?src_type=internal&version=1&card_type=group&uin=${WindChimeCopy.qqGroupNumber}',
+                      fallbackUrl:
+                          'https://qun.qq.com/universal-share/share?ac=1&authKey=&busi_data=&data=&svctype=4&tempid=h5_group_info&uin=${WindChimeCopy.qqGroupNumber}',
+                      clipboardText: WindChimeCopy.qqGroupNumber,
+                      failureToast: l10n.qqGroupCopiedToast,
                     ),
                   ),
-                  const SizedBox(height: 20),
-                  Text(
-                    l10n.appName,
-                    style: TextStyle(
-                      fontSize: 21,
-                      fontWeight: FontWeight.w700,
-                      color: glass.foregroundStrongColor,
+                ),
+                const SizedBox(height: 10),
+
+                // Project Repository (GitHub)
+                _settingsRow(
+                  glass: glass,
+                  icon: Icons.code_rounded,
+                  title: l10n.projectRepoLabel,
+                  subtitle: l10n.projectRepoSubtitle,
+                  onTap: () => unawaited(
+                    _openExternalOrCopy(
+                      url: WindChimeCopy.githubRepoUrl,
+                      clipboardText: WindChimeCopy.githubRepoUrl,
+                      failureToast: l10n.linkOpenFailedToast,
                     ),
                   ),
-                  const SizedBox(height: 8),
-                  Text(
-                    l10n.aboutSlogan,
-                    textAlign: TextAlign.center,
-                    style: TextStyle(
-                      fontSize: 13.5,
-                      color: glass.foregroundColor,
-                    ),
-                  ),
-                  const SizedBox(height: 18),
-                  Divider(color: glass.dividerColor, height: 1),
-                  const SizedBox(height: 14),
-                  Text(
-                    '${l10n.communityLabel} · Nekofox-POT',
-                    style: TextStyle(
-                      fontSize: 12.5,
-                      fontWeight: FontWeight.w600,
-                      color: glass.foregroundColor,
-                    ),
-                  ),
-                ],
-              ),
+                ),
+                const SizedBox(height: 10),
+
+                // Buy Us a Snack (`讨点吃的` -> confirm modal with `assets/images/save.jpg`)
+                _settingsRow(
+                  glass: glass,
+                  icon: Icons.volunteer_activism_outlined,
+                  title: l10n.donateSnackLabel,
+                  onTap: () {
+                    HapticFeedback.selectionClick();
+                    ref
+                        .read(shellNavigationProvider.notifier)
+                        .openConfirmDialog(
+                          ConfirmDialogPayload(
+                            title: l10n.donateSnackLabel,
+                            message: l10n.donateSnackMessage,
+                            confirmLabel: l10n.confirm,
+                            showCancel: false,
+                            imageAsset: WindChimeCopy.snackBowlImageAsset,
+                            onConfirm: () {},
+                          ),
+                        );
+                  },
+                ),
+              ],
             ),
           ),
         ),
@@ -1390,10 +1527,11 @@ class _WindChimeSettingsPageState extends ConsumerState<WindChimeSettingsPage> {
     required WindChimeGlassTheme glass,
     required IconData icon,
     required String title,
-    required String subtitle,
+    String? subtitle,
     required VoidCallback onTap,
     Widget? trailing,
   }) {
+    final hasSubtitle = subtitle != null && subtitle.isNotEmpty;
     return WindChimeTactileButton(
       useGlassContainer: true,
       width: double.infinity,
@@ -1421,15 +1559,16 @@ class _WindChimeSettingsPageState extends ConsumerState<WindChimeSettingsPage> {
                     color: glass.foregroundStrongColor,
                   ),
                 ),
-                Text(
-                  subtitle,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontSize: 11.5,
-                    color: glass.foregroundMutedColor,
+                if (hasSubtitle)
+                  Text(
+                    subtitle,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 11.5,
+                      color: glass.foregroundMutedColor,
+                    ),
                   ),
-                ),
               ],
             ),
           ),

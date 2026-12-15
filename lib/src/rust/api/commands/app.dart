@@ -24,3 +24,8 @@ WorkspaceDiagnosticsDto getWorkspaceDiagnostics() =>
 /// Returns live audio backend & hardware sample-rate diagnostics (D8).
 Future<AudioDiagnosticsDto> getAudioDiagnostics() =>
     RustLib.instance.api.crateApiCommandsAppGetAudioDiagnostics();
+
+/// Wipes all cached covers, database tables, playback queue/state, and user preferences
+/// back to a clean fresh-install state.
+Future<void> resetAppData() =>
+    RustLib.instance.api.crateApiCommandsAppResetAppData();

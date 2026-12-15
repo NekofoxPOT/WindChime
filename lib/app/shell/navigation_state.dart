@@ -69,6 +69,8 @@ class ConfirmDialogPayload {
     required this.message,
     required this.confirmLabel,
     this.isDestructive = false,
+    this.showCancel = true,
+    this.imageAsset,
     required this.onConfirm,
   });
 
@@ -76,6 +78,8 @@ class ConfirmDialogPayload {
   final String message;
   final String confirmLabel;
   final bool isDestructive;
+  final bool showCancel;
+  final String? imageAsset;
   final VoidCallback onConfirm;
 }
 
@@ -339,6 +343,12 @@ class ShellNavigationNotifier extends Notifier<ShellNavigationState> {
       clearDetailTrackId: true,
       clearConfirmDialog: true,
     );
+  }
+
+  /// Resets shell navigation cleanly back to fresh-install defaults (Page 1 Player).
+  void resetToInitial() {
+    _userPickedLibraryTab = false;
+    state = const ShellNavigationState();
   }
 
   /// 12-State Hierarchical Back Gesture Consumer (doc/03 §5 & AGENTS.md Red Line #6).

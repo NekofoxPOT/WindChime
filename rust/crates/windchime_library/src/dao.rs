@@ -1429,6 +1429,15 @@ pub fn query_track_ids(conn: &Connection, filter: &TrackFilter) -> Result<Vec<i6
     Ok(ids)
 }
 
+/// Minimal neighbor preview row for Mini-Bar swipe carousel (`prev_track` / `next_track`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MiniTrackPreviewRow {
+    pub track_id: i64,
+    pub file_name: String,
+    pub title: String,
+    pub thumb_cover_path: Option<String>,
+}
+
 /// Fast primary-key lookup of a single track's filesystem path for on-demand playback & gapless preload.
 pub fn get_track_path(conn: &Connection, track_id: i64) -> Result<Option<String>, LibraryError> {
     conn.query_row(
@@ -1498,6 +1507,86 @@ pub fn get_queue_items_by_ids(
         .iter()
         .map(|tid| by_id.get(tid).cloned())
         .collect())
+}
+
+/// Fetches minimal preview metadata (`file_name`, `title`, `thumb_cover_path`) for a single track.
+pub fn get_mini_track_preview(
+    conn: &Connection,
+    track_id: i64,
+) -> Result<Option<MiniTrackPreviewRow>, LibraryError> {
+    conn.query_row(
+        "SELECT t.id, t.file_name, t.title, c.thumb_path
+         FROM tracks t
+         LEFT JOIN covers c ON c.cover_hash = t.cover_hash
+         WHERE t.id = ?1",
+        params![track_id],
+        |row| {
+            let id: i64 = row.get(0)?;
+            let file_name: String = row.get(1)?;
+            let raw_title: String = row.get(2)?;
+            let thumb_cover_path: Option<String> = row.get(3)?;
+            Ok(MiniTrackPreviewRow {
+                track_id: id,
+                title: resolve_display_title(&raw_title, &file_name),
+                file_name,
+                thumb_cover_path,
+            })
+        },
+    )
+    .optional()
+    .map_err(LibraryError::from)
+}
+
+/// Atomically persists the active playback queue (`play_queue` table), silently skipping any
+/// synthetic or dangling IDs not present in `tracks` so foreign keys stay strictly valid.
+pub fn save_play_queue(conn: &mut Connection, track_ids: &[i64]) -> Result<(), LibraryError> {
+    let tx = conn.transaction()?;
+    tx.execute("DELETE FROM play_queue", [])?;
+    if !track_ids.is_empty() {
+        let mut stmt = tx.prepare(
+            "INSERT INTO play_queue (position, track_id)
+             SELECT ?1, id FROM tracks WHERE id = ?2",
+        )?;
+        for (pos, &tid) in track_ids.iter().enumerate() {
+            stmt.execute(params![pos as i64, tid])?;
+        }
+    }
+    tx.commit()?;
+    Ok(())
+}
+
+/// Restores the ordered track IDs saved in `play_queue` on app restart.
+pub fn load_play_queue(conn: &Connection) -> Result<Vec<i64>, LibraryError> {
+    let mut stmt = conn.prepare("SELECT track_id FROM play_queue ORDER BY position ASC")?;
+    let rows = stmt.query_map([], |row| row.get::<_, i64>(0))?;
+    let mut out = Vec::new();
+    for row in rows {
+        out.push(row?);
+    }
+    Ok(out)
+}
+
+/// Wipes all user data, media library tables, playlists, queue, favorites, covers & preferences
+/// back to a fresh-install state while keeping Schema v1 intact.
+pub fn reset_all_data(conn: &mut Connection) -> Result<(), LibraryError> {
+    let tx = conn.transaction()?;
+    tx.execute_batch(
+        "DELETE FROM play_queue;
+         DELETE FROM playlist_tracks;
+         DELETE FROM playlists;
+         DELETE FROM favorites;
+         DELETE FROM track_artists;
+         DELETE FROM artists;
+         DELETE FROM tracks;
+         DELETE FROM covers;
+         DELETE FROM library_roots;
+         DELETE FROM eq_profiles;
+         DELETE FROM app_kv;
+         INSERT INTO app_kv (key, value, updated_at) VALUES ('sort_key_version', '1', 0);
+         INSERT INTO app_kv (key, value, updated_at) VALUES ('scan_generation', '0', 0);",
+    )?;
+    tx.commit()?;
+    Ok(())
 }
 
 pub fn normalize_file_path(raw: &str) -> String {

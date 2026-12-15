@@ -46,3 +46,9 @@ pub fn get_workspace_diagnostics() -> WorkspaceDiagnosticsDto {
 pub fn get_audio_diagnostics() -> Result<AudioDiagnosticsDto, ApiError> {
     runtime().audio_diagnostics()
 }
+
+/// Wipes all cached covers, database tables, playback queue/state, and user preferences
+/// back to a clean fresh-install state.
+pub fn reset_app_data() -> Result<(), ApiError> {
+    runtime().reset_app_data()
+}

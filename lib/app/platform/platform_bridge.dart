@@ -304,6 +304,20 @@ class WindChimePlatformBridge {
     }
   }
 
+  /// Opens an external URL or Android deep link (e.g. QQ group / GitHub repo) with optional web fallback.
+  Future<bool> openExternalUrl(String url, {String? fallbackUrl}) async {
+    if (!isAndroidHost) return false;
+    try {
+      final opened = await _channel.invokeMethod<bool>('openExternalUrl', {
+        'url': url,
+        'fallbackUrl': fallbackUrl,
+      });
+      return opened == true;
+    } on MissingPluginException {
+      return false;
+    }
+  }
+
   PlatformPermissions _parsePermissions(Map<String, dynamic>? map) {
     return PlatformPermissions(
       audio: map?['audio'] as bool? ?? false,

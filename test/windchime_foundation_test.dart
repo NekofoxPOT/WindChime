@@ -357,24 +357,26 @@ void main() {
       await tester.pump();
 
       AnimatedOpacity readOpacity() => tester.widget<AnimatedOpacity>(
-        find.descendant(
-          of: find.byType(WindChimeGlassScrollbar),
-          matching: find.byType(AnimatedOpacity),
-        ),
+        find
+            .descendant(
+              of: find.byType(WindChimeGlassScrollbar),
+              matching: find.byType(AnimatedOpacity),
+            )
+            .first,
       );
 
       // Hidden at rest
       expect(readOpacity().opacity, 0.0);
 
-      // Scrolling reveals the liquid-glass capsule thumb immediately
+      // Scrolling reveals the rimless liquid-glass capsule thumb immediately
       await tester.drag(find.byType(ListView), const Offset(0, -240));
       await tester.pump();
       expect(readOpacity().opacity, 1.0);
       expect(controller.offset, greaterThan(0.0));
 
-      // Auto-fades out cleanly after 1.1s inactivity
-      await tester.pump(const Duration(milliseconds: 1200));
-      await tester.pump(const Duration(milliseconds: 350));
+      // Auto-fades out cleanly after 1.15s inactivity
+      await tester.pump(const Duration(milliseconds: 1250));
+      await tester.pump(const Duration(milliseconds: 400));
       expect(readOpacity().opacity, 0.0);
     });
 

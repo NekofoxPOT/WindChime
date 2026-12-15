@@ -105,38 +105,68 @@ void main() {
 
       expect(find.text('UI 外观设置'), findsOneWidget);
       expect(find.text('曲库文件夹管理'), findsOneWidget);
+      expect(find.text('重置软件'), findsOneWidget);
       expect(find.text('关于铃音'), findsOneWidget);
+      expect(find.text(WindChimeCopy.appVersion), findsOneWidget);
       expect(find.text('迁移旧版 v0.8 数据'), findsNothing);
       expect(find.text('手势交互小课堂'), findsNothing);
 
-      // Trigger About Easter Egg (`ヽ(=^･ω･^=)丿` + 4-line ASCII cat)
+      // Trigger About Easter Egg (`ヽ(=^･ω･^=)丿` + 4-line ASCII cat + credits + actions)
       await tester.tap(find.text('关于铃音'));
       await settleFrames();
       expect(find.text(WindChimeCopy.asciiCat), findsOneWidget);
       expect(find.text(WindChimeCopy.pageAboutSlogan), findsOneWidget);
       expect(find.text('铃音'), findsOneWidget);
+      expect(find.text('笙尘 x 洛铃 共同制作'), findsOneWidget);
+      expect(find.text('加入唠嗑组织'), findsOneWidget);
+      expect(find.text('访问项目地址'), findsOneWidget);
+      expect(find.text('讨点吃的'), findsOneWidget);
+
+      // Verify `讨点吃的` confirm dialog shows exact copy + save.jpg image
+      await tester.ensureVisible(find.text('讨点吃的'));
+      await settleFrames();
+      await tester.tap(find.text('讨点吃的'));
+      await settleFrames();
+      expect(find.text('还没买乞讨碗，先把钱留给自己。'), findsOneWidget);
+      await tester.tap(find.text('确认'));
+      await settleFrames();
 
       // Return to Settings root -> menu label stays `ヽ(=^･ω･^=)丿` until leaving Settings!
       await tester.tap(find.bySemanticsLabel('返回'));
       await settleFrames();
       expect(find.text(WindChimeCopy.menuAboutEasterEgg), findsOneWidget);
 
-      // Switch language to English and verify bilingual brand/UI updates
+      // Switch language to English and verify bilingual brand/UI & English About credits
       await tester.tap(find.text('English'));
       await settleFrames();
       expect(find.text('Settings'), findsOneWidget);
       expect(find.text('UI Appearance'), findsOneWidget);
+      expect(find.text('Reset App'), findsOneWidget);
+
+      await tester.tap(find.text(WindChimeCopy.menuAboutEasterEgg));
+      await settleFrames();
+      expect(
+        find.text('Build with "Nekofox POT" and "Nekofox LIN"'),
+        findsOneWidget,
+      );
+      await tester.tap(find.bySemanticsLabel('Back'));
+      await settleFrames();
 
       // Switch back to Chinese before navigating to Page 2 Library
       await tester.tap(find.text('中文'));
       await settleFrames();
 
-      // Switch to Page 2 Library -> verify tabs & 4-dot morph menu (Search shielded per D13)
+      // Switch to Page 2 Library -> verify tabs, staggered 4-dot menu (`列表选项` + `快速扫描`), Search shielded
       await tester.tap(find.bySemanticsLabel('曲库'));
       await settleFrames();
       expect(find.text('所有歌曲'), findsOneWidget);
       expect(find.bySemanticsLabel('分类栏设置'), findsOneWidget);
       expect(find.bySemanticsLabel('搜索歌曲'), findsNothing);
+
+      await tester.tap(find.bySemanticsLabel('分类栏设置'));
+      await settleFrames();
+      expect(find.text('列表选项'), findsOneWidget);
+      expect(find.text('快速扫描'), findsOneWidget);
     });
   });
 }

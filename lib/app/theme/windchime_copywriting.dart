@@ -7,6 +7,10 @@ abstract final class WindChimeCopy {
   static const String appNameCn = '铃音';
   static const String appNameEn = 'WindChime';
   static const String appDisplayTitle = '铃音';
+  static const String appVersion = 'Version 0.8.1';
+  static const String qqGroupNumber = '1080024537';
+  static const String githubRepoUrl = 'https://github.com/NekofoxPOT/WindChime';
+  static const String snackBowlImageAsset = 'assets/images/save.jpg';
 
   // 13 classic cat-fox copy lines (doc/01 §3.2)
   static const String toastLikeAdded = '(*´∀`)~♥';

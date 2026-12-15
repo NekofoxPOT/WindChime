@@ -9,6 +9,7 @@ import 'package:windchime/app/state/windchime_state.dart';
 import 'package:windchime/app/theme/windchime_glass_theme.dart';
 import 'package:windchime/app/theme/windchime_l10n.dart';
 import 'package:windchime/app/theme/windchime_motion.dart';
+import 'package:windchime/app/widgets/ambient_cover_backdrop.dart';
 import 'package:windchime/app/widgets/capsule_progress_bar.dart';
 import 'package:windchime/app/widgets/glass_container.dart';
 import 'package:windchime/app/widgets/tactile_glass_button.dart';
@@ -16,20 +17,21 @@ import 'package:windchime/app/widgets/windchime_icons.dart';
 import 'package:windchime/features/player/play_pause_morph_icon.dart';
 import 'package:windchime/features/player/vinyl_cover_disc.dart';
 import 'package:windchime/src/rust/api/commands/playback.dart' as rust_pb;
+import 'package:windchime/src/rust/api/dto.dart';
 
 /// 1:1 3-State Floating Liquid Glass Taskbar reproducing `taskbar.css`, `musicbar.css`,
-/// and `bg_song_range.css`:
+/// and `bg_song_range.css` + W23 Live Neighbor Track Swipe Preview:
 ///
 /// - `single` (50px): Page 1 Player — lower 4-icon `space-evenly` nav row.
 /// - `doubleLayer` (105px): Page 0/2/3 — 50px Mini Player + 5px gap + 50px Nav bar.
 /// - `hidden` (Settings Level-2/3 & Modals): Taskbar slides down `125px + bottomInset`
 ///   flush to viewport bottom (`300ms jelly`), water-drop lens trails `50ms` and slides
-///   only `70px + bottomInset` (`300ms jelly`) with zero abrupt overshoot!
+///   only `70px + bottomInset` (`300ms jelly`).
 /// - Water-drop selector (`.taskbar_page_screen`): strictly ZERO `BackdropFilter` and
 ///   ZERO milky fill — pure transparent glass + 9-layer optical shadow.
-/// - Mini-bar displays filename stem (`Artist - Title`), exact 2.5px double-capsule top
-///   progress bar (isolated in its own 5Hz `Consumer`), and smooth `300ms ease` fade-out
-///   when releasing the 500ms fullscreen damped scrub overlay.
+/// - Mini-bar displays filename stem (`Artist - Title`), 3px double-capsule top progress bar,
+///   smooth `300ms ease` progressive-blur fullscreen scrub overlay, AND interactive
+///   horizontal swipe revealing live prev/next track cover + title previews!
 class WindChimeFloatingTaskbar extends ConsumerStatefulWidget {
   const WindChimeFloatingTaskbar({
     super.key,
@@ -44,7 +46,8 @@ class WindChimeFloatingTaskbar extends ConsumerStatefulWidget {
 }
 
 class _WindChimeFloatingTaskbarState
-    extends ConsumerState<WindChimeFloatingTaskbar> {
+    extends ConsumerState<WindChimeFloatingTaskbar>
+    with SingleTickerProviderStateMixin {
   // Bottom nav bar touchstart / drag lens state
   bool _navPressed = false;
   bool _lensFocused = false;
@@ -55,23 +58,35 @@ class _WindChimeFloatingTaskbarState
   bool _lensHiddenDelayed = false;
   Timer? _lensDelayTimer;
 
-  // Mini Player 3-in-1 compound gesture + 300ms fade-out retention (`bg_song_range.css`)
+  // Mini Player 3-in-1 compound gesture + live prev/next carousel
   bool _miniPressed = false;
   bool _miniDraggingSong = false;
   bool _miniFullscreenScrub = false;
   bool _scrubOverlayMounted = false;
   Timer? _scrubUnmountTimer;
-  double _miniDragDx = 0.0;
   double _miniStartGlobalX = 0.0;
   int _scrubStartMs = 0;
   int _scrubPreviewMs = 0;
   int _scrubDurationMs = 0;
   Timer? _miniLongPressTimer;
-  double _conveyorOffsetX = 0.0;
-  bool _conveyorAnimating = false;
-  bool _conveyorInstantJump = false;
+
+  late final AnimationController _miniSlideController;
+  Animation<double>? _miniSlideAnimation;
+  double _miniSlotWidth = 280.0;
+  double _miniSlideOffset = 0.0;
+  bool _miniThresholdCrossed = false;
+  bool _miniCommitting = false;
+  String? _frozenCurrentTitle;
+  String? _frozenCurrentCover;
+  Object? _frozenCurrentTrackId;
+  MiniTrackPreviewDto? _frozenPrevTrack;
+  MiniTrackPreviewDto? _frozenNextTrack;
+  MiniTrackPreviewDto? _optimisticTrack;
+  Object? _optimisticSourceTrackId;
+  Timer? _optimisticClearTimer;
 
   static const double _navIconSize = 25.0;
+  static const double _switchThresholdPx = 50.0;
 
   static const List<WindChimeIconData> _navIcons = [
     WindChimeIconData.queue,
@@ -81,11 +96,25 @@ class _WindChimeFloatingTaskbarState
   ];
 
   @override
+  void initState() {
+    super.initState();
+    _miniSlideController = AnimationController(vsync: this)
+      ..addListener(() {
+        final anim = _miniSlideAnimation;
+        if (anim != null && mounted) {
+          setState(() => _miniSlideOffset = anim.value);
+        }
+      });
+  }
+
+  @override
   void dispose() {
     _lensFocusTimer?.cancel();
     _lensDelayTimer?.cancel();
     _miniLongPressTimer?.cancel();
     _scrubUnmountTimer?.cancel();
+    _optimisticClearTimer?.cancel();
+    _miniSlideController.dispose();
     super.dispose();
   }
 
@@ -163,8 +192,15 @@ class _WindChimeFloatingTaskbarState
   }
 
   // -------------------------------------------------------------------------
-  // Mini Player 3-in-1 Compound Gesture (doc/03 §2.2 & `bg_song_range.css`)
+  // Mini Player 3-in-1 Compound Gesture + Live Prev/Next Swipe Preview
   // -------------------------------------------------------------------------
+
+  String _miniLabelForPreview(MiniTrackPreviewDto preview, WindChimeL10n l10n) {
+    final stem = stripAudioExtension(preview.fileName).trim();
+    if (stem.isNotEmpty) return stem;
+    final title = preview.title.trim();
+    return title.isNotEmpty ? title : l10n.unknownTrack;
+  }
 
   void _showScrubOverlay(int startMs, int durationMs) {
     _scrubUnmountTimer?.cancel();
@@ -180,7 +216,6 @@ class _WindChimeFloatingTaskbarState
   void _dismissScrubOverlayWithFade() {
     _scrubUnmountTimer?.cancel();
     setState(() => _miniFullscreenScrub = false);
-    // Exact `event_listener.js:194`: keep BackdropFilter mounted for the 300ms ease fade-out!
     _scrubUnmountTimer = Timer(WindChimeMotion.standard, () {
       _scrubUnmountTimer = null;
       if (!mounted || _miniFullscreenScrub) return;
@@ -188,19 +223,46 @@ class _WindChimeFloatingTaskbarState
     });
   }
 
+  void _animateSlideOffset({
+    required double to,
+    required Duration duration,
+    required Curve curve,
+    VoidCallback? onComplete,
+  }) {
+    _miniSlideController.stop();
+    _miniSlideController.duration = duration;
+    _miniSlideAnimation = Tween<double>(begin: _miniSlideOffset, end: to)
+        .animate(CurvedAnimation(parent: _miniSlideController, curve: curve));
+    _miniSlideController.forward(from: 0.0).whenCompleteOrCancel(() {
+      if (mounted) {
+        onComplete?.call();
+      }
+    });
+  }
+
   void _onMiniPointerDown(PointerDownEvent event) {
+    if (_miniCommitting) return;
+    _miniSlideController.stop();
     final pos = ref.read(playbackPositionProvider);
-    final fallbackDur = ref.read(playbackProvider).durationMs;
-    final dur = pos.durationMs > 0 ? pos.durationMs : fallbackDur;
+    final pb = ref.read(playbackProvider);
+    final l10n = ref.read(windChimeL10nProvider);
+    final dur = pos.durationMs > 0 ? pos.durationMs : pb.durationMs;
+
     _miniStartGlobalX = event.position.dx;
     _scrubStartMs = pos.positionMs;
     _scrubPreviewMs = pos.positionMs;
     _scrubDurationMs = dur;
+    _miniThresholdCrossed = false;
+    _frozenCurrentTitle = pb.miniBarTitleFor(l10n);
+    _frozenCurrentCover = pb.activeThumbCoverPath;
+    _frozenCurrentTrackId = pb.track?.id;
+    _frozenPrevTrack = pb.prevTrack;
+    _frozenNextTrack = pb.nextTrack;
 
     setState(() {
       _miniPressed = true;
       _miniDraggingSong = false;
-      _miniDragDx = 0.0;
+      _miniSlideOffset = 0.0;
     });
 
     _miniLongPressTimer?.cancel();
@@ -225,7 +287,6 @@ class _WindChimeFloatingTaskbarState
     final dx = event.position.dx - _miniStartGlobalX;
 
     if (_miniFullscreenScrub) {
-      // Exact damped relative mapping: 400px drag = 100% track duration
       final dur = _scrubDurationMs;
       if (dur > 0) {
         final deltaMs = (dx * (dur / 400.0)).round();
@@ -238,15 +299,30 @@ class _WindChimeFloatingTaskbarState
       return;
     }
 
-    // 10px deadzone cancels 500ms long-press timer and enters conveyor track-drag
+    // 10px deadzone cancels 500ms long-press timer and enters live neighbor-preview drag
     if (!_miniDraggingSong && dx.abs() > 10.0) {
       _miniLongPressTimer?.cancel();
       _miniDraggingSong = true;
     }
     if (_miniDraggingSong) {
-      setState(() {
-        _miniDragDx = dx.clamp(-150.0, 150.0);
-      });
+      final bool hasNeighbor = dx < 0
+          ? _frozenNextTrack != null
+          : _frozenPrevTrack != null;
+      final double nextOffset;
+      if (hasNeighbor) {
+        nextOffset = dx.clamp(-_miniSlotWidth, _miniSlotWidth);
+        if (!_miniThresholdCrossed && nextOffset.abs() >= _switchThresholdPx) {
+          _miniThresholdCrossed = true;
+          HapticFeedback.selectionClick();
+        } else if (_miniThresholdCrossed &&
+            nextOffset.abs() < _switchThresholdPx - 6.0) {
+          _miniThresholdCrossed = false;
+        }
+      } else {
+        // Gentle rubber-band resistance when there is no adjacent song in this direction
+        nextOffset = (dx * 0.28).clamp(-36.0, 36.0);
+      }
+      setState(() => _miniSlideOffset = nextOffset);
     }
   }
 
@@ -256,12 +332,11 @@ class _WindChimeFloatingTaskbarState
 
     final wasFullscreenScrub = _miniFullscreenScrub;
     final wasDraggingSong = _miniDraggingSong;
-    final dx = _miniDragDx;
+    final currentOffset = _miniSlideOffset;
 
     setState(() {
       _miniPressed = false;
       _miniDraggingSong = false;
-      _miniDragDx = 0.0;
     });
 
     if (wasFullscreenScrub) {
@@ -272,10 +347,29 @@ class _WindChimeFloatingTaskbarState
     }
 
     if (wasDraggingSong) {
-      if (dx.abs() >= 50.0) {
-        HapticFeedback.lightImpact();
-        final goNext = dx < 0; // Swipe left -> next, swipe right -> prev
-        await _runConveyorSwitch(goNext: goNext);
+      final bool goNext = currentOffset < 0;
+      final MiniTrackPreviewDto? neighbor = goNext
+          ? _frozenNextTrack
+          : _frozenPrevTrack;
+      if (currentOffset.abs() >= _switchThresholdPx &&
+          neighbor != null &&
+          _frozenCurrentTrackId != null) {
+        _commitCarouselSwitch(goNext: goNext, targetPreview: neighbor);
+      } else {
+        // Spring cleanly back to center
+        _animateSlideOffset(
+          to: 0.0,
+          duration: WindChimeMotion.standard,
+          curve: WindChimeMotion.jelly,
+          onComplete: () {
+            if (!mounted) return;
+            setState(() {
+              _miniSlideOffset = 0.0;
+              _frozenPrevTrack = null;
+              _frozenNextTrack = null;
+            });
+          },
+        );
       }
       return;
     }
@@ -291,41 +385,82 @@ class _WindChimeFloatingTaskbarState
       ref.read(shellNavigationProvider.notifier).setFullscreenScrubActive(false);
       ref.read(playbackPositionProvider.notifier).setScrubbing(false);
     }
+    final shouldSpringBack = _miniDraggingSong && _miniSlideOffset != 0.0;
     setState(() {
       _miniPressed = false;
       _miniDraggingSong = false;
-      _miniDragDx = 0.0;
     });
+    if (shouldSpringBack) {
+      _animateSlideOffset(
+        to: 0.0,
+        duration: WindChimeMotion.standard,
+        curve: WindChimeMotion.jelly,
+        onComplete: () {
+          if (!mounted) return;
+          setState(() {
+            _miniSlideOffset = 0.0;
+            _frozenPrevTrack = null;
+            _frozenNextTrack = null;
+          });
+        },
+      );
+    }
   }
 
-  Future<void> _runConveyorSwitch({required bool goNext}) async {
-    if (_conveyorAnimating) return;
-    _conveyorAnimating = true;
-    final exitDir = goNext ? -240.0 : 240.0;
-    setState(() {
-      _conveyorInstantJump = false;
-      _conveyorOffsetX = exitDir;
-    });
-    await Future<void>.delayed(const Duration(milliseconds: 170));
+  /// Glides the previewed neighbor track straight into resting position (`x = 0`)
+  /// while firing the Rust track switch immediately for 0ms audio latency & zero flicker!
+  void _commitCarouselSwitch({
+    required bool goNext,
+    required MiniTrackPreviewDto targetPreview,
+  }) {
+    HapticFeedback.lightImpact();
+    _miniCommitting = true;
+    final sourceId = _frozenCurrentTrackId;
+    final targetOffset = goNext ? -_miniSlotWidth : _miniSlotWidth;
+
+    // Trigger Rust track switch right away so audio responds with zero artificial delay
     if (goNext) {
       unawaited(rust_pb.nextTrack());
     } else {
       unawaited(rust_pb.prevTrack());
     }
-    if (!mounted) return;
-    // Instant teleport to opposite side (zero transition) before springing back to center!
-    setState(() {
-      _conveyorInstantJump = true;
-      _conveyorOffsetX = -exitDir;
-    });
-    await Future<void>.delayed(const Duration(milliseconds: 24));
-    if (!mounted) return;
-    setState(() {
-      _conveyorInstantJump = false;
-      _conveyorOffsetX = 0.0;
-    });
-    await Future<void>.delayed(const Duration(milliseconds: 300));
-    _conveyorAnimating = false;
+
+    _animateSlideOffset(
+      to: targetOffset,
+      duration: const Duration(milliseconds: 210),
+      curve: Curves.easeOutCubic,
+      onComplete: () {
+        if (!mounted) return;
+        final liveTrackId = ref.read(playbackProvider).track?.id;
+        final alreadyUpdated =
+            liveTrackId != null && liveTrackId != sourceId;
+        _optimisticClearTimer?.cancel();
+        setState(() {
+          _miniCommitting = false;
+          _miniSlideOffset = 0.0;
+          _frozenCurrentTitle = null;
+          _frozenCurrentCover = null;
+          _frozenPrevTrack = null;
+          _frozenNextTrack = null;
+          if (!alreadyUpdated) {
+            _optimisticTrack = targetPreview;
+            _optimisticSourceTrackId = sourceId;
+          } else {
+            _optimisticTrack = null;
+            _optimisticSourceTrackId = null;
+          }
+        });
+        if (!alreadyUpdated) {
+          _optimisticClearTimer = Timer(const Duration(milliseconds: 650), () {
+            if (!mounted) return;
+            setState(() {
+              _optimisticTrack = null;
+              _optimisticSourceTrackId = null;
+            });
+          });
+        }
+      },
+    );
   }
 
   @override
@@ -352,6 +487,21 @@ class _WindChimeFloatingTaskbarState
       playbackProvider.select((s) => s.activeThumbCoverPath),
     );
     final trackId = ref.watch(playbackProvider.select((s) => s.track?.id));
+    final livePrevTrack = ref.watch(
+      playbackProvider.select((s) => s.prevTrack),
+    );
+    final liveNextTrack = ref.watch(
+      playbackProvider.select((s) => s.nextTrack),
+    );
+
+    // Clear optimistic handoff as soon as Rust streams the switched track
+    if (_optimisticTrack != null &&
+        trackId != null &&
+        trackId != _optimisticSourceTrackId) {
+      _optimisticClearTimer?.cancel();
+      _optimisticTrack = null;
+      _optimisticSourceTrackId = null;
+    }
 
     final glass = WindChimeGlassTheme.of(context);
     final bottomInset = MediaQuery.paddingOf(context).bottom;
@@ -362,11 +512,6 @@ class _WindChimeFloatingTaskbarState
     final isDouble = mode == TaskbarMode.doubleLayer;
     _syncLensHiddenDelay(isHidden);
 
-    // Exact `taskbar.css:10-35, 113-127` travel distances:
-    // - Taskbar rests at bottom `20 + bottomInset` with height `105` (or `50` single).
-    //   Hiding moves it strictly to `top: 100vh` -> exact travel = `125 + bottomInset` (or `70 + bottomInset`).
-    // - Water-drop lens (`height: 50`) rests at bottom `20 + bottomInset`.
-    //   Hiding after 50ms moves it strictly to `top: 100vh` -> exact travel = `70 + bottomInset`!
     final double containerHeight = isDouble ? 105.0 : 50.0;
     final double hiddenShiftY = isHidden
         ? (containerHeight + 20.0 + bottomInset)
@@ -453,7 +598,6 @@ class _WindChimeFloatingTaskbarState
                       ? boxConstraints.maxWidth
                       : barWidth,
                 );
-                // Exact `taskbar.css:91` (`width: 25vw`) centered on `space-evenly` icon!
                 final lensWidth = (screenWidth * 0.25).clamp(72.0, 130.0);
                 final iconCenterX = _spaceEvenlyIconCenterX(
                   activePage,
@@ -513,6 +657,8 @@ class _WindChimeFloatingTaskbarState
                                             title: miniTitle,
                                             thumbCoverPath: thumbCoverPath,
                                             trackId: trackId,
+                                            prevTrack: livePrevTrack,
+                                            nextTrack: liveNextTrack,
                                             l10n: l10n,
                                           ),
                                         ),
@@ -536,8 +682,7 @@ class _WindChimeFloatingTaskbarState
                                   ),
                                 ),
 
-                                // Crisp 3px Double-Capsule Top Progress Bar rendered ABOVE glass specular
-                                // rim so Sakura Pink stays 100% vivid (`musicbar.css:102-117`)!
+                                // Crisp 3px Double-Capsule Top Progress Bar rendered ABOVE glass specular rim
                                 if (isDouble)
                                   AnimatedPositioned(
                                     duration: const Duration(milliseconds: 100),
@@ -667,8 +812,32 @@ class _WindChimeFloatingTaskbarState
     required String title,
     required String? thumbCoverPath,
     required Object? trackId,
+    required MiniTrackPreviewDto? prevTrack,
+    required MiniTrackPreviewDto? nextTrack,
     required WindChimeL10n l10n,
   }) {
+    // Freeze active center & neighbors during a live drag or commit slide for zero jump
+    final bool useFrozen = _miniDraggingSong || _miniCommitting;
+    final String centerTitle = useFrozen
+        ? (_frozenCurrentTitle ?? title)
+        : (_optimisticTrack != null
+              ? _miniLabelForPreview(_optimisticTrack!, l10n)
+              : title);
+    final String? centerCover = useFrozen
+        ? _frozenCurrentCover
+        : (_optimisticTrack != null
+              ? _optimisticTrack!.thumbCoverPath
+              : thumbCoverPath);
+    final Object? centerTrackId = useFrozen
+        ? _frozenCurrentTrackId
+        : (_optimisticTrack != null ? _optimisticTrack!.trackId : trackId);
+    final MiniTrackPreviewDto? activePrev = useFrozen
+        ? _frozenPrevTrack
+        : prevTrack;
+    final MiniTrackPreviewDto? activeNext = useFrozen
+        ? _frozenNextTrack
+        : nextTrack;
+
     return DecoratedBox(
       decoration: BoxDecoration(
         borderRadius: BorderRadius.circular(25),
@@ -683,84 +852,197 @@ class _WindChimeFloatingTaskbarState
       ),
       child: Row(
         children: [
-              // Left compound-gesture zone (avoids right 50px play/pause button!)
-              Expanded(
-                child: Listener(
-                  behavior: HitTestBehavior.opaque,
-                  onPointerDown: _onMiniPointerDown,
-                  onPointerMove: _onMiniPointerMove,
-                  onPointerUp: _onMiniPointerUp,
-                  onPointerCancel: _onMiniPointerCancel,
-                  child: Padding(
-                    padding: const EdgeInsets.only(left: 12.5, right: 4),
-                    child: Row(
+          // Left compound-gesture zone with 3-slot live Prev / Current / Next swipe preview
+          Expanded(
+            child: Listener(
+              behavior: HitTestBehavior.opaque,
+              onPointerDown: _onMiniPointerDown,
+              onPointerMove: _onMiniPointerMove,
+              onPointerUp: _onMiniPointerUp,
+              onPointerCancel: _onMiniPointerCancel,
+              child: LayoutBuilder(
+                builder: (context, constraints) {
+                  final slotW = constraints.maxWidth.isFinite &&
+                          constraints.maxWidth > 0
+                      ? constraints.maxWidth
+                      : 280.0;
+                  _miniSlotWidth = slotW;
+                  final dx = _miniSlideOffset;
+                  final double absDx = dx.abs();
+                  final double previewOpacity =
+                      (0.45 + 0.55 * (absDx / _switchThresholdPx).clamp(0.0, 1.0));
+                  final bool commitReady = absDx >= _switchThresholdPx;
+
+                  return ClipRect(
+                    child: Stack(
+                      clipBehavior: Clip.none,
                       children: [
-                        WindChimeVinylDisc(
-                          coverPath: thumbCoverPath,
-                          size: 25,
-                          isPlaying: isPlaying,
-                          trackKey: trackId,
-                          // Pause Ticker when hidden on Page 1 to save 120fps frames!
-                          active: miniVisible,
-                          restingRadiusFraction: 0.25,
-                          showShadow: false,
-                        ),
-                        const SizedBox(width: 12.5),
-                        Expanded(
-                          child: ClipRect(
-                            child: AnimatedContainer(
-                              duration:
-                                  (_miniDraggingSong || _conveyorInstantJump)
-                                  ? Duration.zero
-                                  : WindChimeMotion.standard,
-                              curve: WindChimeMotion.jelly,
-                              transform: Matrix4.translationValues(
-                                _miniDraggingSong
-                                    ? _miniDragDx
-                                    : _conveyorOffsetX,
-                                0,
-                                0,
-                              ),
-                              child: Align(
+                        // Previous Track Preview (swiping right: `dx > 0`) — revealed inside
+                        // `[0 .. dx]` from its leading cover + title start, gliding seamlessly to `x = 0`!
+                        if (dx > 1.0 && activePrev != null)
+                          Positioned(
+                            left: 0,
+                            top: 0,
+                            bottom: 0,
+                            width: dx.clamp(0.0, slotW),
+                            child: ClipRect(
+                              child: OverflowBox(
                                 alignment: Alignment.centerLeft,
-                                child: Text(
-                                  title,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: TextStyle(
-                                    fontSize: 13,
-                                    fontWeight: FontWeight.w600,
-                                    color: glass.foregroundStrongColor,
+                                minWidth: slotW,
+                                maxWidth: slotW,
+                                child: Transform.translate(
+                                  offset: Offset(
+                                    -(1.0 - (dx / slotW).clamp(0.0, 1.0)) * 20.0,
+                                    0,
+                                  ),
+                                  child: Opacity(
+                                    opacity: previewOpacity,
+                                    child: _buildNeighborPreviewSlot(
+                                      preview: activePrev,
+                                      glass: glass,
+                                      l10n: l10n,
+                                      highlighted: commitReady,
+                                    ),
                                   ),
                                 ),
                               ),
                             ),
                           ),
+
+                        // Center Slot: Active Track (Vinyl Disc + Filename Stem)
+                        Positioned(
+                          left: dx,
+                          top: 0,
+                          bottom: 0,
+                          width: slotW,
+                          child: Opacity(
+                            opacity: (1.0 - (absDx / slotW) * 0.45).clamp(
+                              0.55,
+                              1.0,
+                            ),
+                            child: Padding(
+                              padding: const EdgeInsets.only(
+                                left: 12.5,
+                                right: 4,
+                              ),
+                              child: Row(
+                                children: [
+                                  WindChimeVinylDisc(
+                                    coverPath: centerCover,
+                                    size: 25,
+                                    isPlaying: isPlaying,
+                                    trackKey: centerTrackId,
+                                    // Pause Ticker when hidden on Page 1 to save 120fps frames!
+                                    active: miniVisible,
+                                    restingRadiusFraction: 0.25,
+                                    showShadow: false,
+                                  ),
+                                  const SizedBox(width: 12.5),
+                                  Expanded(
+                                    child: Align(
+                                      alignment: Alignment.centerLeft,
+                                      child: Text(
+                                        centerTitle,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: TextStyle(
+                                          fontSize: 13,
+                                          fontWeight: FontWeight.w600,
+                                          color: glass.foregroundStrongColor,
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
                         ),
+
+                        // Next Track Preview (swiping left: `dx < 0`) — glides smoothly from right to `x = 0`!
+                        if (dx < -1.0 && activeNext != null)
+                          Positioned(
+                            left: slotW + dx,
+                            top: 0,
+                            bottom: 0,
+                            width: slotW,
+                            child: Opacity(
+                              opacity: previewOpacity,
+                              child: _buildNeighborPreviewSlot(
+                                preview: activeNext,
+                                glass: glass,
+                                l10n: l10n,
+                                highlighted: commitReady,
+                              ),
+                            ),
+                          ),
                       ],
                     ),
-                  ),
+                  );
+                },
+              ),
+            ),
+          ),
+
+          // Right isolated 50px Play / Pause button with slide-out-right morph
+          SizedBox(
+            width: 50,
+            height: 50,
+            child: WindChimeTactileButton(
+              onTap: () {
+                if (trackId == null) return;
+                unawaited(rust_pb.togglePlayPause());
+              },
+              pressedScale: WindChimeMotion.scaleIconPress,
+              semanticLabel: isPlaying ? l10n.pause : l10n.play,
+              builder: (_, fg, _) => WindChimeMiniPlayPauseIcon(
+                isPlaying: isPlaying,
+                color: fg,
+                size: 25,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildNeighborPreviewSlot({
+    required MiniTrackPreviewDto preview,
+    required WindChimeGlassTheme glass,
+    required WindChimeL10n l10n,
+    required bool highlighted,
+  }) {
+    final Color titleColor = highlighted
+        ? glass.accentColor
+        : glass.foregroundStrongColor;
+    return Padding(
+      padding: const EdgeInsets.only(left: 12.5, right: 8),
+      child: Row(
+        children: [
+          WindChimeCoverImage(
+            coverPath: preview.thumbCoverPath,
+            size: 25,
+            borderRadius: BorderRadius.circular(6.25),
+            cacheDimension: 96,
+          ),
+          const SizedBox(width: 12.5),
+          Expanded(
+            child: Align(
+              alignment: Alignment.centerLeft,
+              child: Text(
+                _miniLabelForPreview(preview, l10n),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w600,
+                  color: titleColor,
                 ),
               ),
-              // Right isolated 50px Play / Pause button with slide-out-right morph
-              SizedBox(
-                width: 50,
-                height: 50,
-                child: WindChimeTactileButton(
-                  onTap: () {
-                    if (trackId == null) return;
-                    unawaited(rust_pb.togglePlayPause());
-                  },
-                  pressedScale: WindChimeMotion.scaleIconPress,
-                  semanticLabel: isPlaying ? l10n.pause : l10n.play,
-                  builder: (_, fg, _) => WindChimeMiniPlayPauseIcon(
-                    isPlaying: isPlaying,
-                    color: fg,
-                    size: 25,
-                  ),
-                ),
-              ),
-            ],
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -802,47 +1084,27 @@ class _MiniBarTopProgressLineState
     }
     _prevRatio = ratio;
 
-    return TweenAnimationBuilder<double>(
-      tween: Tween<double>(end: ratio),
-      duration: _animateReset
-          ? const Duration(milliseconds: 100)
-          : Duration.zero,
-      curve: Curves.ease,
-      builder: (_, animatedRatio, _) => CustomPaint(
-        painter: _MiniDoubleCapsulePainter(
-          ratio: animatedRatio,
-          color: accent,
-        ),
-      ),
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final w = constraints.maxWidth;
+        final clamped = ratio.clamp(0.0, 1.0);
+        final fillW = clamped > 0.0 ? (w * clamped).clamp(4.0, w) : 0.0;
+        return Align(
+          alignment: Alignment.centerLeft,
+          child: AnimatedContainer(
+            duration: _animateReset
+                ? const Duration(milliseconds: 100)
+                : Duration.zero,
+            curve: Curves.ease,
+            width: fillW,
+            height: 3.0,
+            decoration: BoxDecoration(
+              color: accent,
+              borderRadius: BorderRadius.circular(1.5),
+            ),
+          ),
+        );
+      },
     );
-  }
-}
-
-class _MiniDoubleCapsulePainter extends CustomPainter {
-  const _MiniDoubleCapsulePainter({required this.ratio, required this.color});
-
-  final double ratio;
-  final Color color;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    if (size.isEmpty || ratio <= 0.0001) return;
-    final fillRight = ratio.clamp(0.0, 1.0) * size.width;
-    final rect = Rect.fromLTRB(-fillRight, 0, fillRight, size.height);
-    final rrect = RRect.fromRectAndRadius(
-      rect,
-      Radius.circular(size.height),
-    );
-    canvas.drawRRect(
-      rrect,
-      Paint()
-        ..color = color
-        ..isAntiAlias = true,
-    );
-  }
-
-  @override
-  bool shouldRepaint(covariant _MiniDoubleCapsulePainter oldDelegate) {
-    return oldDelegate.ratio != ratio || oldDelegate.color != color;
   }
 }
