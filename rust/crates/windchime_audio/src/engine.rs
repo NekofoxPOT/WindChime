@@ -399,6 +399,7 @@ fn run_decode_loop<F>(
                         eq.set_band(index, kind, band);
                     }
                     EngineCommand::SwitchBackend(preferred) => {
+                        let preferred = crate::sink::resolve_backend(preferred);
                         let should_switch = output_stream.as_ref().is_some_and(|s| {
                             let cur = s.backend_kind();
                             cur != preferred

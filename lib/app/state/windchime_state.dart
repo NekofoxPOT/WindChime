@@ -389,6 +389,7 @@ class UiPrefsState {
     this.onboardingDone = true,
     this.language = WindChimeLanguage.zh,
     this.sleepStopAfterCurrent = false,
+    this.androidApiLevel = 0,
   });
 
   static const List<LibraryTabEntry> defaultTabs = [
@@ -412,6 +413,15 @@ class UiPrefsState {
   final bool onboardingDone;
   final WindChimeLanguage language;
   final bool sleepStopAfterCurrent;
+  /// Host Android SDK level; 0 means unknown / non-Android. Transient (not persisted).
+  final int androidApiLevel;
+
+  /// AAudio exists from Android 8.0 (API 26); on API 24–25 only OpenSL ES is usable.
+  bool get aAudioSupported => androidApiLevel == 0 || androidApiLevel >= 26;
+
+  bool isAudioBackendAvailable(AudioBackendPreferenceDto pref) {
+    return pref != AudioBackendPreferenceDto.aAudio || aAudioSupported;
+  }
 
   List<LibraryTabId> get visibleTabs =>
       tabs.where((t) => t.enabled).map((t) => t.id).toList(growable: false);
@@ -425,6 +435,7 @@ class UiPrefsState {
     bool? onboardingDone,
     WindChimeLanguage? language,
     bool? sleepStopAfterCurrent,
+    int? androidApiLevel,
   }) {
     return UiPrefsState(
       accentColor: accentColor ?? this.accentColor,
@@ -437,6 +448,7 @@ class UiPrefsState {
       language: language ?? this.language,
       sleepStopAfterCurrent:
           sleepStopAfterCurrent ?? this.sleepStopAfterCurrent,
+      androidApiLevel: androidApiLevel ?? this.androidApiLevel,
     );
   }
 }
@@ -978,6 +990,19 @@ class UiPrefsNotifier extends Notifier<UiPrefsState> {
   @override
   UiPrefsState build() => const UiPrefsState();
 
+  /// Records the host Android API level. On Android 7.x (API 24–25) AAudio is
+  /// unavailable, so an AAudio preference is normalized to OpenSL ES.
+  void setAndroidApiLevel(int level) {
+    if (level < 0) return;
+    if (state.androidApiLevel == level) return;
+    var next = state.copyWith(androidApiLevel: level);
+    if (level > 0 && level < 26 &&
+        next.audioBackendPref == AudioBackendPreferenceDto.aAudio) {
+      next = next.copyWith(audioBackendPref: AudioBackendPreferenceDto.openSlEs);
+    }
+    state = next;
+  }
+
   void hydrateFromSettings(List<SettingEntryDto> entries) {
     Color accent = state.accentColor;
     double blur = state.blurIntensity;
@@ -1053,7 +1078,15 @@ class UiPrefsNotifier extends Notifier<UiPrefsState> {
 
   /// Resets all UI preferences back to fresh-install defaults (Sakura Pink, 50px blur, zh, AAudio).
   void resetToDefaults({bool showOnboarding = false}) {
-    state = UiPrefsState(onboardingDone: !showOnboarding);
+    final apiLevel = state.androidApiLevel;
+    final defaultBackend = apiLevel > 0 && apiLevel < 26
+        ? AudioBackendPreferenceDto.openSlEs
+        : AudioBackendPreferenceDto.aAudio;
+    state = UiPrefsState(
+      onboardingDone: !showOnboarding,
+      androidApiLevel: apiLevel,
+      audioBackendPref: defaultBackend,
+    );
   }
 
   Future<void> markOnboardingDone() async {
@@ -1112,9 +1145,12 @@ class UiPrefsNotifier extends Notifier<UiPrefsState> {
   }
 
   Future<void> setAudioBackendPreference(AudioBackendPreferenceDto pref) async {
-    final normalized = pref == AudioBackendPreferenceDto.openSlEs
+    var normalized = pref == AudioBackendPreferenceDto.openSlEs
         ? AudioBackendPreferenceDto.openSlEs
         : AudioBackendPreferenceDto.aAudio;
+    if (!state.aAudioSupported) {
+      normalized = AudioBackendPreferenceDto.openSlEs;
+    }
     state = state.copyWith(audioBackendPref: normalized);
     try {
       await rust_set.setAudioBackendPreference(backend: normalized);
@@ -1220,6 +1256,10 @@ class WindChimeEngineController {
     );
 
     try {
+      final apiLevel = await WindChimePlatformBridge.instance
+          .getAndroidApiLevel();
+      _ref.read(uiPrefsProvider.notifier).setAndroidApiLevel(apiLevel);
+
       final supportDir = await getApplicationSupportDirectory();
       final dbPath = '${supportDir.path}/windchime.db';
       final coverCacheDir = '${supportDir.path}/covers';
@@ -1230,6 +1270,14 @@ class WindChimeEngineController {
       );
       final settings = await rust_set.getAllSettings();
       _ref.read(uiPrefsProvider.notifier).hydrateFromSettings(settings);
+      if (apiLevel > 0 &&
+          apiLevel < 26 &&
+          _ref.read(uiPrefsProvider).audioBackendPref ==
+              AudioBackendPreferenceDto.aAudio) {
+        await _ref
+            .read(uiPrefsProvider.notifier)
+            .setAudioBackendPreference(AudioBackendPreferenceDto.openSlEs);
+      }
       final visibleTabs = _ref.read(uiPrefsProvider).visibleTabs;
       if (visibleTabs.isNotEmpty) {
         _ref

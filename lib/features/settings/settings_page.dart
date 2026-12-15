@@ -883,7 +883,11 @@ class _WindChimeSettingsPageState extends ConsumerState<WindChimeSettingsPage> {
     final activePref = ref.watch(
       uiPrefsProvider.select((s) => s.audioBackendPref),
     );
-    final selected = activePref == AudioBackendPreferenceDto.openSlEs
+    final aAudioSupported = ref.watch(
+      uiPrefsProvider.select((s) => s.aAudioSupported),
+    );
+    final selected =
+        activePref == AudioBackendPreferenceDto.openSlEs || !aAudioSupported
         ? AudioBackendPreferenceDto.openSlEs
         : AudioBackendPreferenceDto.aAudio;
 
@@ -943,8 +947,11 @@ class _WindChimeSettingsPageState extends ConsumerState<WindChimeSettingsPage> {
                       Builder(
                         builder: (context) {
                           final opt = options[i];
-                          final isSelected = selected == opt;
-                          return WindChimeTactileButton(
+                          final isAvailable = opt !=
+                                  AudioBackendPreferenceDto.aAudio ||
+                              aAudioSupported;
+                          final isSelected = selected == opt && isAvailable;
+                          final button = WindChimeTactileButton(
                             useGlassContainer: true,
                             width: double.infinity,
                             height: 62,
@@ -954,6 +961,7 @@ class _WindChimeSettingsPageState extends ConsumerState<WindChimeSettingsPage> {
                             isActive: isSelected,
                             onTap: () {
                               if (isSelected) return;
+                              if (!isAvailable) return;
                               HapticFeedback.selectionClick();
                               unawaited(
                                 ref
@@ -993,7 +1001,9 @@ class _WindChimeSettingsPageState extends ConsumerState<WindChimeSettingsPage> {
                                         ),
                                       ),
                                       Text(
-                                        l10n.backendOptionDesc(opt),
+                                        isAvailable
+                                            ? l10n.backendOptionDesc(opt)
+                                            : l10n.backendUnavailableDesc(opt),
                                         maxLines: 1,
                                         overflow: TextOverflow.ellipsis,
                                         style: TextStyle(
@@ -1015,6 +1025,11 @@ class _WindChimeSettingsPageState extends ConsumerState<WindChimeSettingsPage> {
                                 ),
                               ],
                             ),
+                          );
+                          if (isAvailable) return button;
+                          return Opacity(
+                            opacity: 0.42,
+                            child: IgnorePointer(child: button),
                           );
                         },
                       ),

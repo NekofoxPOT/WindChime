@@ -266,6 +266,19 @@ class WindChimePlatformBridge {
     }
   }
 
+  /// Host Android SDK level (e.g. 25 on Android 7.1), or 0 when not on Android or
+  /// unavailable. Used to disable AAudio on Android 8.0+ only features (API 26+).
+  Future<int> getAndroidApiLevel() async {
+    if (!isAndroidHost) return 0;
+    try {
+      return await _channel.invokeMethod<int>('getAndroidApiLevel') ?? 0;
+    } on MissingPluginException {
+      return 0;
+    } on PlatformException {
+      return 0;
+    }
+  }
+
   Future<PlatformPermissions> requestAudioPermissions() async {
     if (!isAndroidHost) return PlatformPermissions.desktopDefault;
     try {

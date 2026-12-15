@@ -174,6 +174,37 @@ void main() {
       expect(container.read(uiPrefsProvider).visibleTabs.length, 1);
     });
 
+    test('API 24–25 disables AAudio and normalizes backend to OpenSL ES', () async {
+      final container = ProviderContainer();
+      addTearDown(container.dispose);
+      final notifier = container.read(uiPrefsProvider.notifier);
+      expect(container.read(uiPrefsProvider).aAudioSupported, isTrue);
+
+      notifier.setAndroidApiLevel(25);
+      expect(container.read(uiPrefsProvider).aAudioSupported, isFalse);
+      expect(
+        container.read(uiPrefsProvider).audioBackendPref,
+        AudioBackendPreferenceDto.openSlEs,
+      );
+      await notifier.setAudioBackendPreference(
+        AudioBackendPreferenceDto.aAudio,
+      );
+      expect(
+        container.read(uiPrefsProvider).audioBackendPref,
+        AudioBackendPreferenceDto.openSlEs,
+      );
+
+      notifier.setAndroidApiLevel(26);
+      expect(container.read(uiPrefsProvider).aAudioSupported, isTrue);
+      await notifier.setAudioBackendPreference(
+        AudioBackendPreferenceDto.aAudio,
+      );
+      expect(
+        container.read(uiPrefsProvider).audioBackendPref,
+        AudioBackendPreferenceDto.aAudio,
+      );
+    });
+
     test('QueueNotifier optimistic reorder does not double-swap on Rust confirmation', () {
       final container = ProviderContainer();
       addTearDown(container.dispose);

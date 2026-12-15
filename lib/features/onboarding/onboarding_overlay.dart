@@ -672,7 +672,8 @@ class _WindChimeOnboardingOverlayState
     Color accent,
   ) {
     final selectedBackend =
-        prefs.audioBackendPref == AudioBackendPreferenceDto.openSlEs
+        prefs.audioBackendPref == AudioBackendPreferenceDto.openSlEs ||
+            !prefs.aAudioSupported
         ? AudioBackendPreferenceDto.openSlEs
         : AudioBackendPreferenceDto.aAudio;
     final hsv = HSVColor.fromColor(accent);
@@ -736,6 +737,9 @@ class _WindChimeOnboardingOverlayState
                               glass: glass,
                               l10n: l10n,
                               accent: accent,
+                              available: prefs.isAudioBackendAvailable(
+                                AudioBackendPreferenceDto.aAudio,
+                              ),
                             ),
                           ),
                           const SizedBox(width: 10),
@@ -749,6 +753,7 @@ class _WindChimeOnboardingOverlayState
                               glass: glass,
                               l10n: l10n,
                               accent: accent,
+                              available: true,
                             ),
                           ),
                         ],
@@ -891,8 +896,9 @@ class _WindChimeOnboardingOverlayState
     required WindChimeGlassTheme glass,
     required WindChimeL10n l10n,
     required Color accent,
+    bool available = true,
   }) {
-    return WindChimeTactileButton(
+    final button = WindChimeTactileButton(
       useGlassContainer: true,
       height: 108,
       borderRadius: BorderRadius.circular(18),
@@ -900,6 +906,7 @@ class _WindChimeOnboardingOverlayState
       pressedScale: WindChimeMotion.scaleContainerPress,
       isActive: selected,
       onTap: () {
+        if (!available) return;
         HapticFeedback.selectionClick();
         unawaited(
           ref.read(uiPrefsProvider.notifier).setAudioBackendPreference(opt),
@@ -924,7 +931,9 @@ class _WindChimeOnboardingOverlayState
           ),
           const SizedBox(height: 3),
           Text(
-            l10n.backendOptionDesc(opt),
+            available
+                ? l10n.backendOptionDesc(opt)
+                : l10n.backendUnavailableDesc(opt),
             maxLines: 2,
             overflow: TextOverflow.ellipsis,
             textAlign: TextAlign.center,
@@ -937,6 +946,8 @@ class _WindChimeOnboardingOverlayState
         ],
       ),
     );
+    if (available) return button;
+    return Opacity(opacity: 0.42, child: IgnorePointer(child: button));
   }
 
   Widget _colorSwatchCircle({

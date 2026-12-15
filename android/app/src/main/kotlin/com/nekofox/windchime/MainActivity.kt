@@ -180,6 +180,9 @@ class MainActivity : FlutterActivity() {
             "checkPermissions" -> {
                 result.success(readPermissionsMap())
             }
+            "getAndroidApiLevel" -> {
+                result.success(Build.VERSION.SDK_INT)
+            }
             "requestAudioPermissions" -> {
                 requestAudioPermissions(result)
             }

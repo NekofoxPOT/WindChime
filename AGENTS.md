@@ -4,7 +4,7 @@ description: WindChime（铃音）Rust + 纯原生 Flutter 重构项目持久记
 
 # AGENTS.md — WindChime（铃音）项目记忆点与工作台
 
-> **最后更新**：2026-12-15（已完成 **W27**：实现视口对齐预模糊毛玻璃层 `WindChimeFrostedBackdropHost` / `WindChimeViewportBlurredFill` 令 `ShaderMask` 内部组件在 `blur <= 10` 同时拥有真二级毛玻璃与上下 25px 渐变羽化且 `blur > 10` 自动释放零模糊、对齐原版 `slide.css` 修正播放列表视口上缘（`top: 25` 收入顶栏中线）与下缘（收入底部导航栏内）、定制文件浏览「我的喜欢 / 播放列表 / Hi-Res / DSD / 空子分组」空态文案并移除多余的「前往添加音乐文件夹」按钮、重排 Android 通知栏 5 个控制图标为与播放页一致的「播放模式 - 上一首 - 播放/暂停 - 下一首 - 喜欢」；包名 `com.nekofox.windchime` / 版本 `Version 0.8.1`）
+> **最后更新**：2026-12-15（已完成 **W27**：实现视口对齐预模糊毛玻璃层 `WindChimeFrostedBackdropHost` / `WindChimeViewportBlurredFill` 令 `ShaderMask` 内部组件在 `blur <= 10` 同时拥有真二级毛玻璃与上下 25px 渐变羽化且 `blur > 10` 自动释放零模糊、对齐原版 `slide.css` 修正播放列表视口上缘（`top: 25` 收入顶栏中线）与下缘（收入底部导航栏内）、定制文件浏览「我的喜欢 / 播放列表 / Hi-Res / DSD / 空子分组」空态文案并移除多余的「前往添加音乐文件夹」按钮、重排 Android 通知栏 5 个控制图标为与播放页一致的「播放模式 - 上一首 - 播放/暂停 - 下一首 - 喜欢」；并完成 **Android 7（API 24/25）兼容专项**：`minSdk` 降至 24、AAudio 改为 `dlopen` 动态加载且低于 API 26 置灰并自动回落 OpenSL ES、Nexus 6P Android 7.1.2 真机完成 OpenSL ES 播放/后台/通知栏控制验收；包名 `com.nekofox.windchime` / 版本 `Version 0.8.1`）
 > **冲突裁决规则**：一切设计规格冲突以 [`doc/08_Rust与Flutter重构实施规划书.md`](doc/08_Rust与Flutter重构实施规划书.md) §9 决策日志（D1–D10）及下方新增拍板决策（D9 修订、D11、D12、D13）为准；视觉、布局与动效细节以 `[Archive] LinMusic/Build_with_Android/app/build/intermediates/assets/debug/mergeDebugAssets/ui/web_ui/glass_ui/` 实码为 1:1 基准。
 
 ---
@@ -49,9 +49,9 @@ description: WindChime（铃音）Rust + 纯原生 Flutter 重构项目持久记
 - **D8 / D9（Android 现实约束与目录模型修订）**：
   - D8：不承诺 bit-perfect，改为上报设备真实输出采样率。
   - **D9（2026-12-08 用户拍板修订）**：解除原 HarmonyOS 平台限制导致的「锁定 `Download/铃音`」约束，**v1 直接支持用户自由添加/管理多个本地音乐文件夹**（SQLite Schema v1 内建 `library_roots` 表；`Download/铃音` 仅作可选快捷/迁移兼容源，同时保留外部单曲导入沙盒）；Android 侧需确保 `.dsf/.dff/.m3u/cover.jpg` 等非 MediaStore 默认索引文件可直读。
-- **D11（2026-12-08 用户拍板：包名、目标 API 与 Android 7 分支预留）**：
+- **D11（2026-12-08 用户拍板，2026-12-15 API 24 适配落地：包名、目标 API 与 Android 7 兼容）**：
   - Android `applicationId` 定为 **`com.nekofox.windchime`**，工程/桥接包名去 `_tmp`（`windchime` / `rust_lib_windchime`），应用显示名保持 `铃音`。
-  - Android 主干目标平台为 **Android 12（API 31）**；同时架构必须为**未来最低 Android 7（API 24）兼容分支**预留退路：音频 Crate 以 `AudioSink` trait 抽象音频输出（不将仅 API 27+ 可用的 AAudio 硬耦合进领域层，预留 OpenSL ES / `AudioTrack` 回退），Android 权限与存储适配按 `SDK_INT` 分支隔离。
+  - Android 主干目标平台为 **Android 12（API 31）**，最低支持降至 **Android 7（API 24）**：音频 Crate 以 `AudioSink` trait 抽象音频输出，AAudio 仅 API 26+ 可用并通过 `libdl` 动态加载（API 24–25 置灰不可用并自动回落 OpenSL ES 输出），Android 权限、通知、前台服务与存储适配按 `SDK_INT` 分支隔离。
   - Flutter 统一使用 **`stable`** 通道（不依赖 `master` 特性）。
 - **D12（2026-12-08 用户拍板：统一命名、纯原生 Flutter 前端与 64 位 Android）**：
   - **正式命名**：中文名 **`铃音`**，英文名 **`WindChime`**；**彻底弃用 `LinMusic`**（仅历史归档目录 `[Archive] LinMusic/` 及迁移旧数据说明保留历史名）。
@@ -98,7 +98,7 @@ description: WindChime（铃音）Rust + 纯原生 Flutter 重构项目持久记
 - ✅ **仓库位于 NTFS 分区**：`E:\Project\WindChime`（`NTFS`，完整性级别已恢复默认 `Medium`），Windows 插件符号链接与 `flutter build windows --debug` 实测通过（`build\windows\x64\runner\Debug\windchime.exe`）。
 - ✅ **Flutter `stable` 通道就绪**：`Flutter 3.50.2 stable` / `Dart 3.14.2`，`flutter analyze` 零警告。
 - ✅ **Rust、64 位 Android 目标与 FRB Codegen 全量就绪**：`rustc / cargo 1.100.1`、`clippy`、`rustfmt`，已安装 `x86_64-pc-windows-msvc` + `aarch64/x86_64/i686-linux-android`（不装过时的 `armv7`）；`flutter_rust_bridge_codegen 2.13.0` 与 `cargo-expand` 就绪，重跑 codegen 零漂移。
-- ✅ **Android 构建链与真机打通**：Gradle `9.5.0` + AGP `9.3.1` + Kotlin `2.4.20` + NDK `30.0.16248370` + `cargokit` 全链路验证通过；`compileSdk = 36`（Flutter/AndroidX 编译期要求），`minSdk = 31`、`targetSdk = 31`（Android 12 运行时目标）；已在带 Root 真机 **Redmi K20 Pro（`raphael`，Android 17 / `arm64-v8a`）** 安装 ARM64 Release APK（17.7 MB）并冷启验收通过。
+- ✅ **Android 构建链与真机打通**：Gradle `9.5.0` + AGP `9.3.1` + Kotlin `2.4.20` + NDK `30.0.16248370` + `cargokit` 全链路验证通过；`compileSdk = 36`（Flutter/AndroidX 编译期要求），`minSdk = 24`、`targetSdk = 31`（Android 12 运行时目标）；已在带 Root 真机 **Redmi K20 Pro（`raphael`，Android 17 / `arm64-v8a`）** 与 **Nexus 6P（`angler`，Android 7.1.2 / API 25 / `arm64-v8a`）** 安装 ARM64 Release APK 验收通过。
 
 ---
 
@@ -178,6 +178,7 @@ description: WindChime（铃音）Rust + 纯原生 Flutter 重构项目持久记
 - `8bbb5ee`（W20）：对照鸿蒙 ArkTS 与 `glass_ui` 原码落地 14 项实机微交互与逻辑修复（播放列表顶栏/原版垃圾桶/FLIP 多行连续拖拽排序/滚动防误触/删当前曲自动切下首、播放页列表停止手动回绕/音量加粗同步变色与过冲零露空、曲库先出后入换卡/未知歌名回退文件名/内嵌路径头/真 `0↔10px` 模糊渐变，冷启 `346ms`）。
 - `0ed347f`（W21）：20 项实机体验精修 + 无限虚拟化队列 + 中英双语完整支持（无曲拦截播放与未知歌曲/歌手空闲显示；修复 `WindChimeTactileButton` `double.infinity` 铺满排版根治睡眠定时/拾色器/设置多处按钮变形；Rust `set_queue_from_filter` + `query_queue_page` + 轻量 `Vec<i64>` 队列突破 200 首上限支持 1k/10k/1M+ 零截断；启动同步自定义曲库首分类；子分类钻取零大卡切换动画且根目录常驻内嵌路径指示器；设置页去迁移/手势小课堂、合并快/全扫描进曲库目录管理、去权限/推荐/开关换圆形玻璃垃圾桶、Rust 强校验路径存在与可读性、背景模糊值去高亮及去下方提示、主题色显示 `#RRGGBB` 十六进制、修正关于页小猫对齐并去除引擎宣传段、新增中英切换 `ui.language` 持久化与全界面双语）。
 - `c3aa23a`（W22）：新增 120fps 零重建可拖拽液态玻璃胶囊滑块组件 `WindChimeGlassScrollbar` 并接入播放列表页与文件浏览页；`PageView` 四屏独立 `ClipRect` + `_PlayModeFlyCarousel` 静止态单图标渲染根治切页时四播放模式图标重合问题。
+- W28（Android 7 / API 24–25 适配）：`minSdk` 降至 24（含 `rust_builder` 插件）；`rust/crates/windchime_audio/src/sink/aaudio.rs` 改为 `dlopen("libaaudio.so")` 动态加载并新增可用性检查，`sink/mod.rs` 新增 `resolve_backend` 回落（API 24–25 的 AAudio 偏好自动回落到 OpenSL ES），`runtime.rs` 与 `rust/src/api/commands/settings.rs` 按 SDK 版本归一化持久化偏好；`MainActivity.kt` 与 `lib/app/platform/platform_bridge.dart` 新增 `getAndroidApiLevel`；Flutter `windchime_state.dart` 在 API<26 归一化为 OpenSL ES，设置页与引导页将 AAudio 置灰并显示「当前 Android 版本不可用（AAudio 需 Android 8.0+）」（`windchime_l10n.dart`）；`AndroidManifest.xml` 增加 `android:requestLegacyExternalStorage="true"`；`WindChimePlaybackService.kt` 对 `setColorized` 增加 API 26+ 守卫修复 API 25 启动播放崩溃；API 25 真机（Nexus 6P / CVH7N16109000349）验收引导、权限、SAF 添加目录、扫描、OpenSL ES 播放/seek/列表循环、后台前台服务与通知栏控制通过。
 - W23（Version 0.8.1 专项收口）：
   - **全局与 CI**：版本升至 `Version 0.8.1`（`0.8.1+81`）；Rust 引擎新增每 10s 自动持久化播放队列/索引/进度/模式/音量快照并在冷启自动恢复（含 `pending_resume_position_ms` 精确续播）及 `reset_app_data` 一键重置；诊断并修复 `.github/workflows/ci.yml` 因仓库使用 Git SHA-256 对象格式导致 `actions/checkout@v4` 检出失败问题（改用原生 `git init --object-format=sha256`）。
   - **迷你栏 & 播放页**：迷你栏支持 3 槽水平滑动实时预览上一首/下一首封面与文件名（过 50px 阈值触觉与强调色提示，松手 0ms 音频切换 + 无缝滑入）；根治播放页音量条展开后内部二次向左弹动问题。
@@ -193,7 +194,7 @@ description: WindChime（铃音）Rust + 纯原生 Flutter 重构项目持久记
    - 曲库搜索体系重设计（大改后再重新开放）；
    - **10 段 EQ 液态玻璃界面 + Preamp + 预设管理**（Rust `windchime_dsp::TenBandEqChain` 与 `eq_profiles` SQLite 表已内建就绪）；
    - **基础 LRC 歌词引擎**（内嵌 SYLT/USLT → 同名 `.lrc` 解析与播放页轻切显示）；
-   - **Android 7（API 24）兼容分支**：基于 `windchime_audio::AudioSink` trait 补齐 OpenSL ES / `AudioTrack` 后端。
+   - ~~**Android 7（API 24）兼容分支**~~：已在 W28 完成 OpenSL ES 回落与 API 24/25 真机验收（见 5.2）。
 
 ### 5.4 新机器首次拉取验活清单
 - **工具链要求**：Flutter `stable`（≥3.47，本项目实测 `3.50.2`）、Rust `stable`（含 `aarch64-linux-android` + `clippy` + `rustfmt`，**不装 `armv7`**）、Android NDK（`android/app/build.gradle.kts` 当前固定 `ndkVersion = "30.0.16248370"`，若新机 NDK 版本不同可按需同步）、Android SDK `android-36`、`flutter_rust_bridge_codegen@2.13.0`。

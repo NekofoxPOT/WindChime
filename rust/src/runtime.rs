@@ -299,10 +299,24 @@ impl EngineRuntime {
             == Some("1");
         let saved_backend = library::get_kv(&conn, "audio.backend_preference")
             .map_err(|e| ApiError::storage(e.to_string()))?;
-        let parsed_backend = match saved_backend.as_deref() {
+        let parsed_backend = resolve_backend_preference(match saved_backend.as_deref() {
             Some("opensles") => AudioBackendPreferenceDto::OpenSlEs,
             _ => AudioBackendPreferenceDto::AAudio,
-        };
+        });
+        if let Some(saved) = saved_backend.as_deref() {
+            let encoded = match parsed_backend {
+                AudioBackendPreferenceDto::OpenSlEs => "opensles",
+                _ => "aaudio",
+            };
+            if saved != encoded {
+                let _ = library::set_kv(
+                    &conn,
+                    "audio.backend_preference",
+                    encoded,
+                    now_unix_ms(),
+                );
+            }
+        }
         if let Ok(mut pref) = self.backend_pref.lock() {
             *pref = parsed_backend;
         }
@@ -533,11 +547,12 @@ impl EngineRuntime {
             q.navigator.set_mode(PlayMode::ListLoop);
             q.navigator.set_queue(0, None);
         }
+        let default_pref = resolve_backend_preference(AudioBackendPreferenceDto::AAudio);
         if let Ok(mut pref) = self.backend_pref.lock() {
-            *pref = AudioBackendPreferenceDto::AAudio;
+            *pref = default_pref;
         }
         if let Some(engine) = self.audio_engine.get() {
-            engine.switch_backend(AudioBackendKind::AAudio);
+            engine.switch_backend(map_pref_to_backend_kind(default_pref));
         }
         let pb_ev = PlaybackStateEvent {
             status: PlaybackStatusDto::Stopped,
@@ -1710,10 +1725,7 @@ impl EngineRuntime {
         &self,
         pref: AudioBackendPreferenceDto,
     ) -> Result<(), ApiError> {
-        let normalized = match pref {
-            AudioBackendPreferenceDto::OpenSlEs => AudioBackendPreferenceDto::OpenSlEs,
-            _ => AudioBackendPreferenceDto::AAudio,
-        };
+        let normalized = resolve_backend_preference(pref);
         *self
             .backend_pref
             .lock()
@@ -1920,6 +1932,21 @@ fn map_pref_to_backend_kind(pref: AudioBackendPreferenceDto) -> AudioBackendKind
     match pref {
         AudioBackendPreferenceDto::OpenSlEs => AudioBackendKind::OpenSlEs,
         _ => AudioBackendKind::AAudio,
+    }
+}
+
+/// Normalizes a persisted/requested preference to a backend actually usable on this
+/// device: AAudio is unavailable on Android 7.x (API 24–25), where OpenSL ES is used.
+pub(crate) fn resolve_backend_preference(
+    pref: AudioBackendPreferenceDto,
+) -> AudioBackendPreferenceDto {
+    let requested = match pref {
+        AudioBackendPreferenceDto::OpenSlEs => AudioBackendKind::OpenSlEs,
+        _ => AudioBackendKind::AAudio,
+    };
+    match windchime_bridge::audio::sink::resolve_backend(requested) {
+        AudioBackendKind::OpenSlEs => AudioBackendPreferenceDto::OpenSlEs,
+        _ => AudioBackendPreferenceDto::AAudio,
     }
 }
 

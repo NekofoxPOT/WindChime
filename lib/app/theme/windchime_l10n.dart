@@ -264,6 +264,9 @@ class WindChimeL10n {
       _ => isEn ? 'Recommended · Low-latency native output' : '默认推荐 · 低延迟原生音频输出',
     };
   }
+  String backendUnavailableDesc(AudioBackendPreferenceDto opt) => isEn
+      ? 'Unavailable on this Android version (AAudio requires Android 8.0+)'
+      : '当前 Android 版本不可用（AAudio 需 Android 8.0+）';
   String backendSwitchedToast(AudioBackendPreferenceDto opt) => isEn
       ? 'Audio output switched to ${backendOptionLabel(opt)}'
       : '音频输出接口已切换为 ${backendOptionLabel(opt)}';

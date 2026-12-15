@@ -14,9 +14,9 @@ use crate::ring::RealtimeConsumer;
 /// Output backend kind exposed for diagnostics and advanced fallback settings (D3 / D11).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AudioBackendKind {
-    /// Android 8.1+ (API 27+) low-latency native output; default on API 31 mainline.
+    /// Android 8.0+ (API 26+) low-latency native output; unavailable on API 24–25.
     AAudio,
-    /// Reserved fallback seam for future Android 7 (API 24) compatibility branch.
+    /// OpenSL ES output; available since Android 2.3 and the fallback on API 24–25.
     OpenSlEs,
     /// Reserved Java/JNI fallback seam for compatibility devices.
     AudioTrack,
@@ -46,6 +46,40 @@ impl AudioBackendKind {
             _ => Self::Null,
         }
     }
+}
+
+/// Whether the requested backend can actually open a stream on this device.
+pub fn is_backend_available(kind: AudioBackendKind) -> bool {
+    match kind {
+        AudioBackendKind::AAudio => {
+            #[cfg(target_os = "android")]
+            {
+                aaudio::is_available()
+            }
+            #[cfg(not(target_os = "android"))]
+            {
+                false
+            }
+        }
+        AudioBackendKind::OpenSlEs => cfg!(target_os = "android"),
+        AudioBackendKind::CpalDesktop => cfg!(not(target_os = "android")),
+        AudioBackendKind::Null => true,
+        AudioBackendKind::AudioTrack => false,
+    }
+}
+
+/// Resolves a requested backend to one usable on the current device.
+///
+/// On Android 7.x (API 24–25) `libaaudio.so` does not exist, so AAudio silently resolves
+/// to OpenSL ES (which is linked since API 9). All other targets are returned unchanged.
+pub fn resolve_backend(preferred: AudioBackendKind) -> AudioBackendKind {
+    #[cfg(target_os = "android")]
+    {
+        if preferred == AudioBackendKind::AAudio && !aaudio::is_available() {
+            return AudioBackendKind::OpenSlEs;
+        }
+    }
+    preferred
 }
 
 /// Errors returned by an [`AudioSink`] implementation.
@@ -131,6 +165,7 @@ pub fn open_platform_stream_with_backend(
     requested_sample_rate_hz: u32,
     consumer: RealtimeConsumer,
 ) -> Result<Box<dyn RealtimeOutputStream>, (AudioSinkError, RealtimeConsumer)> {
+    let preferred = resolve_backend(preferred);
     #[cfg(target_os = "android")]
     {
         match preferred {

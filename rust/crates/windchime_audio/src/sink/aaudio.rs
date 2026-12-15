@@ -1,15 +1,19 @@
-//! Direct hand-written `extern "C"` bindings to Android NDK `libaaudio.so` (doc/08 §4.5).
+//! Hand-written bindings to Android NDK `libaaudio.so` (doc/08 §4.5), loaded dynamically at
+//! runtime via `dlopen`/`dlsym` because AAudio only exists on Android 8.0 (API 26) and newer.
 //!
-//! Avoids `oboe-sys` CMake cross-compilation overhead, requires API 27+ (mainline targets API 31),
-//! reports the true OS-negotiated sample rate via `AAudioStream_getSampleRate` (D8), and
-//! transparently recovers from OS stream disconnects (phone calls, Bluetooth/headset switches,
-//! AudioFlinger restarts) via `AAudioStreamBuilder_setErrorCallback` + stream state inspection.
+//! Keeping the library optional lets the same APK run on Android 7.1 (API 24–25), where
+//! [`is_available`] returns `false` and the audio engine transparently uses OpenSL ES instead.
+//! Avoids `oboe-sys` CMake cross-compilation overhead, requires API 26+, reports the true
+//! OS-negotiated sample rate via `AAudioStream_getSampleRate` (D8), and transparently recovers
+//! from OS stream disconnects (phone calls, Bluetooth/headset switches, AudioFlinger restarts)
+//! via `AAudioStreamBuilder_setErrorCallback` + stream state inspection.
 
 #![allow(non_camel_case_types)]
 
 use std::cell::UnsafeCell;
-use std::ffi::c_void;
+use std::ffi::{c_char, c_void};
 use std::ptr::null_mut;
+use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::ring::RealtimeConsumer;
@@ -57,38 +61,129 @@ const AAUDIO_STREAM_STATE_CLOSING: AAudioStreamState = 11;
 const AAUDIO_STREAM_STATE_CLOSED: AAudioStreamState = 12;
 const AAUDIO_STREAM_STATE_DISCONNECTED: AAudioStreamState = 13;
 
-#[link(name = "aaudio")]
+const RTLD_NOW: i32 = 2;
+
+#[link(name = "dl")]
 extern "C" {
-    fn AAudio_createStreamBuilder(builder: *mut *mut AAudioStreamBuilder) -> AAudioResult;
-    fn AAudioStreamBuilder_delete(builder: *mut AAudioStreamBuilder) -> AAudioResult;
-    fn AAudioStreamBuilder_setDirection(builder: *mut AAudioStreamBuilder, direction: i32);
-    fn AAudioStreamBuilder_setSharingMode(builder: *mut AAudioStreamBuilder, sharing_mode: i32);
-    fn AAudioStreamBuilder_setSampleRate(builder: *mut AAudioStreamBuilder, sample_rate: i32);
-    fn AAudioStreamBuilder_setChannelCount(builder: *mut AAudioStreamBuilder, channel_count: i32);
-    fn AAudioStreamBuilder_setFormat(builder: *mut AAudioStreamBuilder, format: i32);
-    fn AAudioStreamBuilder_setPerformanceMode(builder: *mut AAudioStreamBuilder, mode: i32);
-    fn AAudioStreamBuilder_setUsage(builder: *mut AAudioStreamBuilder, usage: i32);
-    fn AAudioStreamBuilder_setContentType(builder: *mut AAudioStreamBuilder, content_type: i32);
-    fn AAudioStreamBuilder_setDataCallback(
-        builder: *mut AAudioStreamBuilder,
-        callback: AAudioDataCallback,
-        user_data: *mut c_void,
-    );
-    fn AAudioStreamBuilder_setErrorCallback(
-        builder: *mut AAudioStreamBuilder,
-        callback: AAudioErrorCallback,
-        user_data: *mut c_void,
-    );
-    fn AAudioStreamBuilder_openStream(
-        builder: *mut AAudioStreamBuilder,
-        stream: *mut *mut AAudioStream,
-    ) -> AAudioResult;
-    fn AAudioStream_getSampleRate(stream: *mut AAudioStream) -> i32;
-    fn AAudioStream_getState(stream: *mut AAudioStream) -> AAudioStreamState;
-    fn AAudioStream_requestStart(stream: *mut AAudioStream) -> AAudioResult;
-    fn AAudioStream_requestPause(stream: *mut AAudioStream) -> AAudioResult;
-    fn AAudioStream_requestStop(stream: *mut AAudioStream) -> AAudioResult;
-    fn AAudioStream_close(stream: *mut AAudioStream) -> AAudioResult;
+    fn dlopen(filename: *const c_char, flags: i32) -> *mut c_void;
+    fn dlsym(handle: *mut c_void, symbol: *const c_char) -> *mut c_void;
+}
+
+type FnCreateStreamBuilder =
+    unsafe extern "C" fn(builder: *mut *mut AAudioStreamBuilder) -> AAudioResult;
+type FnBuilderDelete = unsafe extern "C" fn(builder: *mut AAudioStreamBuilder) -> AAudioResult;
+type FnBuilderSetI32 = unsafe extern "C" fn(builder: *mut AAudioStreamBuilder, value: i32);
+type FnBuilderSetDataCallback = unsafe extern "C" fn(
+    builder: *mut AAudioStreamBuilder,
+    callback: AAudioDataCallback,
+    user_data: *mut c_void,
+);
+type FnBuilderSetErrorCallback = unsafe extern "C" fn(
+    builder: *mut AAudioStreamBuilder,
+    callback: AAudioErrorCallback,
+    user_data: *mut c_void,
+);
+type FnBuilderOpenStream = unsafe extern "C" fn(
+    builder: *mut AAudioStreamBuilder,
+    stream: *mut *mut AAudioStream,
+) -> AAudioResult;
+type FnStreamGetI32 = unsafe extern "C" fn(stream: *mut AAudioStream) -> i32;
+type FnStreamAction = unsafe extern "C" fn(stream: *mut AAudioStream) -> AAudioResult;
+
+/// Resolved `libaaudio.so` entry points. All fields are `Copy` function pointers; the table
+/// is initialized once and never mutated, so it is safe to share across threads.
+struct AAudioApi {
+    create_stream_builder: FnCreateStreamBuilder,
+    builder_delete: FnBuilderDelete,
+    builder_set_direction: FnBuilderSetI32,
+    builder_set_sharing_mode: FnBuilderSetI32,
+    builder_set_sample_rate: FnBuilderSetI32,
+    builder_set_channel_count: FnBuilderSetI32,
+    builder_set_format: FnBuilderSetI32,
+    builder_set_performance_mode: FnBuilderSetI32,
+    builder_set_usage: FnBuilderSetI32,
+    builder_set_content_type: FnBuilderSetI32,
+    builder_set_data_callback: FnBuilderSetDataCallback,
+    builder_set_error_callback: FnBuilderSetErrorCallback,
+    builder_open_stream: FnBuilderOpenStream,
+    stream_get_sample_rate: FnStreamGetI32,
+    stream_get_state: FnStreamGetI32,
+    stream_request_start: FnStreamAction,
+    stream_request_pause: FnStreamAction,
+    stream_request_stop: FnStreamAction,
+    stream_close: FnStreamAction,
+}
+
+unsafe impl Send for AAudioApi {}
+unsafe impl Sync for AAudioApi {}
+
+static API: OnceLock<Option<AAudioApi>> = OnceLock::new();
+
+unsafe fn load_symbol<T: Copy>(handle: *mut c_void, name: &[u8]) -> Option<T> {
+    let symbol = unsafe { dlsym(handle, name.as_ptr().cast::<c_char>()) };
+    if symbol.is_null() {
+        return None;
+    }
+    Some(unsafe { std::mem::transmute_copy::<*mut c_void, T>(&symbol) })
+}
+
+fn load_api() -> Option<AAudioApi> {
+    unsafe {
+        let handle = dlopen(c"libaaudio.so".as_ptr(), RTLD_NOW);
+        if handle.is_null() {
+            return None;
+        }
+        // Resolve every symbol we need; a partial table is treated as unavailable so we
+        // never call through a null entry point.
+        Some(AAudioApi {
+            create_stream_builder: load_symbol(handle, b"AAudio_createStreamBuilder\0")?,
+            builder_delete: load_symbol(handle, b"AAudioStreamBuilder_delete\0")?,
+            builder_set_direction: load_symbol(handle, b"AAudioStreamBuilder_setDirection\0")?,
+            builder_set_sharing_mode: load_symbol(
+                handle,
+                b"AAudioStreamBuilder_setSharingMode\0",
+            )?,
+            builder_set_sample_rate: load_symbol(handle, b"AAudioStreamBuilder_setSampleRate\0")?,
+            builder_set_channel_count: load_symbol(
+                handle,
+                b"AAudioStreamBuilder_setChannelCount\0",
+            )?,
+            builder_set_format: load_symbol(handle, b"AAudioStreamBuilder_setFormat\0")?,
+            builder_set_performance_mode: load_symbol(
+                handle,
+                b"AAudioStreamBuilder_setPerformanceMode\0",
+            )?,
+            builder_set_usage: load_symbol(handle, b"AAudioStreamBuilder_setUsage\0")?,
+            builder_set_content_type: load_symbol(
+                handle,
+                b"AAudioStreamBuilder_setContentType\0",
+            )?,
+            builder_set_data_callback: load_symbol(
+                handle,
+                b"AAudioStreamBuilder_setDataCallback\0",
+            )?,
+            builder_set_error_callback: load_symbol(
+                handle,
+                b"AAudioStreamBuilder_setErrorCallback\0",
+            )?,
+            builder_open_stream: load_symbol(handle, b"AAudioStreamBuilder_openStream\0")?,
+            stream_get_sample_rate: load_symbol(handle, b"AAudioStream_getSampleRate\0")?,
+            stream_get_state: load_symbol(handle, b"AAudioStream_getState\0")?,
+            stream_request_start: load_symbol(handle, b"AAudioStream_requestStart\0")?,
+            stream_request_pause: load_symbol(handle, b"AAudioStream_requestPause\0")?,
+            stream_request_stop: load_symbol(handle, b"AAudioStream_requestStop\0")?,
+            stream_close: load_symbol(handle, b"AAudioStream_close\0")?,
+        })
+    }
+}
+
+fn api() -> Option<&'static AAudioApi> {
+    API.get_or_init(load_api).as_ref()
+}
+
+/// Whether `libaaudio.so` is present on this device (Android 8.0 / API 26 and newer).
+pub fn is_available() -> bool {
+    api().is_some()
 }
 
 /// Shared callback context kept alive across AAudio stream reopenings so the bound
@@ -173,8 +268,13 @@ impl AAudioOutputStream {
         requested_sample_rate_hz: u32,
         ctx_ptr: *mut AAudioCallbackContext,
     ) -> Result<(*mut AAudioStream, u32), AudioSinkError> {
+        let api = api().ok_or_else(|| {
+            AudioSinkError::BackendFailure(
+                "libaaudio.so unavailable on this device (requires Android 8.0 / API 26+)".into(),
+            )
+        })?;
         let mut builder: *mut AAudioStreamBuilder = null_mut();
-        let rc = unsafe { AAudio_createStreamBuilder(&mut builder) };
+        let rc = unsafe { (api.create_stream_builder)(&mut builder) };
         if rc != AAUDIO_OK || builder.is_null() {
             return Err(AudioSinkError::BackendFailure(format!(
                 "AAudio_createStreamBuilder failed ({rc})"
@@ -183,31 +283,31 @@ impl AAudioOutputStream {
 
         let mut stream: *mut AAudioStream = null_mut();
         unsafe {
-            AAudioStreamBuilder_setDirection(builder, AAUDIO_DIRECTION_OUTPUT);
-            AAudioStreamBuilder_setSharingMode(builder, AAUDIO_SHARING_MODE_SHARED);
-            AAudioStreamBuilder_setChannelCount(builder, 2);
-            AAudioStreamBuilder_setFormat(builder, AAUDIO_FORMAT_PCM_FLOAT);
-            AAudioStreamBuilder_setPerformanceMode(builder, AAUDIO_PERFORMANCE_MODE_NONE);
-            AAudioStreamBuilder_setUsage(builder, AAUDIO_USAGE_MEDIA);
-            AAudioStreamBuilder_setContentType(builder, AAUDIO_CONTENT_TYPE_MUSIC);
+            (api.builder_set_direction)(builder, AAUDIO_DIRECTION_OUTPUT);
+            (api.builder_set_sharing_mode)(builder, AAUDIO_SHARING_MODE_SHARED);
+            (api.builder_set_channel_count)(builder, 2);
+            (api.builder_set_format)(builder, AAUDIO_FORMAT_PCM_FLOAT);
+            (api.builder_set_performance_mode)(builder, AAUDIO_PERFORMANCE_MODE_NONE);
+            (api.builder_set_usage)(builder, AAUDIO_USAGE_MEDIA);
+            (api.builder_set_content_type)(builder, AAUDIO_CONTENT_TYPE_MUSIC);
             if requested_sample_rate_hz > 0 {
-                AAudioStreamBuilder_setSampleRate(builder, requested_sample_rate_hz as i32);
+                (api.builder_set_sample_rate)(builder, requested_sample_rate_hz as i32);
             }
-            AAudioStreamBuilder_setDataCallback(
+            (api.builder_set_data_callback)(
                 builder,
                 aaudio_data_callback,
                 ctx_ptr as *mut c_void,
             );
-            AAudioStreamBuilder_setErrorCallback(
+            (api.builder_set_error_callback)(
                 builder,
                 aaudio_error_callback,
                 ctx_ptr as *mut c_void,
             );
         }
 
-        let open_rc = unsafe { AAudioStreamBuilder_openStream(builder, &mut stream) };
+        let open_rc = unsafe { (api.builder_open_stream)(builder, &mut stream) };
         unsafe {
-            AAudioStreamBuilder_delete(builder);
+            (api.builder_delete)(builder);
         }
 
         if open_rc != AAUDIO_OK || stream.is_null() {
@@ -216,17 +316,21 @@ impl AAudioOutputStream {
             )));
         }
 
-        let actual_sr = unsafe { AAudioStream_getSampleRate(stream) }.max(8_000) as u32;
+        let actual_sr = unsafe { (api.stream_get_sample_rate)(stream) }.max(8_000) as u32;
         Ok((stream, actual_sr))
     }
 
     fn close_current_stream(&mut self) {
         if !self.stream.is_null() {
+            let Some(api) = api() else {
+                self.stream = null_mut();
+                return;
+            };
             unsafe {
-                let _ = AAudioStream_requestStop(self.stream);
+                let _ = (api.stream_request_stop)(self.stream);
                 // `AAudioStream_close` blocks until data/error callbacks have fully exited,
                 // guaranteeing exclusive safety before reusing or dropping `ctx_ptr`.
-                let _ = AAudioStream_close(self.stream);
+                let _ = (api.stream_close)(self.stream);
             }
             self.stream = null_mut();
         }
@@ -236,7 +340,10 @@ impl AAudioOutputStream {
         if self.stream.is_null() {
             return AAUDIO_STREAM_STATE_CLOSED;
         }
-        unsafe { AAudioStream_getState(self.stream) }
+        match api() {
+            Some(api) => unsafe { (api.stream_get_state)(self.stream) },
+            None => AAUDIO_STREAM_STATE_CLOSED,
+        }
     }
 }
 
@@ -270,7 +377,12 @@ impl RealtimeOutputStream for AAudioOutputStream {
             let _ = self.recover_stream()?;
             return Ok(());
         }
-        let rc = unsafe { AAudioStream_requestStart(self.stream) };
+        let Some(api) = api() else {
+            return Err(AudioSinkError::BackendFailure(
+                "libaaudio.so unavailable on this device".into(),
+            ));
+        };
+        let rc = unsafe { (api.stream_request_start)(self.stream) };
         if rc != AAUDIO_OK {
             // Stream may have just disconnected right before requestStart -> reopen transparently!
             let _ = self.recover_stream()?;
@@ -290,7 +402,12 @@ impl RealtimeOutputStream for AAudioOutputStream {
         {
             return Ok(());
         }
-        let rc = unsafe { AAudioStream_requestPause(self.stream) };
+        let Some(api) = api() else {
+            return Err(AudioSinkError::BackendFailure(
+                "libaaudio.so unavailable on this device".into(),
+            ));
+        };
+        let rc = unsafe { (api.stream_request_pause)(self.stream) };
         if rc != AAUDIO_OK {
             return Err(AudioSinkError::BackendFailure(format!(
                 "AAudioStream_requestPause failed ({rc})"
@@ -303,7 +420,12 @@ impl RealtimeOutputStream for AAudioOutputStream {
         if self.stream.is_null() {
             return Ok(());
         }
-        let rc = unsafe { AAudioStream_requestStop(self.stream) };
+        let Some(api) = api() else {
+            return Err(AudioSinkError::BackendFailure(
+                "libaaudio.so unavailable on this device".into(),
+            ));
+        };
+        let rc = unsafe { (api.stream_request_stop)(self.stream) };
         if rc != AAUDIO_OK {
             return Err(AudioSinkError::BackendFailure(format!(
                 "AAudioStream_requestStop failed ({rc})"
@@ -328,7 +450,10 @@ impl RealtimeOutputStream for AAudioOutputStream {
                 | AAUDIO_STREAM_STATE_FLUSHED
                 | AAUDIO_STREAM_STATE_STOPPED
         ) {
-            let rc = unsafe { AAudioStream_requestStart(self.stream) };
+            let Some(api) = api() else {
+                return self.recover_stream();
+            };
+            let rc = unsafe { (api.stream_request_start)(self.stream) };
             if rc == AAUDIO_OK {
                 return Ok(self.actual_sample_rate_hz);
             }
@@ -345,7 +470,12 @@ impl RealtimeOutputStream for AAudioOutputStream {
             Ok((new_stream, actual_sr)) => {
                 self.stream = new_stream;
                 self.actual_sample_rate_hz = actual_sr;
-                let start_rc = unsafe { AAudioStream_requestStart(self.stream) };
+                let start_rc = match api() {
+                    Some(api) => unsafe { (api.stream_request_start)(self.stream) },
+                    None => return Err(AudioSinkError::BackendFailure(
+                        "libaaudio.so unavailable on this device".into(),
+                    )),
+                };
                 if start_rc != AAUDIO_OK {
                     unsafe {
                         (*self.ctx_ptr).disconnected.store(true, Ordering::Release);

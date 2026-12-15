@@ -722,7 +722,6 @@ class WindChimePlaybackService : Service() {
         builder
             .setSmallIcon(R.drawable.ic_notif_music)
             .setColor(SAKURA_ACCENT_COLOR)
-            .setColorized(true)
             .setCategory(Notification.CATEGORY_TRANSPORT)
             .setContentTitle(fp.title)
             .setContentText(fp.artist.ifBlank { fp.album })
@@ -738,6 +737,10 @@ class WindChimePlaybackService : Service() {
             .addAction(nextAction)
             .addAction(favAction)
             .setStyle(style)
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            builder.setColorized(true)
+        }
 
         if (cover != null) {
             builder.setLargeIcon(cover)

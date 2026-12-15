@@ -45,8 +45,9 @@ pub fn get_all_settings() -> Result<Vec<SettingEntryDto>, ApiError> {
 
 /// Persists advanced audio output backend fallback preference without exposing dual-kernel UX (D3/D11).
 pub fn set_audio_backend_preference(backend: AudioBackendPreferenceDto) -> Result<(), ApiError> {
-    runtime().set_backend_preference(backend)?;
-    let encoded = match backend {
+    let effective = crate::runtime::resolve_backend_preference(backend);
+    runtime().set_backend_preference(effective)?;
+    let encoded = match effective {
         AudioBackendPreferenceDto::Auto => "auto",
         AudioBackendPreferenceDto::AAudio => "aaudio",
         AudioBackendPreferenceDto::OpenSlEs => "opensles",
