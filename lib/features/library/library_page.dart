@@ -13,6 +13,7 @@ import 'package:windchime/app/theme/windchime_motion.dart';
 import 'package:windchime/app/widgets/ambient_cover_backdrop.dart';
 import 'package:windchime/app/widgets/feather_mask.dart';
 import 'package:windchime/app/widgets/glass_container.dart';
+import 'package:windchime/app/widgets/glass_scrollbar.dart';
 import 'package:windchime/app/widgets/marquee_text.dart';
 import 'package:windchime/app/widgets/tactile_glass_button.dart';
 import 'package:windchime/app/widgets/windchime_icons.dart';
@@ -70,6 +71,8 @@ class _WindChimeLibraryPageState extends ConsumerState<WindChimeLibraryPage>
   bool _choiceBarPressed = false;
   bool _fourDotPressed = false;
 
+  final ScrollController _contentScrollController = ScrollController();
+
   // Keeps backdrop mounted during 300ms ease blur fade-out when closing 4-dot morph menu
   bool _menuBackdropMounted = false;
   Timer? _menuBackdropTimer;
@@ -104,6 +107,7 @@ class _WindChimeLibraryPageState extends ConsumerState<WindChimeLibraryPage>
   @override
   void dispose() {
     _menuBackdropTimer?.cancel();
+    _contentScrollController.dispose();
     _cardSwapController.dispose();
     super.dispose();
   }
@@ -581,16 +585,25 @@ class _WindChimeLibraryPageState extends ConsumerState<WindChimeLibraryPage>
                                         l10n,
                                       ),
                                     Expanded(
-                                      child: Padding(
-                                        padding: const EdgeInsets.symmetric(
-                                          horizontal: 14,
-                                        ),
-                                        child: _buildMainContent(
-                                          tab: _visibleTab,
-                                          drill: renderedDrill,
-                                          glass: glass,
-                                          l10n: l10n,
-                                          bottomPad: 20,
+                                      child: WindChimeGlassScrollbar(
+                                        controller: _contentScrollController,
+                                        rightInset: 4.5,
+                                        topInset: 14,
+                                        bottomInset: 18,
+                                        thumbWidth: 6.5,
+                                        hitWidth: 16.5,
+                                        minThumbHeight: 44,
+                                        child: Padding(
+                                          padding: const EdgeInsets.symmetric(
+                                            horizontal: 14,
+                                          ),
+                                          child: _buildMainContent(
+                                            tab: _visibleTab,
+                                            drill: renderedDrill,
+                                            glass: glass,
+                                            l10n: l10n,
+                                            bottomPad: 20,
+                                          ),
                                         ),
                                       ),
                                     ),
@@ -1082,6 +1095,7 @@ class _WindChimeLibraryPageState extends ConsumerState<WindChimeLibraryPage>
         child: WindChimeFeatherMask(
           preset: WindChimeFeatherPreset.vertical25,
           child: CustomScrollView(
+            controller: _contentScrollController,
             physics: const BouncingScrollPhysics(
               parent: AlwaysScrollableScrollPhysics(),
             ),
@@ -1138,6 +1152,7 @@ class _WindChimeLibraryPageState extends ConsumerState<WindChimeLibraryPage>
       return WindChimeFeatherMask(
         preset: WindChimeFeatherPreset.vertical25,
         child: CustomScrollView(
+          controller: _contentScrollController,
           physics: const BouncingScrollPhysics(
             parent: AlwaysScrollableScrollPhysics(),
           ),
@@ -1179,6 +1194,7 @@ class _WindChimeLibraryPageState extends ConsumerState<WindChimeLibraryPage>
           key: PageStorageKey<String>(
             'tracks_${tab.key}_${drill?.groupId ?? "root"}',
           ),
+          controller: _contentScrollController,
           physics: const BouncingScrollPhysics(
             parent: AlwaysScrollableScrollPhysics(),
           ),

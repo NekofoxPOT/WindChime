@@ -709,10 +709,14 @@ class _PlayerProgressBarSlot extends ConsumerWidget {
   }
 }
 
-/// Unclipped 4-mode stack replicating `.play_method_button { left: 0 / -25vw }`
-/// where inactive icons fly cleanly off the left screen edge and the active icon
-/// springs back from the left with `300ms` jelly elastic overshoot!
-class _PlayModeFlyCarousel extends StatelessWidget {
+/// Play-mode icon fly-in/fly-out carousel replicating `.play_method_button`:
+///
+/// - Renders ONLY the single active icon at rest (and during 100% of page switches),
+///   making it mathematically impossible for the 4 mode icons to overlap or bleed
+///   across `PageView` transitions.
+/// - When the user cycles play mode, only the outgoing mode flies off the left edge
+///   (`0 -> -25vw`) while the incoming mode springs in (`-25vw -> 0`) with `300ms jelly`.
+class _PlayModeFlyCarousel extends StatefulWidget {
   const _PlayModeFlyCarousel({
     required this.activeMode,
     required this.size,
@@ -723,34 +727,107 @@ class _PlayModeFlyCarousel extends StatelessWidget {
   final double size;
   final Color color;
 
-  static const _entries = [
-    (PlayModeDto.singleLoop, WindChimeIconData.playSingleLoop),
-    (PlayModeDto.listLoop, WindChimeIconData.playLoop),
-    (PlayModeDto.sequential, WindChimeIconData.playOrder),
-    (PlayModeDto.shuffle, WindChimeIconData.playShuffle),
-  ];
+  @override
+  State<_PlayModeFlyCarousel> createState() => _PlayModeFlyCarouselState();
+}
+
+class _PlayModeFlyCarouselState extends State<_PlayModeFlyCarousel>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _controller;
+  late PlayModeDto _currentMode;
+  PlayModeDto? _exitingMode;
+
+  static WindChimeIconData _iconFor(PlayModeDto mode) {
+    return switch (mode) {
+      PlayModeDto.singleLoop => WindChimeIconData.playSingleLoop,
+      PlayModeDto.listLoop => WindChimeIconData.playLoop,
+      PlayModeDto.sequential => WindChimeIconData.playOrder,
+      PlayModeDto.shuffle => WindChimeIconData.playShuffle,
+    };
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _currentMode = widget.activeMode;
+    _controller = AnimationController(
+      vsync: this,
+      duration: WindChimeMotion.standard,
+      value: 1.0,
+    )..addStatusListener((status) {
+        if (status == AnimationStatus.completed &&
+            _exitingMode != null &&
+            mounted) {
+          setState(() => _exitingMode = null);
+        }
+      });
+  }
+
+  @override
+  void didUpdateWidget(covariant _PlayModeFlyCarousel oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.activeMode != _currentMode) {
+      _exitingMode = _currentMode;
+      _currentMode = widget.activeMode;
+      _controller.forward(from: 0.0);
+    }
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
+    if (_exitingMode == null) {
+      return SizedBox(
+        width: widget.size,
+        height: widget.size,
+        child: WindChimeIcon(
+          _iconFor(_currentMode),
+          size: widget.size,
+          color: widget.color,
+        ),
+      );
+    }
+
     final offscreenDx = -(MediaQuery.sizeOf(context).width * 0.25).clamp(
       72.0,
       140.0,
     );
     return SizedBox(
-      width: size,
-      height: size,
-      child: Stack(
-        clipBehavior: Clip.none,
-        children: [
-          for (final (mode, icon) in _entries)
-            AnimatedPositioned(
-              duration: WindChimeMotion.standard,
-              curve: WindChimeMotion.jelly,
-              left: activeMode == mode ? 0.0 : offscreenDx,
-              top: 0.0,
-              child: WindChimeIcon(icon, size: size, color: color),
-            ),
-        ],
+      width: widget.size,
+      height: widget.size,
+      child: AnimatedBuilder(
+        animation: _controller,
+        builder: (context, _) {
+          final t = WindChimeMotion.jelly.transform(_controller.value);
+          final exiting = _exitingMode;
+          return Stack(
+            clipBehavior: Clip.none,
+            children: [
+              if (exiting != null)
+                Transform.translate(
+                  offset: Offset(t * offscreenDx, 0.0),
+                  child: WindChimeIcon(
+                    _iconFor(exiting),
+                    size: widget.size,
+                    color: widget.color,
+                  ),
+                ),
+              Transform.translate(
+                offset: Offset((1.0 - t) * offscreenDx, 0.0),
+                child: WindChimeIcon(
+                  _iconFor(_currentMode),
+                  size: widget.size,
+                  color: widget.color,
+                ),
+              ),
+            ],
+          );
+        },
       ),
     );
   }

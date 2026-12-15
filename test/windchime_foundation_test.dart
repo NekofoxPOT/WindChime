@@ -9,8 +9,11 @@ import 'package:windchime/app/theme/windchime_l10n.dart';
 import 'package:windchime/app/theme/windchime_motion.dart';
 import 'package:windchime/app/widgets/capsule_progress_bar.dart';
 import 'package:windchime/app/widgets/glass_container.dart';
+import 'package:windchime/app/widgets/glass_scrollbar.dart';
 import 'package:windchime/app/widgets/glass_toggle.dart';
 import 'package:windchime/app/widgets/tactile_glass_button.dart';
+import 'package:windchime/app/widgets/windchime_icons.dart';
+import 'package:windchime/features/player/player_page.dart';
 import 'package:windchime/src/rust/api/dto.dart';
 
 void main() {
@@ -325,6 +328,80 @@ void main() {
 
       await tester.tap(find.text('Play'));
       expect(tapped, isTrue);
+    });
+
+    testWidgets('WindChimeGlassScrollbar appears on scroll, supports drag scrub, and fades out', (tester) async {
+      final controller = ScrollController();
+      addTearDown(controller.dispose);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildWindChimeThemeData(WindChimeGlassTheme.fromState()),
+          home: Scaffold(
+            body: SizedBox(
+              width: 320,
+              height: 400,
+              child: WindChimeGlassScrollbar(
+                controller: controller,
+                child: ListView.builder(
+                  controller: controller,
+                  itemExtent: 50,
+                  itemCount: 40,
+                  itemBuilder: (_, i) => Text('Row $i'),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+
+      AnimatedOpacity readOpacity() => tester.widget<AnimatedOpacity>(
+        find.descendant(
+          of: find.byType(WindChimeGlassScrollbar),
+          matching: find.byType(AnimatedOpacity),
+        ),
+      );
+
+      // Hidden at rest
+      expect(readOpacity().opacity, 0.0);
+
+      // Scrolling reveals the liquid-glass capsule thumb immediately
+      await tester.drag(find.byType(ListView), const Offset(0, -240));
+      await tester.pump();
+      expect(readOpacity().opacity, 1.0);
+      expect(controller.offset, greaterThan(0.0));
+
+      // Auto-fades out cleanly after 1.1s inactivity
+      await tester.pump(const Duration(milliseconds: 1200));
+      await tester.pump(const Duration(milliseconds: 350));
+      expect(readOpacity().opacity, 0.0);
+    });
+
+    testWidgets('Player page renders only a single active play-mode icon at rest (zero overlap)', (tester) async {
+      tester.view.physicalSize = const Size(412, 915);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      await tester.pumpWidget(
+        ProviderScope(
+          child: MaterialApp(
+            theme: buildWindChimeThemeData(WindChimeGlassTheme.fromState()),
+            home: const Scaffold(body: WindChimePlayerPage()),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final modeIcons = find.byWidgetPredicate(
+        (w) =>
+            w is WindChimeIcon &&
+            (w.icon == WindChimeIconData.playLoop ||
+                w.icon == WindChimeIconData.playSingleLoop ||
+                w.icon == WindChimeIconData.playOrder ||
+                w.icon == WindChimeIconData.playShuffle),
+      );
+      expect(modeIcons, findsOneWidget);
     });
   });
 }

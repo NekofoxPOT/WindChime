@@ -124,16 +124,18 @@ class _WindChimeMainShellPageState
               const _ShellAmbientBackdropLayer(),
 
               // Layer 2: 4-Screen Horizontal Space (blocks user swipe, allows jelly overshoot!)
+              // Each screen is strictly clipped (`page.css:24` `.page > * { overflow: hidden }`)
+              // so off-edge animations NEVER bleed into neighboring pages during transitions.
               PageView(
                 controller: _pageController,
                 physics: const NeverScrollableScrollPhysics(
                   parent: BouncingScrollPhysics(),
                 ),
                 children: const [
-                  WindChimeQueuePage(),
-                  WindChimePlayerPage(),
-                  WindChimeLibraryPage(),
-                  WindChimeSettingsPage(),
+                  ClipRect(child: WindChimeQueuePage()),
+                  ClipRect(child: WindChimePlayerPage()),
+                  ClipRect(child: WindChimeLibraryPage()),
+                  ClipRect(child: WindChimeSettingsPage()),
                 ],
               ),
 

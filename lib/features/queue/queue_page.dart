@@ -11,6 +11,7 @@ import 'package:windchime/app/theme/windchime_motion.dart';
 import 'package:windchime/app/widgets/ambient_cover_backdrop.dart';
 import 'package:windchime/app/widgets/feather_mask.dart';
 import 'package:windchime/app/widgets/glass_container.dart';
+import 'package:windchime/app/widgets/glass_scrollbar.dart';
 import 'package:windchime/app/widgets/marquee_text.dart';
 import 'package:windchime/app/widgets/tactile_glass_button.dart';
 import 'package:windchime/app/widgets/windchime_icons.dart';
@@ -160,96 +161,104 @@ class _WindChimeQueuePageState extends ConsumerState<WindChimeQueuePage> {
                       ),
                     ),
                   )
-                : WindChimeFeatherMask(
-                    preset: WindChimeFeatherPreset.vertical25,
-                    child: CustomScrollView(
-                      controller: _scrollController,
-                      physics: _reordering
-                          ? const NeverScrollableScrollPhysics()
-                          : const BouncingScrollPhysics(
-                              parent: AlwaysScrollableScrollPhysics(),
+                : WindChimeGlassScrollbar(
+                    controller: _scrollController,
+                    rightInset: ((sideMargin - 8.5) * 0.5).clamp(3.5, 8.0),
+                    topInset: 14,
+                    bottomInset: media.padding.bottom + 145,
+                    thumbWidth: 8.5,
+                    hitWidth: (sideMargin - 1.5).clamp(16.0, 24.0),
+                    minThumbHeight: 46,
+                    child: WindChimeFeatherMask(
+                      preset: WindChimeFeatherPreset.vertical25,
+                      child: CustomScrollView(
+                        controller: _scrollController,
+                        physics: _reordering
+                            ? const NeverScrollableScrollPhysics()
+                            : const BouncingScrollPhysics(
+                                parent: AlwaysScrollableScrollPhysics(),
+                              ),
+                        slivers: [
+                          SliverPadding(
+                            padding: EdgeInsets.only(
+                              top: 12,
+                              bottom: media.padding.bottom + 145,
                             ),
-                      slivers: [
-                        SliverPadding(
-                          padding: EdgeInsets.only(
-                            top: 12,
-                            bottom: media.padding.bottom + 145,
-                          ),
-                          sliver: SliverFixedExtentList(
-                            itemExtent: _rowExtent,
-                            delegate: SliverChildBuilderDelegate(
-                              (context, index) {
-                                final item = queue.itemAt(index);
-                                if (item == null) {
-                                  WidgetsBinding.instance.addPostFrameCallback((
-                                    _,
-                                  ) {
-                                    if (mounted) {
+                            sliver: SliverFixedExtentList(
+                              itemExtent: _rowExtent,
+                              delegate: SliverChildBuilderDelegate(
+                                (context, index) {
+                                  final item = queue.itemAt(index);
+                                  if (item == null) {
+                                    WidgetsBinding.instance
+                                        .addPostFrameCallback((_) {
+                                          if (mounted) {
+                                            ref
+                                                .read(queueProvider.notifier)
+                                                .ensureIndexLoaded(index);
+                                          }
+                                        });
+                                    return _QueuePlaceholderRow(
+                                      key: ValueKey<String>('q_slot_$index'),
+                                      horizontalPadding: sideMargin,
+                                      label: l10n.loadingQueueItem,
+                                    );
+                                  }
+                                  final isCurrent = queue.currentIndex == index;
+                                  return _QueueItemRow(
+                                    key: ValueKey<String>(
+                                      indexToKey[index] ?? 'q_idx_$index',
+                                    ),
+                                    horizontalPadding: sideMargin,
+                                    item: item,
+                                    artistLabel: l10n.localizeArtist(
+                                      item.artistDisplay,
+                                    ),
+                                    index: index,
+                                    totalCount: total,
+                                    isCurrent: isCurrent,
+                                    onReorderActiveChanged: (active) {
+                                      if (_reordering != active && mounted) {
+                                        setState(() => _reordering = active);
+                                      }
+                                    },
+                                    onTapPlay: () => unawaited(
+                                      rust_pb.playQueueIndex(index: index),
+                                    ),
+                                    onRemove: () => unawaited(
+                                      rust_pb.removeQueueItem(index: index),
+                                    ),
+                                    onSwapAdjacent: (fromIdx, targetIndex) {
                                       ref
                                           .read(queueProvider.notifier)
-                                          .ensureIndexLoaded(index);
-                                    }
-                                  });
-                                  return _QueuePlaceholderRow(
-                                    key: ValueKey<String>('q_slot_$index'),
-                                    horizontalPadding: sideMargin,
-                                    label: l10n.loadingQueueItem,
+                                          .reorderOptimistic(
+                                            fromIdx,
+                                            targetIndex,
+                                          );
+                                      unawaited(
+                                        rust_pb.reorderQueueItem(
+                                          fromIndex: fromIdx,
+                                          toIndex: targetIndex,
+                                        ),
+                                      );
+                                    },
                                   );
-                                }
-                                final isCurrent = queue.currentIndex == index;
-                                return _QueueItemRow(
-                                  key: ValueKey<String>(
-                                    indexToKey[index] ?? 'q_idx_$index',
-                                  ),
-                                  horizontalPadding: sideMargin,
-                                  item: item,
-                                  artistLabel: l10n.localizeArtist(
-                                    item.artistDisplay,
-                                  ),
-                                  index: index,
-                                  totalCount: total,
-                                  isCurrent: isCurrent,
-                                  onReorderActiveChanged: (active) {
-                                    if (_reordering != active && mounted) {
-                                      setState(() => _reordering = active);
-                                    }
-                                  },
-                                  onTapPlay: () => unawaited(
-                                    rust_pb.playQueueIndex(index: index),
-                                  ),
-                                  onRemove: () => unawaited(
-                                    rust_pb.removeQueueItem(index: index),
-                                  ),
-                                  onSwapAdjacent: (fromIdx, targetIndex) {
-                                    ref
-                                        .read(queueProvider.notifier)
-                                        .reorderOptimistic(
-                                          fromIdx,
-                                          targetIndex,
-                                        );
-                                    unawaited(
-                                      rust_pb.reorderQueueItem(
-                                        fromIndex: fromIdx,
-                                        toIndex: targetIndex,
-                                      ),
-                                    );
-                                  },
-                                );
-                              },
-                              childCount: total,
-                              // Critical Flutter Sliver invariant: enables O(1) Element reuse
-                              // across index swaps so active vertical drags NEVER break AND
-                              // `didUpdateWidget` fires true 250ms FLIP animations on both rows!
-                              findChildIndexCallback: (Key key) {
-                                if (key is ValueKey<String>) {
-                                  return keyToIndex[key.value];
-                                }
-                                return null;
-                              },
+                                },
+                                childCount: total,
+                                // Critical Flutter Sliver invariant: enables O(1) Element reuse
+                                // across index swaps so active vertical drags NEVER break AND
+                                // `didUpdateWidget` fires true 250ms FLIP animations on both rows!
+                                findChildIndexCallback: (Key key) {
+                                  if (key is ValueKey<String>) {
+                                    return keyToIndex[key.value];
+                                  }
+                                  return null;
+                                },
+                              ),
                             ),
                           ),
-                        ),
-                      ],
+                        ],
+                      ),
                     ),
                   ),
           ),
