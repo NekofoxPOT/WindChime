@@ -52,6 +52,7 @@ struct DbHandle {
 /// larger queues (1k / 10k / 1M+ tracks) stay ultra-lightweight in Rust (`Vec<i64>`) and
 /// stream arbitrary slices on-demand via `query_queue_page` with zero truncation!
 const INLINE_QUEUE_SNAPSHOT_LIMIT: usize = 500;
+pub(crate) const SETTING_KEY_SLEEP_STOP_AFTER_CURRENT: &str = "sleep.stop_after_current";
 
 struct QueueState {
     track_ids: Vec<i64>,
@@ -71,6 +72,7 @@ pub(crate) struct EngineRuntime {
     position: Mutex<PositionEvent>,
     queue: Mutex<QueueState>,
     sleep_timer: Mutex<SleepTimerEvent>,
+    sleep_stop_after_current_pref: AtomicBool,
     sleep_waiting_track_end: AtomicBool,
     pending_resume_position_ms: AtomicU64,
     queue_dirty: AtomicBool,
@@ -125,6 +127,7 @@ impl EngineRuntime {
                 remaining_sec: 0,
                 stop_after_current: false,
             }),
+            sleep_stop_after_current_pref: AtomicBool::new(false),
             sleep_waiting_track_end: AtomicBool::new(false),
             pending_resume_position_ms: AtomicU64::new(0),
             queue_dirty: AtomicBool::new(false),
@@ -140,6 +143,16 @@ impl EngineRuntime {
         }
     }
 
+    fn ensure_ticker_started(&self) {
+        if !self.ticker_started.swap(true, Ordering::AcqRel) {
+            let _ = std::thread::Builder::new()
+                .name("windchime-ticker".to_string())
+                .spawn(|| {
+                    run_ticker_loop();
+                });
+        }
+    }
+
     fn ensure_audio_engine(&'static self) -> &'static AudioEngine {
         let engine = self.audio_engine.get_or_init(|| {
             let preferred = self
@@ -152,13 +165,7 @@ impl EngineRuntime {
             })
         });
 
-        if !self.ticker_started.swap(true, Ordering::AcqRel) {
-            let _ = std::thread::Builder::new()
-                .name("windchime-ticker".to_string())
-                .spawn(|| {
-                    run_ticker_loop();
-                });
-        }
+        self.ensure_ticker_started();
 
         engine
     }
@@ -185,9 +192,20 @@ impl EngineRuntime {
                 gapless_transitioned,
                 ..
             } => {
-                // If sleep timer expired with `stop_after_current`, halt cleanly here
+                // If sleep timer expired with `stop_after_current`, halt cleanly here after the
+                // final song finishes draining (overrides SingleLoop / ListLoop / Shuffle).
                 if self.sleep_waiting_track_end.swap(false, Ordering::AcqRel) {
-                    let _ = self.pause();
+                    if let Some(engine) = self.audio_engine.get() {
+                        engine.stop();
+                    }
+                    self.pending_resume_position_ms.store(0, Ordering::Release);
+                    if let Ok(mut pos) = self.position.lock() {
+                        pos.generation_id = self.current_generation();
+                        pos.position_ms = 0;
+                        self.emit_position(*pos);
+                    }
+                    let _ = self.set_playback_status(PlaybackStatusDto::Ended);
+                    self.persist_playback_snapshot(false);
                     let _ = self.cancel_sleep_timer();
                     self.emit_toast(ToastCodeDto::SleepTimerPaused, None);
                     return;
@@ -290,6 +308,16 @@ impl EngineRuntime {
         }
         if let Some(engine) = self.audio_engine.get() {
             engine.switch_backend(map_pref_to_backend_kind(parsed_backend));
+        }
+
+        let saved_stop_after_current = library::get_kv(&conn, SETTING_KEY_SLEEP_STOP_AFTER_CURRENT)
+            .map_err(|e| ApiError::storage(e.to_string()))?
+            .as_deref()
+            .is_some_and(|v| v == "true" || v == "1");
+        self.sleep_stop_after_current_pref
+            .store(saved_stop_after_current, Ordering::Release);
+        if let Ok(mut timer) = self.sleep_timer.lock() {
+            timer.stop_after_current = saved_stop_after_current;
         }
 
         let mut guard = self
@@ -478,6 +506,8 @@ impl EngineRuntime {
         if let Some(engine) = self.audio_engine.get() {
             engine.stop();
         }
+        self.sleep_stop_after_current_pref
+            .store(false, Ordering::Release);
         let _ = self.cancel_sleep_timer();
         if let Ok(mut b) = self.breaker.lock() {
             b.record_success();
@@ -971,6 +1001,7 @@ impl EngineRuntime {
     }
 
     pub(crate) fn stop(&'static self) -> Result<(), ApiError> {
+        self.cancel_waiting_sleep_timer_on_track_switch();
         if let Some(engine) = self.audio_engine.get() {
             engine.stop();
         }
@@ -1106,6 +1137,7 @@ impl EngineRuntime {
             )));
         }
 
+        self.cancel_waiting_sleep_timer_on_track_switch();
         let gen_id = self.bump_generation();
         let selected_idx = if track_ids.is_empty() {
             None
@@ -1194,6 +1226,7 @@ impl EngineRuntime {
     }
 
     pub(crate) fn play_queue_index(&'static self, index: u32) -> Result<u64, ApiError> {
+        self.cancel_waiting_sleep_timer_on_track_switch();
         let gen_id = self.bump_generation();
         {
             let mut q = self
@@ -1215,6 +1248,9 @@ impl EngineRuntime {
     }
 
     pub(crate) fn navigate_next(&'static self, manual: bool) -> Result<u64, ApiError> {
+        if manual {
+            self.cancel_waiting_sleep_timer_on_track_switch();
+        }
         let gen_id = self.bump_generation();
         let outcome = {
             let mut q = self
@@ -1243,6 +1279,7 @@ impl EngineRuntime {
     }
 
     pub(crate) fn navigate_prev(&'static self) -> Result<u64, ApiError> {
+        self.cancel_waiting_sleep_timer_on_track_switch();
         let gen_id = self.bump_generation();
         let outcome = {
             let mut q = self
@@ -1449,6 +1486,16 @@ impl EngineRuntime {
         let Some(engine) = self.audio_engine.get() else {
             return;
         };
+        let suppress_gapless = self.sleep_waiting_track_end.load(Ordering::Acquire)
+            || self
+                .sleep_timer
+                .lock()
+                .ok()
+                .is_some_and(|t| t.active && t.stop_after_current && t.remaining_sec <= 5);
+        if suppress_gapless {
+            engine.preload_next(None, 0);
+            return;
+        }
         let next_tid = self.queue.lock().ok().and_then(|q| {
             let next_idx = q.navigator.peek_auto_next()?;
             q.track_ids.get(next_idx).copied()
@@ -1488,6 +1535,7 @@ impl EngineRuntime {
         // Removing the currently playing track immediately auto-plays the next track (or new tail
         // if last item was removed); removing the final track in the queue stops & clears NowPlaying.
         if was_current {
+            self.cancel_waiting_sleep_timer_on_track_switch();
             if let Some(next_idx) = next_index {
                 self.load_queue_index_into_engine(next_idx, gen_id)?;
             } else {
@@ -1555,8 +1603,54 @@ impl EngineRuntime {
         Ok(())
     }
 
+    /// Rule: Once the sleep timer countdown has reached 0 and we are waiting for the
+    /// current final track to finish (`sleep_waiting_track_end == true`), manually
+    /// switching tracks or stopping playback cancels the expired sleep timer.
+    fn cancel_waiting_sleep_timer_on_track_switch(&'static self) {
+        if self.sleep_waiting_track_end.load(Ordering::Acquire) {
+            let _ = self.cancel_sleep_timer();
+        }
+    }
+
+    /// Updates the persisted "stop after current track" preference and applies it live
+    /// to any currently active sleep timer (including immediate pause if already waiting
+    /// for the final song to finish when switched OFF).
+    pub(crate) fn set_sleep_stop_after_current_pref(
+        &'static self,
+        enabled: bool,
+    ) -> Result<(), ApiError> {
+        self.sleep_stop_after_current_pref
+            .store(enabled, Ordering::Release);
+        let (event, pause_now, refresh_preload) = {
+            let mut timer = self
+                .sleep_timer
+                .lock()
+                .map_err(|_| ApiError::internal("sleep_timer mutex poisoned"))?;
+            timer.stop_after_current = enabled;
+            if !enabled
+                && ((timer.active && timer.remaining_sec == 0)
+                    || self.sleep_waiting_track_end.load(Ordering::Acquire))
+            {
+                timer.active = false;
+                timer.remaining_sec = 0;
+                self.sleep_waiting_track_end.store(false, Ordering::Release);
+                (*timer, true, false)
+            } else {
+                (*timer, false, timer.active)
+            }
+        };
+        self.emit_sleep_timer(event);
+        if pause_now {
+            let _ = self.pause();
+            self.emit_toast(ToastCodeDto::SleepTimerPaused, None);
+        } else if refresh_preload {
+            self.schedule_gapless_preload();
+        }
+        Ok(())
+    }
+
     pub(crate) fn set_sleep_timer(
-        &self,
+        &'static self,
         duration_sec: u32,
         stop_after_current: bool,
     ) -> Result<(), ApiError> {
@@ -1565,6 +1659,19 @@ impl EngineRuntime {
                 "sleep timer duration_sec must be greater than 0",
             ));
         }
+        self.ensure_ticker_started();
+        self.sleep_stop_after_current_pref
+            .store(stop_after_current, Ordering::Release);
+        let encoded_pref = if stop_after_current { "true" } else { "false" };
+        let _ = self.with_db(|conn| {
+            library::set_kv(
+                conn,
+                SETTING_KEY_SLEEP_STOP_AFTER_CURRENT,
+                encoded_pref,
+                now_unix_ms(),
+            )
+            .map_err(|e| ApiError::storage(e.to_string()))
+        });
         self.sleep_waiting_track_end.store(false, Ordering::Release);
         let event = {
             let mut timer = self
@@ -1577,11 +1684,13 @@ impl EngineRuntime {
             *timer
         };
         self.emit_sleep_timer(event);
+        self.schedule_gapless_preload();
         Ok(())
     }
 
-    pub(crate) fn cancel_sleep_timer(&self) -> Result<(), ApiError> {
+    pub(crate) fn cancel_sleep_timer(&'static self) -> Result<(), ApiError> {
         self.sleep_waiting_track_end.store(false, Ordering::Release);
+        let persisted_pref = self.sleep_stop_after_current_pref.load(Ordering::Acquire);
         let event = {
             let mut timer = self
                 .sleep_timer
@@ -1589,10 +1698,11 @@ impl EngineRuntime {
                 .map_err(|_| ApiError::internal("sleep_timer mutex poisoned"))?;
             timer.active = false;
             timer.remaining_sec = 0;
-            timer.stop_after_current = false;
+            timer.stop_after_current = persisted_pref;
             *timer
         };
         self.emit_sleep_timer(event);
+        self.schedule_gapless_preload();
         Ok(())
     }
 
@@ -1699,32 +1809,62 @@ fn run_ticker_loop() {
         // 2. Sleep timer: 1Hz tick (every 5 × 200ms), ONLY when active
         sub_tick = (sub_tick + 1) % 5;
         if sub_tick == 0 {
+            enum SleepTickAction {
+                Emit(SleepTimerEvent),
+                EnterWaitTrackEnd(SleepTimerEvent),
+                PauseNow(SleepTimerEvent),
+            }
+
+            let is_playing_now = rt.playback.lock().ok().is_some_and(|p| {
+                matches!(
+                    p.status,
+                    PlaybackStatusDto::Playing | PlaybackStatusDto::Buffering
+                )
+            }) && rt.has_loaded_track();
+
             let action = rt.sleep_timer.lock().ok().and_then(|mut timer| {
-                if !timer.active {
+                if !timer.active || timer.remaining_sec == 0 {
+                    // Inactive OR already waiting for the final song to finish (never spam 1Hz).
                     return None;
                 }
                 if timer.remaining_sec > 1 {
                     timer.remaining_sec -= 1;
-                    Some((*timer, false, false))
+                    Some(SleepTickAction::Emit(*timer))
                 } else {
                     timer.remaining_sec = 0;
-                    if timer.stop_after_current {
-                        Some((*timer, false, true))
+                    if timer.stop_after_current && is_playing_now {
+                        Some(SleepTickAction::EnterWaitTrackEnd(*timer))
                     } else {
                         timer.active = false;
-                        Some((*timer, true, false))
+                        Some(SleepTickAction::PauseNow(*timer))
                     }
                 }
             });
 
-            if let Some((event, pause_now, wait_end)) = action {
-                rt.emit_sleep_timer(event);
-                if pause_now {
+            match action {
+                Some(SleepTickAction::Emit(event)) => {
+                    rt.emit_sleep_timer(event);
+                    if event.stop_after_current && event.remaining_sec <= 5 {
+                        if let Some(engine) = rt.audio_engine.get() {
+                            engine.preload_next(None, 0);
+                        }
+                    }
+                }
+                Some(SleepTickAction::EnterWaitTrackEnd(event)) => {
+                    rt.sleep_waiting_track_end.store(true, Ordering::Release);
+                    if let Some(engine) = rt.audio_engine.get() {
+                        engine.preload_next(None, 0);
+                    }
+                    rt.emit_sleep_timer(event);
+                    rt.emit_toast(ToastCodeDto::SleepTimerStopAfterCurrent, None);
+                }
+                Some(SleepTickAction::PauseNow(event)) => {
+                    rt.sleep_waiting_track_end.store(false, Ordering::Release);
+                    rt.emit_sleep_timer(event);
                     let _ = rt.pause();
                     rt.emit_toast(ToastCodeDto::SleepTimerPaused, None);
-                } else if wait_end {
-                    rt.sleep_waiting_track_end.store(true, Ordering::Release);
                 }
+                None => {}
             }
         }
 
@@ -2055,8 +2195,106 @@ mod tests {
             runtime().playback.lock().unwrap().status,
             PlaybackStatusDto::Stopped
         );
+        // Sleep timer persistence, live toggle & post-expiry state machine rules:
         playback::set_sleep_timer(600, true).expect("set sleep timer");
+        assert_eq!(
+            settings::get_setting(SETTING_KEY_SLEEP_STOP_AFTER_CURRENT.to_string())
+                .expect("persisted stop_after_current"),
+            Some("true".to_string())
+        );
+        // Cancelling the timer MUST preserve persisted `stop_after_current` preference!
         playback::cancel_sleep_timer().expect("cancel sleep timer");
+        {
+            let st = runtime().sleep_timer.lock().unwrap();
+            assert!(!st.active);
+            assert!(st.stop_after_current);
+        }
+
+        // Live toggle via `set_setting` updates an active timer without restarting it
+        playback::set_queue_and_play(vec![100, 200, 300], 0).expect("queue for sleep tests");
+        playback::set_sleep_timer(600, false).expect("start sleep timer with false");
+        settings::set_setting(
+            SETTING_KEY_SLEEP_STOP_AFTER_CURRENT.to_string(),
+            "true".to_string(),
+        )
+        .expect("live toggle stop_after_current ON");
+        {
+            let st = runtime().sleep_timer.lock().unwrap();
+            assert!(st.active);
+            assert!(st.stop_after_current);
+        }
+
+        // While counting down (`remaining_sec > 0`), manual track switch keeps timer active!
+        playback::next_track().expect("manual next while counting down");
+        assert!(runtime().sleep_timer.lock().unwrap().active);
+
+        // Once countdown expires (`remaining_sec == 0`) into `sleep_waiting_track_end`,
+        // manual track switch MUST cancel the sleep timer!
+        {
+            let mut st = runtime().sleep_timer.lock().unwrap();
+            st.remaining_sec = 0;
+        }
+        runtime()
+            .sleep_waiting_track_end
+            .store(true, Ordering::Release);
+        playback::next_track().expect("manual next while waiting for final track end");
+        assert!(
+            !runtime().sleep_timer.lock().unwrap().active,
+            "manual track switch after countdown expiry MUST cancel sleep timer"
+        );
+        assert!(!runtime().sleep_waiting_track_end.load(Ordering::Acquire));
+        assert!(
+            runtime().sleep_timer.lock().unwrap().stop_after_current,
+            "persisted stop_after_current preference MUST survive manual cancel"
+        );
+
+        // Natural TrackEnded while waiting for final track end stops playback cleanly (`Ended`)
+        // and deactivates timer while preserving `stop_after_current` preference!
+        playback::set_sleep_timer(600, true).expect("re-arm sleep timer");
+        {
+            let mut st = runtime().sleep_timer.lock().unwrap();
+            st.remaining_sec = 0;
+        }
+        runtime()
+            .sleep_waiting_track_end
+            .store(true, Ordering::Release);
+        runtime().handle_audio_engine_event(AudioEngineEvent::TrackEnded {
+            generation_id: runtime().current_generation(),
+            gapless_transitioned: false,
+        });
+        assert_eq!(
+            runtime().playback.lock().unwrap().status,
+            PlaybackStatusDto::Ended
+        );
+        assert!(!runtime().sleep_timer.lock().unwrap().active);
+        assert!(runtime().sleep_timer.lock().unwrap().stop_after_current);
+
+        // Turning OFF `stop_after_current` while already waiting for final track end pauses immediately!
+        playback::set_queue_and_play(vec![100, 200], 0).expect("queue for toggle-off expiry");
+        playback::set_sleep_timer(600, true).expect("arm timer for toggle-off");
+        {
+            let mut st = runtime().sleep_timer.lock().unwrap();
+            st.remaining_sec = 0;
+        }
+        runtime()
+            .sleep_waiting_track_end
+            .store(true, Ordering::Release);
+        settings::set_setting(
+            SETTING_KEY_SLEEP_STOP_AFTER_CURRENT.to_string(),
+            "false".to_string(),
+        )
+        .expect("toggle stop_after_current OFF while waiting");
+        assert_eq!(
+            runtime().playback.lock().unwrap().status,
+            PlaybackStatusDto::Paused
+        );
+        assert!(!runtime().sleep_timer.lock().unwrap().active);
+        // Re-enable to verify persistence across cold-restart init_engine below
+        settings::set_setting(
+            SETTING_KEY_SLEEP_STOP_AFTER_CURRENT.to_string(),
+            "true".to_string(),
+        )
+        .expect("persist stop_after_current=true before cold restart");
 
         // Verify cold-start snapshot persistence & restore (real DB tracks + prev/next preview)
         let (t1, t2, t3) = runtime()
@@ -2134,6 +2372,10 @@ mod tests {
             assert_eq!(np.next_track.as_ref().map(|t| t.track_id), Some(t3));
         }
         assert_eq!(runtime().position.lock().unwrap().position_ms, 88_000);
+        assert!(
+            runtime().sleep_timer.lock().unwrap().stop_after_current,
+            "persisted sleep.stop_after_current MUST survive cold restart"
+        );
 
         // Verify reset_app_data wipes roots, settings, tracks, queue & cover cache cleanly
         std::fs::write(cache_dir.join("dummy.webp"), b"test").expect("write dummy cover");
@@ -2146,6 +2388,7 @@ mod tests {
             None
         );
         assert!(runtime().queue.lock().unwrap().track_ids.is_empty());
+        assert!(!runtime().sleep_timer.lock().unwrap().stop_after_current);
         assert!(!cache_dir.join("dummy.webp").exists());
 
         let _ = std::fs::remove_dir_all(&dir);

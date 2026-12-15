@@ -83,8 +83,9 @@ class WindChimeAmbientBackdrop extends StatelessWidget {
     final path = coverPath;
     final hasFile = path != null && path.isNotEmpty;
     // When blur > 10, decode at 160px (9x fewer pixels, visually identical under heavy blur);
-    // when sharp (<= 10), decode crisp 480px. Zero synchronous File.existsSync() on UI thread!
-    final int decodeWidth = sigma > 10.0 ? 160 : 480;
+    // when sharp (<= 10), decode crisp 720px matching our native medium WebP cache.
+    // Zero synchronous File.existsSync() on UI thread!
+    final int decodeWidth = sigma > 10.0 ? 160 : 720;
 
     Widget defaultBackdrop() => Image.asset(
       kWindChimeDefaultCdAsset,
@@ -99,7 +100,7 @@ class WindChimeAmbientBackdrop extends StatelessWidget {
     final Widget artwork = hasFile
         ? Image.file(
             File(path),
-            key: ValueKey<String>('${path}_$decodeWidth'),
+            key: ValueKey<String>(path),
             fit: BoxFit.cover,
             width: double.infinity,
             height: double.infinity,
@@ -116,15 +117,17 @@ class WindChimeAmbientBackdrop extends StatelessWidget {
       child: artwork,
     );
 
-    if (sigma > 0.2) {
+    // Use `TileMode.clamp` instead of artificial `Transform.scale(1.12)` so blurred edges
+    // extend cleanly with zero dark vignette AND sliding blur down to 0 never jumps scale!
+    if (sigma > 0.05) {
       final effectiveSigma = sigma * 0.85;
       layer = ImageFiltered(
         imageFilter: ImageFilter.blur(
           sigmaX: effectiveSigma,
           sigmaY: effectiveSigma,
-          tileMode: TileMode.mirror,
+          tileMode: TileMode.clamp,
         ),
-        child: Transform.scale(scale: 1.12, child: layer),
+        child: layer,
       );
     }
 

@@ -206,6 +206,7 @@ class _WindChimeQueuePageState extends ConsumerState<WindChimeQueuePage>
                     minThumbHeight: 50,
                     child: WindChimeFeatherMask(
                       preset: WindChimeFeatherPreset.vertical25,
+                      enabled: !glass.useSecondaryBackdropBlur,
                       child: CustomScrollView(
                         controller: _scrollController,
                         physics: _reordering

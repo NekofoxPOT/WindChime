@@ -8,7 +8,9 @@ import 'package:windchime/app/theme/windchime_copywriting.dart';
 import 'package:windchime/app/theme/windchime_glass_theme.dart';
 import 'package:windchime/app/theme/windchime_l10n.dart';
 import 'package:windchime/app/theme/windchime_motion.dart';
+import 'package:windchime/app/widgets/ambient_cover_backdrop.dart';
 import 'package:windchime/app/widgets/capsule_progress_bar.dart';
+import 'package:windchime/app/widgets/feather_mask.dart';
 import 'package:windchime/app/widgets/glass_container.dart';
 import 'package:windchime/app/widgets/glass_scrollbar.dart';
 import 'package:windchime/app/widgets/glass_toggle.dart';
@@ -16,6 +18,8 @@ import 'package:windchime/app/widgets/marquee_text.dart';
 import 'package:windchime/app/widgets/tactile_glass_button.dart';
 import 'package:windchime/app/widgets/windchime_icons.dart';
 import 'package:windchime/features/player/player_page.dart';
+import 'package:windchime/features/player/sleep_timer_modal.dart';
+import 'package:windchime/features/settings/settings_page.dart';
 import 'package:windchime/src/rust/api/dto.dart';
 
 void main() {
@@ -492,5 +496,154 @@ void main() {
       expect(offsetMin.span, 14);
       expect(offsetMin.ratio, closeTo(0.5, 0.001));
     });
+
+    testWidgets(
+      'Sleep timer modal renders 6 quick presets above swapped Cancel/Start buttons and persists stopAfterCurrent',
+      (tester) async {
+        tester.view.physicalSize = const Size(412, 915);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.reset);
+
+        final container = ProviderContainer();
+        addTearDown(container.dispose);
+
+        await tester.pumpWidget(
+          UncontrolledProviderScope(
+            container: container,
+            child: MaterialApp(
+              theme: buildWindChimeThemeData(WindChimeGlassTheme.fromState()),
+              home: const Scaffold(
+                body: Stack(children: [WindChimeSleepTimerModal()]),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        // All 6 quick presets render above the Cancel / Start action buttons
+        const presets = ['10min', '30min', '60min', '120min', '180min', '360min'];
+        final cancelFinder = find.text('取消');
+        final startFinder = find.text('开始计时');
+        expect(cancelFinder, findsOneWidget);
+        expect(startFinder, findsOneWidget);
+
+        // Cancel is on the LEFT, Start Timer is on the RIGHT
+        final cancelPos = tester.getTopLeft(cancelFinder);
+        final startPos = tester.getTopLeft(startFinder);
+        expect(cancelPos.dx, lessThan(startPos.dx));
+
+        for (final label in presets) {
+          final presetFinder = find.text(label);
+          expect(presetFinder, findsOneWidget);
+          expect(
+            tester.getBottomLeft(presetFinder).dy,
+            lessThan(cancelPos.dy),
+          );
+        }
+
+        // Tapping `120min` animates wheels cleanly without throwing and activates `120min`
+        await tester.tap(find.text('120min'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('360min'));
+        await tester.pumpAndSettle();
+
+        // Toggling stop-after-current persists cleanly into uiPrefsProvider
+        expect(container.read(uiPrefsProvider).sleepStopAfterCurrent, isFalse);
+        await tester.tap(find.byType(WindChimeGlassToggle));
+        await tester.pumpAndSettle();
+        expect(container.read(uiPrefsProvider).sleepStopAfterCurrent, isTrue);
+
+        // Settings accent color subtitle matches exact requested Chinese copy
+        const zhL10n = WindChimeL10n(WindChimeLanguage.zh);
+        expect(zhL10n.accentColorSubtitle, '修改ui的主题高亮颜色');
+
+        // Hydrating `sleep.stop_after_current` restores persisted toggle cleanly
+        final hydratedContainer = ProviderContainer();
+        addTearDown(hydratedContainer.dispose);
+        hydratedContainer.read(uiPrefsProvider.notifier).hydrateFromSettings(
+          const [
+            SettingEntryDto(key: 'sleep.stop_after_current', value: 'true'),
+          ],
+        );
+        expect(
+          hydratedContainer.read(uiPrefsProvider).sleepStopAfterCurrent,
+          isTrue,
+        );
+      },
+    );
+
+    testWidgets(
+      'Ambient backdrop keeps constant 1.0x scale at blur=0 and blur>0 (zero scale pop)',
+      (tester) async {
+        Widget buildBackdrop(double blur) {
+          return MaterialApp(
+            home: Scaffold(
+              body: Stack(
+                children: [
+                  WindChimeAmbientBackdrop(
+                    coverPath: null,
+                    blurIntensity: blur,
+                    accentColor: kWindChimeSakuraPink,
+                  ),
+                ],
+              ),
+            ),
+          );
+        }
+
+        final backdropTransform = find.descendant(
+          of: find.byType(WindChimeAmbientBackdrop),
+          matching: find.byType(Transform),
+        );
+
+        await tester.pumpWidget(buildBackdrop(25.0));
+        expect(find.byType(ImageFiltered), findsOneWidget);
+        expect(backdropTransform, findsNothing);
+
+        await tester.pumpWidget(buildBackdrop(0.0));
+        expect(find.byType(ImageFiltered), findsNothing);
+        expect(backdropTransform, findsNothing);
+      },
+    );
+
+    testWidgets(
+      'Settings Level-1 bypasses ShaderMask when secondary backdrop blur is active (blur <= 10)',
+      (tester) async {
+        tester.view.physicalSize = const Size(412, 915);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.reset);
+
+        Widget buildSettings(double blur) {
+          final glass = WindChimeGlassTheme.fromState(
+            isLightCover: true,
+            blurIntensity: blur,
+          );
+          return ProviderScope(
+            child: MaterialApp(
+              theme: buildWindChimeThemeData(glass),
+              home: const Scaffold(body: WindChimeSettingsPage()),
+            ),
+          );
+        }
+
+        // High blur (> 10): vertical feather ShaderMask is active on Level-1 list
+        await tester.pumpWidget(buildSettings(50.0));
+        await tester.pumpAndSettle();
+        final maskHigh = tester.widget<WindChimeFeatherMask>(
+          find.byType(WindChimeFeatherMask).first,
+        );
+        expect(maskHigh.enabled, isTrue);
+
+        // Low blur (<= 10): ShaderMask MUST be bypassed so Level-1 BackdropFilters sample the cover!
+        await tester.pumpWidget(buildSettings(0.0));
+        await tester.pumpAndSettle();
+        final maskLow = tester.widget<WindChimeFeatherMask>(
+          find.byType(WindChimeFeatherMask).first,
+        );
+        expect(maskLow.enabled, isFalse);
+        expect(find.byType(ShaderMask), findsNothing);
+        expect(find.byType(BackdropFilter), findsWidgets);
+      },
+    );
   });
 }

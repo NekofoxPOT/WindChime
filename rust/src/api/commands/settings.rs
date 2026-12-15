@@ -25,6 +25,10 @@ pub fn set_setting(key: String, value: String) -> Result<(), ApiError> {
         library::set_kv(conn, trimmed_key, &value, now_unix_ms())
             .map_err(|e| ApiError::storage(e.to_string()))
     })?;
+    if trimmed_key == crate::runtime::SETTING_KEY_SLEEP_STOP_AFTER_CURRENT {
+        let enabled = value.trim() == "true" || value.trim() == "1";
+        runtime().set_sleep_stop_after_current_pref(enabled)?;
+    }
     runtime().emit_library_updated(vec![LibraryScopeDto::Settings]);
     Ok(())
 }

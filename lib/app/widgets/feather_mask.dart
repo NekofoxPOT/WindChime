@@ -19,18 +19,25 @@ enum WindChimeFeatherPreset {
 }
 
 /// Applies soft optical edge feathering so scrollable text/lists never hard-clip.
+///
+/// Set [enabled] to `false` when descendants host live `BackdropFilter`s (e.g. secondary
+/// frosted glass at `blur <= 10`) because `ShaderMask` introduces an offscreen `saveLayer`
+/// that would isolate descendant `BackdropFilter`s from sampling the underlying backdrop.
 class WindChimeFeatherMask extends StatelessWidget {
   const WindChimeFeatherMask({
     super.key,
     required this.preset,
     required this.child,
+    this.enabled = true,
   });
 
   final WindChimeFeatherPreset preset;
   final Widget child;
+  final bool enabled;
 
   @override
   Widget build(BuildContext context) {
+    if (!enabled) return child;
     return ShaderMask(
       blendMode: BlendMode.dstIn,
       shaderCallback: (bounds) {

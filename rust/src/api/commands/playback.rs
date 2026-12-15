@@ -1,8 +1,6 @@
 //! Playback control, queue mutation, and sleep timer FFI commands.
 
-use crate::api::dto::{
-    ApiError, PlayModeDto, PlaybackStatusDto, QueuePageDto, ToastCodeDto, TrackFilterDto,
-};
+use crate::api::dto::{ApiError, PlayModeDto, PlaybackStatusDto, QueuePageDto, TrackFilterDto};
 use crate::runtime::runtime;
 
 pub fn play() -> Result<(), ApiError> {
@@ -71,11 +69,7 @@ pub fn reorder_queue_item(from_index: u32, to_index: u32) -> Result<(), ApiError
 }
 
 pub fn set_sleep_timer(duration_sec: u32, stop_after_current: bool) -> Result<(), ApiError> {
-    runtime().set_sleep_timer(duration_sec, stop_after_current)?;
-    if stop_after_current {
-        runtime().emit_toast(ToastCodeDto::SleepTimerStopAfterCurrent, None);
-    }
-    Ok(())
+    runtime().set_sleep_timer(duration_sec, stop_after_current)
 }
 
 pub fn cancel_sleep_timer() -> Result<(), ApiError> {

@@ -388,6 +388,7 @@ class UiPrefsState {
     this.audioBackendPref = AudioBackendPreferenceDto.aAudio,
     this.onboardingDone = true,
     this.language = WindChimeLanguage.zh,
+    this.sleepStopAfterCurrent = false,
   });
 
   static const List<LibraryTabEntry> defaultTabs = [
@@ -410,6 +411,7 @@ class UiPrefsState {
   final AudioBackendPreferenceDto audioBackendPref;
   final bool onboardingDone;
   final WindChimeLanguage language;
+  final bool sleepStopAfterCurrent;
 
   List<LibraryTabId> get visibleTabs =>
       tabs.where((t) => t.enabled).map((t) => t.id).toList(growable: false);
@@ -422,6 +424,7 @@ class UiPrefsState {
     AudioBackendPreferenceDto? audioBackendPref,
     bool? onboardingDone,
     WindChimeLanguage? language,
+    bool? sleepStopAfterCurrent,
   }) {
     return UiPrefsState(
       accentColor: accentColor ?? this.accentColor,
@@ -432,6 +435,8 @@ class UiPrefsState {
       audioBackendPref: audioBackendPref ?? this.audioBackendPref,
       onboardingDone: onboardingDone ?? this.onboardingDone,
       language: language ?? this.language,
+      sleepStopAfterCurrent:
+          sleepStopAfterCurrent ?? this.sleepStopAfterCurrent,
     );
   }
 }
@@ -981,6 +986,7 @@ class UiPrefsNotifier extends Notifier<UiPrefsState> {
     AudioBackendPreferenceDto backend = state.audioBackendPref;
     bool onboardingDone = false;
     WindChimeLanguage language = state.language;
+    bool sleepStopAfterCurrent = state.sleepStopAfterCurrent;
 
     for (final entry in entries) {
       switch (entry.key) {
@@ -1012,6 +1018,9 @@ class UiPrefsNotifier extends Notifier<UiPrefsState> {
         case 'ui.language':
           language = WindChimeLanguage.fromCode(entry.value);
           break;
+        case 'sleep.stop_after_current':
+          sleepStopAfterCurrent = entry.value == 'true' || entry.value == '1';
+          break;
       }
     }
 
@@ -1023,6 +1032,16 @@ class UiPrefsNotifier extends Notifier<UiPrefsState> {
       audioBackendPref: backend,
       onboardingDone: onboardingDone,
       language: language,
+      sleepStopAfterCurrent: sleepStopAfterCurrent,
+    );
+  }
+
+  Future<void> setSleepStopAfterCurrent(bool enabled) async {
+    if (state.sleepStopAfterCurrent == enabled) return;
+    state = state.copyWith(sleepStopAfterCurrent: enabled);
+    await _persistSetting(
+      'sleep.stop_after_current',
+      enabled ? 'true' : 'false',
     );
   }
 

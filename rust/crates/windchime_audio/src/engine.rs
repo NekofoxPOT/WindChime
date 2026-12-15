@@ -319,6 +319,7 @@ fn run_decode_loop<F>(
     let mut eq = TenBandEqChain::new_flat(out_sr);
     let mut decoder: Option<Box<dyn AudioDecoder>> = None;
     let mut decoder_eof = false;
+    let mut pending_drain_eof: Option<u64> = None;
     let mut pending_start_play = false;
     let mut resampler = StereoResampler::new(out_sr, out_sr);
     let mut active_gen: u64 = 0;
@@ -493,6 +494,7 @@ fn run_decode_loop<F>(
                         base_position_ms.store(0, Ordering::Release);
                         decoder = None;
                         decoder_eof = false;
+                        pending_drain_eof = None;
                         preloaded_next = None;
                         pending_out.clear();
                         pending_offset = 0;
@@ -514,6 +516,7 @@ fn run_decode_loop<F>(
                         pending_offset = 0;
                         preloaded_next = None;
                         decoder_eof = false;
+                        pending_drain_eof = None;
                         stalled_since = None;
                         eq.reset_state();
                         active_gen = generation_id;
@@ -602,6 +605,7 @@ fn run_decode_loop<F>(
                         if let Some(dec) = decoder.as_mut() {
                             if let Ok(actual_ms) = dec.seek_ms(position_ms) {
                                 decoder_eof = false;
+                                pending_drain_eof = None;
                                 base_position_ms.store(actual_ms, Ordering::Release);
                                 shared.reset_played_frames(0);
                                 last_observed_frames = 0;
@@ -714,6 +718,20 @@ fn run_decode_loop<F>(
 
         // Decode next chunk if we have an active, non-EOF decoder and room in the ring buffer
         if decoder_eof {
+            if let Some(eof_gen) = pending_drain_eof {
+                let ring_cap = producer.buffer().capacity();
+                let drained =
+                    producer.is_abandoned() || producer.slots() >= ring_cap.saturating_sub(2);
+                if drained && (shared.is_playing() || pending_start_play || producer.is_abandoned())
+                {
+                    pending_start_play = false;
+                    pending_drain_eof = None;
+                    on_event(AudioEngineEvent::TrackEnded {
+                        generation_id: eof_gen,
+                        gapless_transitioned: false,
+                    });
+                }
+            }
             continue;
         }
         let Some(dec) = decoder.as_mut() else {
@@ -781,15 +799,13 @@ fn run_decode_loop<F>(
                     });
                 } else {
                     decoder_eof = true;
-                    on_event(AudioEngineEvent::TrackEnded {
-                        generation_id: ended_gen,
-                        gapless_transitioned: false,
-                    });
+                    pending_drain_eof = Some(ended_gen);
                 }
             }
             Err(err) => {
                 decoder = None;
                 decoder_eof = false;
+                pending_drain_eof = None;
                 shared.set_playing(false);
                 on_event(AudioEngineEvent::TrackError {
                     generation_id: active_gen,

@@ -80,6 +80,8 @@ class WindChimeL10n {
   // Sleep Timer Modal
   String remainingTime(String formatted) =>
       isEn ? 'Remaining $formatted' : '剩余 $formatted';
+  String get sleepWaitingTrackEnd =>
+      isEn ? 'Time up · Stopping after current track' : '计时已到 · 本曲播完后停止';
   String get hours => isEn ? 'Hours' : '小时';
   String get minutes => isEn ? 'Minutes' : '分钟';
   String get startTimer => isEn ? 'Start' : '开始计时';
@@ -209,7 +211,7 @@ class WindChimeL10n {
       : '按下按键时瞬间绽放主题强调色光晕';
   String get accentColorTitle => isEn ? 'Theme Accent Color' : '修改主题色';
   String get accentColorSubtitle =>
-      isEn ? 'HSV color picker & cover dominant swatches' : '支持 HSV 拾色与当前封面三分主色';
+      isEn ? 'Customize UI accent highlight color' : '修改ui的主题高亮颜色';
   String get blurIntensityTitle => isEn ? 'Background Blur' : '背景模糊度';
   String blurIntensitySubtitle(double blur) => blur <= 10
       ? (isEn
