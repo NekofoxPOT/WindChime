@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:windchime/app/shell/navigation_state.dart';
 import 'package:windchime/app/state/windchime_state.dart';
 import 'package:windchime/app/theme/windchime_glass_theme.dart';
+import 'package:windchime/app/theme/windchime_l10n.dart';
 import 'package:windchime/app/theme/windchime_motion.dart';
 import 'package:windchime/app/widgets/feather_mask.dart';
 import 'package:windchime/app/widgets/glass_container.dart';
@@ -103,6 +104,7 @@ class _WindChimeTabEditorContentState
       shellNavigationProvider.select((s) => s.activeLibraryTab),
     );
     final glass = WindChimeGlassTheme.of(context);
+    final l10n = ref.watch(windChimeL10nProvider);
     final totalHeight = tabs.length * _rowPitch + 16.0;
 
     return Padding(
@@ -120,7 +122,7 @@ class _WindChimeTabEditorContentState
                 circularHitTest: true,
                 borderRadius: BorderRadius.circular(17),
                 pressedScale: WindChimeMotion.scaleButtonPress,
-                semanticLabel: '返回菜单',
+                semanticLabel: l10n.backToMenu,
                 onTap: widget.onBack,
                 builder: (_, fg, _) => WindChimeIcon(
                   WindChimeIconData.chevronBack,
@@ -130,7 +132,7 @@ class _WindChimeTabEditorContentState
               ),
               const SizedBox(width: 12),
               Text(
-                '列表选项',
+                l10n.listOptions,
                 style: TextStyle(
                   fontSize: 15,
                   fontWeight: FontWeight.w600,
@@ -162,6 +164,7 @@ class _WindChimeTabEditorContentState
                           isDragging: _draggingTabId == tabs[index].id,
                           activeLibraryTab: activeLibraryTab,
                           glass: glass,
+                          l10n: l10n,
                         ),
                     ],
                   ),
@@ -180,6 +183,7 @@ class _WindChimeTabEditorContentState
     required bool isDragging,
     required LibraryTabId activeLibraryTab,
     required WindChimeGlassTheme glass,
+    required WindChimeL10n l10n,
   }) {
     return AnimatedPositioned(
       key: ValueKey<LibraryTabId>(entry.id),
@@ -215,7 +219,7 @@ class _WindChimeTabEditorContentState
                     if (!ok) {
                       ref
                           .read(toastProvider.notifier)
-                          .show('至少保留一个可见分类哦');
+                          .show(l10n.keepAtLeastOneTab);
                       return;
                     }
                     if (!nextEnabled && activeLibraryTab == entry.id) {
@@ -232,7 +236,7 @@ class _WindChimeTabEditorContentState
                 // Middle: Category label
                 Expanded(
                   child: Text(
-                    entry.id.label,
+                    l10n.libraryTabLabel(entry.id),
                     style: TextStyle(
                       fontSize: 13.5,
                       fontWeight: FontWeight.w600,

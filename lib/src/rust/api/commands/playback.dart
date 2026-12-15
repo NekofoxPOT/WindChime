@@ -42,6 +42,25 @@ Future<BigInt> setQueueAndPlay({
   startIndex: startIndex,
 );
 
+/// Builds the COMPLETE playback queue directly from a SQLite `TrackFilterDto` (supporting
+/// 1k / 10k / 1M+ tracks & `.m3u` playlists with zero truncation!) and starts playing `start_track_id`.
+Future<BigInt> setQueueFromFilter({
+  required TrackFilterDto filter,
+  required PlatformInt64 startTrackId,
+}) => RustLib.instance.api.crateApiCommandsPlaybackSetQueueFromFilter(
+  filter: filter,
+  startTrackId: startTrackId,
+);
+
+/// Queries a paginated slice `[offset, offset + limit)` of the active playback queue.
+Future<QueuePageDto> queryQueuePage({
+  required int offset,
+  required int limit,
+}) => RustLib.instance.api.crateApiCommandsPlaybackQueryQueuePage(
+  offset: offset,
+  limit: limit,
+);
+
 Future<BigInt> playQueueIndex({required int index}) =>
     RustLib.instance.api.crateApiCommandsPlaybackPlayQueueIndex(index: index);
 

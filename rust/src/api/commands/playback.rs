@@ -1,6 +1,8 @@
 //! Playback control, queue mutation, and sleep timer FFI commands.
 
-use crate::api::dto::{ApiError, PlayModeDto, PlaybackStatusDto, ToastCodeDto};
+use crate::api::dto::{
+    ApiError, PlayModeDto, PlaybackStatusDto, QueuePageDto, ToastCodeDto, TrackFilterDto,
+};
 use crate::runtime::runtime;
 
 pub fn play() -> Result<(), ApiError> {
@@ -43,6 +45,17 @@ pub fn set_volume(volume: f32) -> Result<(), ApiError> {
 /// Replaces the active queue with the given track IDs and starts from `start_index`.
 pub fn set_queue_and_play(track_ids: Vec<i64>, start_index: u32) -> Result<u64, ApiError> {
     runtime().set_queue_and_play(track_ids, start_index)
+}
+
+/// Builds the COMPLETE playback queue directly from a SQLite `TrackFilterDto` (supporting
+/// 1k / 10k / 1M+ tracks & `.m3u` playlists with zero truncation!) and starts playing `start_track_id`.
+pub fn set_queue_from_filter(filter: TrackFilterDto, start_track_id: i64) -> Result<u64, ApiError> {
+    runtime().set_queue_from_filter(filter, start_track_id)
+}
+
+/// Queries a paginated slice `[offset, offset + limit)` of the active playback queue.
+pub fn query_queue_page(offset: u32, limit: u32) -> Result<QueuePageDto, ApiError> {
+    runtime().query_queue_page(offset, limit)
 }
 
 pub fn play_queue_index(index: u32) -> Result<u64, ApiError> {

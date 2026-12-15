@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:windchime/app/shell/navigation_state.dart';
 import 'package:windchime/app/state/windchime_state.dart';
 import 'package:windchime/app/theme/windchime_glass_theme.dart';
+import 'package:windchime/app/theme/windchime_l10n.dart';
 import 'package:windchime/app/theme/windchime_motion.dart';
 import 'package:windchime/app/widgets/capsule_progress_bar.dart';
 import 'package:windchime/app/widgets/glass_container.dart';
@@ -78,8 +79,6 @@ class _WindChimeFloatingTaskbarState
     WindChimeIconData.folder,
     WindChimeIconData.settingsGear,
   ];
-
-  static const List<String> _navLabels = ['队列', '播放', '曲库', '设置'];
 
   @override
   void dispose() {
@@ -338,9 +337,16 @@ class _WindChimeFloatingTaskbarState
     final mode = ref.watch(
       shellNavigationProvider.select((s) => s.taskbarMode),
     );
+    final l10n = ref.watch(windChimeL10nProvider);
+    final navLabels = [
+      l10n.navQueue,
+      l10n.navPlayer,
+      l10n.navLibrary,
+      l10n.navSettings,
+    ];
     final isPlaying = ref.watch(playbackProvider.select((s) => s.isPlaying));
     final miniTitle = ref.watch(
-      playbackProvider.select((s) => s.miniBarDisplayTitle),
+      playbackProvider.select((s) => s.miniBarTitleFor(l10n)),
     );
     final thumbCoverPath = ref.watch(
       playbackProvider.select((s) => s.activeThumbCoverPath),
@@ -507,6 +513,7 @@ class _WindChimeFloatingTaskbarState
                                             title: miniTitle,
                                             thumbCoverPath: thumbCoverPath,
                                             trackId: trackId,
+                                            l10n: l10n,
                                           ),
                                         ),
 
@@ -601,7 +608,7 @@ class _WindChimeFloatingTaskbarState
                                 return Expanded(
                                   child: Semantics(
                                     button: true,
-                                    label: _navLabels[index],
+                                    label: navLabels[index],
                                     selected: index == activePage,
                                     child: const ColoredBox(
                                       color: Colors.transparent,
@@ -660,6 +667,7 @@ class _WindChimeFloatingTaskbarState
     required String title,
     required String? thumbCoverPath,
     required Object? trackId,
+    required WindChimeL10n l10n,
   }) {
     return DecoratedBox(
       decoration: BoxDecoration(
@@ -739,9 +747,12 @@ class _WindChimeFloatingTaskbarState
                 width: 50,
                 height: 50,
                 child: WindChimeTactileButton(
-                  onTap: () => unawaited(rust_pb.togglePlayPause()),
+                  onTap: () {
+                    if (trackId == null) return;
+                    unawaited(rust_pb.togglePlayPause());
+                  },
                   pressedScale: WindChimeMotion.scaleIconPress,
-                  semanticLabel: isPlaying ? '暂停' : '播放',
+                  semanticLabel: isPlaying ? l10n.pause : l10n.play,
                   builder: (_, fg, _) => WindChimeMiniPlayPauseIcon(
                     isPlaying: isPlaying,
                     color: fg,

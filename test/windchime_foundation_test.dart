@@ -1,9 +1,11 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:windchime/app/shell/navigation_state.dart';
 import 'package:windchime/app/state/windchime_state.dart';
 import 'package:windchime/app/theme/windchime_copywriting.dart';
 import 'package:windchime/app/theme/windchime_glass_theme.dart';
+import 'package:windchime/app/theme/windchime_l10n.dart';
 import 'package:windchime/app/theme/windchime_motion.dart';
 import 'package:windchime/app/widgets/capsule_progress_bar.dart';
 import 'package:windchime/app/widgets/glass_container.dart';
@@ -165,6 +167,7 @@ void main() {
       q.applyQueueEvent(
         QueueEvent.snapshot(
           items: [mk(1, 'A'), mk(2, 'B'), mk(3, 'C')],
+          totalCount: 3,
           currentIndex: 0,
           generationId: BigInt.from(1),
         ),
@@ -190,6 +193,43 @@ void main() {
         ['B', 'A', 'C'],
       );
       expect(container.read(queueProvider).currentIndex, 1);
+    });
+
+    test('Brand localization rule (zh = 铃音, en = WindChime), idle isPlaying guard & default tab sync', () {
+      const zh = WindChimeL10n(WindChimeLanguage.zh);
+      const en = WindChimeL10n(WindChimeLanguage.en);
+      expect(zh.appName, '铃音');
+      expect(en.appName, 'WindChime');
+      expect(en.localizeArtist('未知歌手'), 'Unknown Artist');
+      expect(zh.localizeArtist(''), '未知歌手');
+
+      // Idle playback with no loaded track must NEVER report isPlaying == true
+      final container = ProviderContainer();
+      addTearDown(container.dispose);
+      container.read(playbackProvider.notifier).applyPlaybackState(
+        PlaybackStateEvent(
+          status: PlaybackStatusDto.playing,
+          playMode: PlayModeDto.listLoop,
+          isFavorite: false,
+          volume: 1.0,
+          generationId: BigInt.one,
+        ),
+      );
+      expect(container.read(playbackProvider).isPlaying, isFalse);
+
+      // Persisted custom first library tab takes effect until user manually selects a tab
+      final nav = container.read(shellNavigationProvider.notifier);
+      nav.syncDefaultLibraryTab(LibraryTabId.playlists);
+      expect(
+        container.read(shellNavigationProvider).activeLibraryTab,
+        LibraryTabId.playlists,
+      );
+      nav.selectLibraryTab(LibraryTabId.artists);
+      nav.syncDefaultLibraryTab(LibraryTabId.all);
+      expect(
+        container.read(shellNavigationProvider).activeLibraryTab,
+        LibraryTabId.artists,
+      );
     });
   });
 

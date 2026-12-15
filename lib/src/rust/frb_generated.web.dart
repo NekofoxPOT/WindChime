@@ -252,6 +252,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   QueueItemDto dco_decode_queue_item_dto(dynamic raw);
 
   @protected
+  QueuePageDto dco_decode_queue_page_dto(dynamic raw);
+
+  @protected
   SettingEntryDto dco_decode_setting_entry_dto(dynamic raw);
 
   @protected
@@ -572,6 +575,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   QueueItemDto sse_decode_queue_item_dto(SseDeserializer deserializer);
+
+  @protected
+  QueuePageDto sse_decode_queue_page_dto(SseDeserializer deserializer);
 
   @protected
   SettingEntryDto sse_decode_setting_entry_dto(SseDeserializer deserializer);
@@ -975,6 +981,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_queue_item_dto(QueueItemDto self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_queue_page_dto(QueuePageDto self, SseSerializer serializer);
 
   @protected
   void sse_encode_setting_entry_dto(

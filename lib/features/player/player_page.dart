@@ -8,6 +8,7 @@ import 'package:windchime/app/platform/platform_bridge.dart';
 import 'package:windchime/app/shell/navigation_state.dart';
 import 'package:windchime/app/state/windchime_state.dart';
 import 'package:windchime/app/theme/windchime_glass_theme.dart';
+import 'package:windchime/app/theme/windchime_l10n.dart';
 import 'package:windchime/app/theme/windchime_motion.dart';
 import 'package:windchime/app/widgets/capsule_progress_bar.dart';
 import 'package:windchime/app/widgets/feather_mask.dart';
@@ -83,7 +84,7 @@ class _WindChimePlayerPageState extends ConsumerState<WindChimePlayerPage> {
     setState(() => _hwVolume = snap);
   }
 
-  Future<void> _cyclePlayMode(PlayModeDto current) async {
+  Future<void> _cyclePlayMode(PlayModeDto current, WindChimeL10n l10n) async {
     HapticFeedback.selectionClick();
     // Exact original `play_taskbar_index.html:173-176` cycle order & toast strings
     final next = switch (current) {
@@ -92,7 +93,7 @@ class _WindChimePlayerPageState extends ConsumerState<WindChimePlayerPage> {
       PlayModeDto.shuffle => PlayModeDto.sequential,
       PlayModeDto.sequential => PlayModeDto.listLoop,
     };
-    ref.read(toastProvider.notifier).show(_playModeToast(next));
+    ref.read(toastProvider.notifier).show(l10n.playModeLabel(next));
     await rust_pb.setPlayMode(mode: next);
   }
 
@@ -121,13 +122,17 @@ class _WindChimePlayerPageState extends ConsumerState<WindChimePlayerPage> {
       shellNavigationProvider.select((s) => s.volumeCapsuleExpanded),
     );
     final glass = WindChimeGlassTheme.of(context);
+    final l10n = ref.watch(windChimeL10nProvider);
 
     final media = MediaQuery.of(context);
     final topInset = media.padding.top;
     final bottomInset = media.padding.bottom;
 
-    final title = track?.title ?? '铃音 WindChime';
-    final artist = track?.artistDisplay ?? '前往曲库选择一首歌吧';
+    final hasTrack = track != null;
+    final title = track?.title ?? l10n.unknownTrack;
+    final artist = hasTrack
+        ? l10n.localizeArtist(track.artistDisplay)
+        : l10n.unknownArtist;
 
     return GestureDetector(
       behavior: HitTestBehavior.translucent,
@@ -187,6 +192,7 @@ class _WindChimePlayerPageState extends ConsumerState<WindChimePlayerPage> {
                         height: 112,
                         child: _buildTitleAndToolsRow(
                           glass: glass,
+                          l10n: l10n,
                           contentWidth: contentWidth,
                           title: title,
                           artist: artist,
@@ -199,6 +205,8 @@ class _WindChimePlayerPageState extends ConsumerState<WindChimePlayerPage> {
                       Expanded(
                         child: _buildTransportRow(
                           glass: glass,
+                          l10n: l10n,
+                          hasTrack: hasTrack,
                           isPlaying: isPlaying,
                           playMode: playMode,
                           isFavorite: isFavorite,
@@ -228,6 +236,7 @@ class _WindChimePlayerPageState extends ConsumerState<WindChimePlayerPage> {
   /// and circular sleep timer button (`top: 40, right: 0`).
   Widget _buildTitleAndToolsRow({
     required WindChimeGlassTheme glass,
+    required WindChimeL10n l10n,
     required double contentWidth,
     required String title,
     required String artist,
@@ -324,7 +333,7 @@ class _WindChimePlayerPageState extends ConsumerState<WindChimePlayerPage> {
             borderRadius: BorderRadius.circular(20),
             isActive: sleepActive,
             pressedScale: WindChimeMotion.scaleButtonPress,
-            semanticLabel: '睡眠定时',
+            semanticLabel: l10n.sleepTimer,
             onTap: () => ref
                 .read(shellNavigationProvider.notifier)
                 .openModal(ActiveModalKind.sleepTimer),
@@ -530,6 +539,8 @@ class _WindChimePlayerPageState extends ConsumerState<WindChimePlayerPage> {
   /// NEVER fire!
   Widget _buildTransportRow({
     required WindChimeGlassTheme glass,
+    required WindChimeL10n l10n,
+    required bool hasTrack,
     required bool isPlaying,
     required PlayModeDto playMode,
     required bool isFavorite,
@@ -551,8 +562,8 @@ class _WindChimePlayerPageState extends ConsumerState<WindChimePlayerPage> {
               child: WindChimeTactileButton(
                 minTouchSize: 44,
                 pressedScale: WindChimeMotion.scaleIconPress,
-                semanticLabel: _playModeToast(playMode),
-                onTap: () => unawaited(_cyclePlayMode(playMode)),
+                semanticLabel: l10n.playModeLabel(playMode),
+                onTap: () => unawaited(_cyclePlayMode(playMode, l10n)),
                 builder: (_, fg, _) => _PlayModeFlyCarousel(
                   activeMode: playMode,
                   size: sideIconSize,
@@ -573,8 +584,9 @@ class _WindChimePlayerPageState extends ConsumerState<WindChimePlayerPage> {
                 circularHitTest: true,
                 borderRadius: BorderRadius.circular(prevNextSize / 2),
                 pressedScale: WindChimeMotion.scaleButtonPress,
-                semanticLabel: '上一首',
+                semanticLabel: l10n.prevTrack,
                 onTap: () {
+                  if (!hasTrack) return;
                   HapticFeedback.lightImpact();
                   unawaited(rust_pb.prevTrack());
                 },
@@ -598,8 +610,12 @@ class _WindChimePlayerPageState extends ConsumerState<WindChimePlayerPage> {
                 circularHitTest: true,
                 borderRadius: BorderRadius.circular(playSize / 2),
                 pressedScale: WindChimeMotion.scaleButtonPress,
-                semanticLabel: isPlaying ? '暂停' : '播放',
-                onTap: () => unawaited(rust_pb.togglePlayPause()),
+                semanticLabel: isPlaying ? l10n.pause : l10n.play,
+                onTap: () {
+                  // Strict no-op when no song is loaded (cover must NOT spin!)
+                  if (!hasTrack) return;
+                  unawaited(rust_pb.togglePlayPause());
+                },
                 builder: (_, fg, _) => WindChimePlayPauseMorphIcon(
                   isPlaying: isPlaying,
                   color: fg,
@@ -620,8 +636,9 @@ class _WindChimePlayerPageState extends ConsumerState<WindChimePlayerPage> {
                 circularHitTest: true,
                 borderRadius: BorderRadius.circular(prevNextSize / 2),
                 pressedScale: WindChimeMotion.scaleButtonPress,
-                semanticLabel: '下一首',
+                semanticLabel: l10n.nextTrack,
                 onTap: () {
+                  if (!hasTrack) return;
                   HapticFeedback.lightImpact();
                   unawaited(rust_pb.nextTrack());
                 },
@@ -642,8 +659,11 @@ class _WindChimePlayerPageState extends ConsumerState<WindChimePlayerPage> {
                 minTouchSize: 44,
                 pressedScale: WindChimeMotion.scaleButtonPress,
                 isActive: isFavorite,
-                semanticLabel: isFavorite ? '取消喜欢' : '喜欢',
-                onTap: () => unawaited(_toggleFavoriteWithBounce(isFavorite)),
+                semanticLabel: isFavorite ? l10n.unlike : l10n.like,
+                onTap: () {
+                  if (!hasTrack) return;
+                  unawaited(_toggleFavoriteWithBounce(isFavorite));
+                },
                 builder: (_, fg, _) => AnimatedScale(
                   scale: _heartScale,
                   duration: WindChimeMotion.fast,
@@ -660,16 +680,6 @@ class _WindChimePlayerPageState extends ConsumerState<WindChimePlayerPage> {
         ],
       ),
     );
-  }
-
-  /// Exact original toast strings (`AudioPlayer.kt:160-173` / `class_audio_player.ets:392-416`).
-  String _playModeToast(PlayModeDto mode) {
-    return switch (mode) {
-      PlayModeDto.listLoop => '列表循环',
-      PlayModeDto.singleLoop => '单曲循环',
-      PlayModeDto.shuffle => '随机',
-      PlayModeDto.sequential => '列表停止',
-    };
   }
 }
 

@@ -74,6 +74,20 @@ pub struct TrackSummaryRow {
     pub thumb_cover_path: Option<String>,
 }
 
+/// Compact row for playback queue pagination (supports 1k/10k/1M-track queues without OOM).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct QueueItemRow {
+    pub track_id: i64,
+    pub title: String,
+    pub artist_display: String,
+    pub duration_ms: u64,
+    pub quality_badge: QualityBadge,
+    pub sample_rate_hz: u32,
+    pub bit_depth: u16,
+    pub bitrate_bps: u32,
+    pub thumb_cover_path: Option<String>,
+}
+
 /// Full metadata row returned by `get_track_detail`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TrackDetailRow {
@@ -1279,7 +1293,7 @@ pub fn list_folder_entries(
         collect_rows(rows)?
     };
 
-    // Direct tracks in this directory
+    // Direct tracks in this directory (first 500 inline; full queue uses `query_track_ids(ByFolder)`)
     let tracks = query_tracks(conn, &TrackFilter::ByFolder(current.clone()), 0, 500)?.items;
 
     Ok(FolderListing {
@@ -1288,6 +1302,202 @@ pub fn list_folder_entries(
         playlists,
         tracks,
     })
+}
+
+/// Returns the COMPLETE ordered list of track IDs matching `filter` with NO row cap,
+/// matching `query_tracks` ordering 1:1 (so 1k / 10k / 1M playlists build full queues cleanly).
+pub fn query_track_ids(conn: &Connection, filter: &TrackFilter) -> Result<Vec<i64>, LibraryError> {
+    let mut ids = Vec::new();
+    match filter {
+        TrackFilter::All => {
+            let mut stmt =
+                conn.prepare("SELECT id FROM tracks ORDER BY title_sort_key ASC, id ASC")?;
+            let rows = stmt.query_map([], |r| r.get::<_, i64>(0))?;
+            for r in rows {
+                ids.push(r?);
+            }
+        }
+        TrackFilter::Favorites => {
+            let mut stmt = conn.prepare(
+                "SELECT t.id
+                 FROM tracks t
+                 INNER JOIN favorites f ON f.content_fingerprint = t.content_fingerprint
+                 ORDER BY f.created_at_ms DESC, t.title_sort_key ASC",
+            )?;
+            let rows = stmt.query_map([], |r| r.get::<_, i64>(0))?;
+            for r in rows {
+                ids.push(r?);
+            }
+        }
+        TrackFilter::HiRes => {
+            let mut stmt = conn.prepare(
+                "SELECT id FROM tracks WHERE is_hires = 1 ORDER BY title_sort_key ASC, id ASC",
+            )?;
+            let rows = stmt.query_map([], |r| r.get::<_, i64>(0))?;
+            for r in rows {
+                ids.push(r?);
+            }
+        }
+        TrackFilter::Dsd => {
+            let mut stmt = conn.prepare(
+                "SELECT id FROM tracks WHERE is_dsd = 1 ORDER BY title_sort_key ASC, id ASC",
+            )?;
+            let rows = stmt.query_map([], |r| r.get::<_, i64>(0))?;
+            for r in rows {
+                ids.push(r?);
+            }
+        }
+        TrackFilter::External => {
+            let mut stmt = conn.prepare(
+                "SELECT id FROM tracks WHERE source_type = 'external' ORDER BY title_sort_key ASC, id ASC",
+            )?;
+            let rows = stmt.query_map([], |r| r.get::<_, i64>(0))?;
+            for r in rows {
+                ids.push(r?);
+            }
+        }
+        TrackFilter::ByArtist(artist_id) => {
+            let mut stmt = conn.prepare(
+                "SELECT t.id
+                 FROM track_artists ta
+                 INNER JOIN tracks t ON t.id = ta.track_id
+                 WHERE ta.artist_id = ?1 AND ta.role = 'artist'
+                 ORDER BY t.title_sort_key ASC, t.id ASC",
+            )?;
+            let rows = stmt.query_map(params![artist_id], |r| r.get::<_, i64>(0))?;
+            for r in rows {
+                ids.push(r?);
+            }
+        }
+        TrackFilter::ByAlbum(album_name) => {
+            let mut stmt = conn.prepare(
+                "SELECT id
+                 FROM tracks
+                 WHERE album_name = ?1
+                 ORDER BY COALESCE(disc_number, 0) ASC, COALESCE(track_number, 0) ASC, title_sort_key ASC, id ASC",
+            )?;
+            let rows = stmt.query_map(params![album_name], |r| r.get::<_, i64>(0))?;
+            for r in rows {
+                ids.push(r?);
+            }
+        }
+        TrackFilter::ByAlbumArtist(album_artist) => {
+            let mut stmt = conn.prepare(
+                "SELECT id
+                 FROM tracks
+                 WHERE album_artist = ?1
+                 ORDER BY album_sort_key ASC, COALESCE(disc_number, 0) ASC, COALESCE(track_number, 0) ASC, title_sort_key ASC",
+            )?;
+            let rows = stmt.query_map(params![album_artist], |r| r.get::<_, i64>(0))?;
+            for r in rows {
+                ids.push(r?);
+            }
+        }
+        TrackFilter::ByGenre(genre) => {
+            let mut stmt = conn.prepare(
+                "SELECT id FROM tracks WHERE genre = ?1 ORDER BY title_sort_key ASC, id ASC",
+            )?;
+            let rows = stmt.query_map(params![genre], |r| r.get::<_, i64>(0))?;
+            for r in rows {
+                ids.push(r?);
+            }
+        }
+        TrackFilter::ByPlaylist(playlist_id) => {
+            let mut stmt = conn.prepare(
+                "SELECT t.id
+                 FROM playlist_tracks pt
+                 INNER JOIN tracks t ON t.id = pt.track_id
+                 WHERE pt.playlist_id = ?1
+                 ORDER BY pt.position ASC",
+            )?;
+            let rows = stmt.query_map(params![playlist_id], |r| r.get::<_, i64>(0))?;
+            for r in rows {
+                ids.push(r?);
+            }
+        }
+        TrackFilter::ByFolder(dir_path) => {
+            let normalized = normalize_dir_path(dir_path);
+            let mut stmt = conn.prepare(
+                "SELECT id FROM tracks WHERE parent_dir = ?1 ORDER BY title_sort_key ASC, id ASC",
+            )?;
+            let rows = stmt.query_map(params![normalized], |r| r.get::<_, i64>(0))?;
+            for r in rows {
+                ids.push(r?);
+            }
+        }
+    }
+    Ok(ids)
+}
+
+/// Fast primary-key lookup of a single track's filesystem path for on-demand playback & gapless preload.
+pub fn get_track_path(conn: &Connection, track_id: i64) -> Result<Option<String>, LibraryError> {
+    conn.query_row(
+        "SELECT path FROM tracks WHERE id = ?1",
+        params![track_id],
+        |r| r.get::<_, String>(0),
+    )
+    .optional()
+    .map_err(LibraryError::from)
+}
+
+/// Batch-fetches queue display metadata for a window of `track_ids` preserving exact input
+/// order and duplicates (chunks queries at 400 IDs to stay well below SQLite's bind limit).
+pub fn get_queue_items_by_ids(
+    conn: &Connection,
+    track_ids: &[i64],
+) -> Result<Vec<Option<QueueItemRow>>, LibraryError> {
+    if track_ids.is_empty() {
+        return Ok(Vec::new());
+    }
+
+    let mut by_id: std::collections::HashMap<i64, QueueItemRow> =
+        std::collections::HashMap::with_capacity(track_ids.len());
+
+    for chunk in track_ids.chunks(400) {
+        let placeholders = vec!["?"; chunk.len()].join(",");
+        let sql = format!(
+            "SELECT t.id, t.title, t.artist_display, t.format,
+                    t.sample_rate, t.bit_depth, t.bitrate_bps, t.duration_ms,
+                    c.thumb_path, t.file_name
+             FROM tracks t
+             LEFT JOIN covers c ON c.cover_hash = t.cover_hash
+             WHERE t.id IN ({placeholders})"
+        );
+        let mut stmt = conn.prepare(&sql)?;
+        let rows = stmt.query_map(rusqlite::params_from_iter(chunk.iter()), |row| {
+            let id: i64 = row.get(0)?;
+            let raw_title: String = row.get(1)?;
+            let artist_display: String = row.get(2)?;
+            let format_str: String = row.get(3)?;
+            let format = AudioFormat::from_extension(&format_str);
+            let sample_rate_hz = row.get::<_, i64>(4)?.max(0) as u32;
+            let bit_depth = row.get::<_, i64>(5)?.max(0) as u16;
+            let bitrate_bps = row.get::<_, i64>(6)?.max(0) as u32;
+            let duration_ms = row.get::<_, i64>(7)?.max(0) as u64;
+            let thumb_cover_path: Option<String> = row.get(8)?;
+            let raw_file_name: String = row.get(9)?;
+            Ok(QueueItemRow {
+                track_id: id,
+                title: resolve_display_title(&raw_title, &raw_file_name),
+                artist_display,
+                duration_ms,
+                quality_badge: classify_quality(format, sample_rate_hz, bit_depth),
+                sample_rate_hz,
+                bit_depth,
+                bitrate_bps,
+                thumb_cover_path,
+            })
+        })?;
+        for r in rows {
+            let item = r?;
+            by_id.insert(item.track_id, item);
+        }
+    }
+
+    Ok(track_ids
+        .iter()
+        .map(|tid| by_id.get(tid).cloned())
+        .collect())
 }
 
 pub fn normalize_file_path(raw: &str) -> String {

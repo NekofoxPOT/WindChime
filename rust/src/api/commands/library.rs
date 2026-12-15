@@ -23,7 +23,8 @@ pub fn list_library_roots() -> Result<Vec<LibraryRootDto>, ApiError> {
     })
 }
 
-/// Adds or re-enables a local music root folder (D9).
+/// Adds or re-enables a local music root folder (D9) after strictly verifying that the path
+/// exists on disk, is a directory, and is readable with current permissions.
 pub fn add_library_root(
     path: String,
     display_name: String,
@@ -31,8 +32,31 @@ pub fn add_library_root(
 ) -> Result<LibraryRootDto, ApiError> {
     let trimmed_path = path.trim();
     if trimmed_path.is_empty() {
-        return Err(ApiError::invalid_argument("root path must not be empty"));
+        return Err(ApiError::invalid_argument("目录路径不能为空"));
     }
+
+    let fs_path = std::path::Path::new(trimmed_path);
+    let meta = std::fs::metadata(fs_path).map_err(|e| match e.kind() {
+        std::io::ErrorKind::NotFound => {
+            ApiError::new(crate::api::dto::ApiErrorCode::NotFound, "目录不存在")
+        }
+        std::io::ErrorKind::PermissionDenied => ApiError::new(
+            crate::api::dto::ApiErrorCode::PermissionDenied,
+            "没有权限访问该目录",
+        ),
+        _ => ApiError::invalid_argument(format!("目录路径无效: {e}")),
+    })?;
+    if !meta.is_dir() {
+        return Err(ApiError::invalid_argument("该路径不是文件夹"));
+    }
+    std::fs::read_dir(fs_path).map_err(|e| match e.kind() {
+        std::io::ErrorKind::PermissionDenied => ApiError::new(
+            crate::api::dto::ApiErrorCode::PermissionDenied,
+            "没有读取该目录的权限",
+        ),
+        _ => ApiError::invalid_argument(format!("无法读取目录内容: {e}")),
+    })?;
+
     let resolved_name = if display_name.trim().is_empty() {
         trimmed_path.to_string()
     } else {
@@ -221,7 +245,7 @@ pub fn list_folder_entries(dir_path: Option<String>) -> Result<FolderListingDto,
     })
 }
 
-fn map_filter(filter: TrackFilterDto) -> TrackFilter {
+pub(crate) fn map_filter(filter: TrackFilterDto) -> TrackFilter {
     match filter {
         TrackFilterDto::All => TrackFilter::All,
         TrackFilterDto::Favorites => TrackFilter::Favorites,

@@ -6,7 +6,7 @@ import 'package:windchime/src/rust/api/dto.dart';
 abstract final class WindChimeCopy {
   static const String appNameCn = '铃音';
   static const String appNameEn = 'WindChime';
-  static const String appDisplayTitle = '铃音 · WindChime';
+  static const String appDisplayTitle = '铃音';
 
   // 13 classic cat-fox copy lines (doc/01 §3.2)
   static const String toastLikeAdded = '(*´∀`)~♥';
@@ -27,7 +27,8 @@ abstract final class WindChimeCopy {
   static const String pageAboutSlogan = '一个播放器，没什么好说的。';
   static const String pageMorePlaceholder = '还没想好设置什么';
 
-  /// Signature 4-line ASCII cat for About & Easter Egg screen (monospace aligned).
+  /// Signature 4-line ASCII cat for About & Easter Egg screen (exact `setting_about.ets`
+  /// alignment rendered in default proportional sans font).
   static const String asciiCat =
       '╱|、\n'
       '(˚ˎ 。7\n'

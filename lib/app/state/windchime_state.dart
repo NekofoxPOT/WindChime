@@ -4,8 +4,10 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:windchime/app/platform/platform_bridge.dart';
+import 'package:windchime/app/shell/navigation_state.dart';
 import 'package:windchime/app/theme/windchime_copywriting.dart';
 import 'package:windchime/app/theme/windchime_glass_theme.dart';
+import 'package:windchime/app/theme/windchime_l10n.dart';
 import 'package:windchime/src/rust/api/commands/app.dart' as rust_app;
 import 'package:windchime/src/rust/api/commands/library.dart' as rust_lib;
 import 'package:windchime/src/rust/api/commands/playback.dart' as rust_pb;
@@ -163,7 +165,8 @@ class PlaybackViewState {
   final int durationMs;
   final bool isScrubbing;
 
-  bool get isPlaying => status == PlaybackStatusDto.playing;
+  // Guard: never report Playing (nor spin vinyl) when no track is loaded.
+  bool get isPlaying => status == PlaybackStatusDto.playing && track != null;
   // Default `CD.png` backdrop has high pearl luminance (L > 128), so idle defaults to light cover!
   bool get isLightCover => coverPalette?.isLight ?? true;
 
@@ -172,6 +175,14 @@ class PlaybackViewState {
   String get miniBarDisplayTitle {
     final t = track;
     if (t == null) return '未知歌曲';
+    final stem = stripAudioExtension(t.fileName).trim();
+    return stem.isNotEmpty ? stem : t.title;
+  }
+
+  /// Localized mini-bar title (`Unknown Track` / `未知歌曲` when idle).
+  String miniBarTitleFor(WindChimeL10n l10n) {
+    final t = track;
+    if (t == null) return l10n.unknownTrack;
     final stem = stripAudioExtension(t.fileName).trim();
     return stem.isNotEmpty ? stem : t.title;
   }
@@ -227,29 +238,48 @@ class PlaybackViewState {
   }
 }
 
-/// Active playback queue state driven by Stream 4 (`QueueEvent`) with optimistic mutation support.
+/// Active playback queue state driven by Stream 4 (`QueueEvent`) with unlimited
+/// paginated virtualization (supports 1k / 10k / 1M+ tracks with zero truncation)
+/// and optimistic local reorder support.
 @immutable
 class QueueViewState {
   const QueueViewState({
-    this.items = const [],
+    this.totalCount = 0,
+    this.loadedItems = const {},
     this.currentIndex,
     required this.generationId,
   });
 
   factory QueueViewState.initial() => QueueViewState(generationId: BigInt.zero);
 
-  final List<QueueItemDto> items;
+  final int totalCount;
+  final Map<int, QueueItemDto> loadedItems;
   final int? currentIndex;
   final BigInt generationId;
 
+  bool get isEmpty => totalCount == 0;
+  bool get isNotEmpty => totalCount > 0;
+
+  /// Returns the loaded [QueueItemDto] at [index], or `null` if that page is still fetching.
+  QueueItemDto? itemAt(int index) => loadedItems[index];
+
+  /// Ordered list of currently loaded items (full contiguous list for <=500 inline queues).
+  List<QueueItemDto> get items {
+    if (loadedItems.isEmpty) return const [];
+    final keys = loadedItems.keys.toList()..sort();
+    return [for (final k in keys) loadedItems[k]!];
+  }
+
   QueueViewState copyWith({
-    List<QueueItemDto>? items,
+    int? totalCount,
+    Map<int, QueueItemDto>? loadedItems,
     int? currentIndex,
     bool clearCurrentIndex = false,
     BigInt? generationId,
   }) {
     return QueueViewState(
-      items: items ?? this.items,
+      totalCount: totalCount ?? this.totalCount,
+      loadedItems: loadedItems ?? this.loadedItems,
       currentIndex: clearCurrentIndex
           ? null
           : (currentIndex ?? this.currentIndex),
@@ -347,6 +377,7 @@ class UiPrefsState {
     this.tabs = defaultTabs,
     this.audioBackendPref = AudioBackendPreferenceDto.auto,
     this.onboardingDone = true,
+    this.language = WindChimeLanguage.zh,
   });
 
   static const List<LibraryTabEntry> defaultTabs = [
@@ -368,6 +399,7 @@ class UiPrefsState {
   final List<LibraryTabEntry> tabs;
   final AudioBackendPreferenceDto audioBackendPref;
   final bool onboardingDone;
+  final WindChimeLanguage language;
 
   List<LibraryTabId> get visibleTabs =>
       tabs.where((t) => t.enabled).map((t) => t.id).toList(growable: false);
@@ -379,6 +411,7 @@ class UiPrefsState {
     List<LibraryTabEntry>? tabs,
     AudioBackendPreferenceDto? audioBackendPref,
     bool? onboardingDone,
+    WindChimeLanguage? language,
   }) {
     return UiPrefsState(
       accentColor: accentColor ?? this.accentColor,
@@ -388,6 +421,7 @@ class UiPrefsState {
       tabs: tabs ?? this.tabs,
       audioBackendPref: audioBackendPref ?? this.audioBackendPref,
       onboardingDone: onboardingDone ?? this.onboardingDone,
+      language: language ?? this.language,
     );
   }
 }
@@ -532,13 +566,18 @@ final playbackPositionProvider =
     );
 
 class QueueNotifier extends Notifier<QueueViewState> {
-  /// FIFO queue of optimistic `(from, to)` swaps already applied locally to `state.items`
+  static const int _pageSize = 100;
+  static const int _maxCachedItems = 2400;
+
+  /// FIFO queue of optimistic `(from, to)` swaps already applied locally to `state.loadedItems`
   /// so Rust's matching `QueueEvent.reordered` confirmation does NOT swap them a second time!
   final List<(int, int)> _pendingOptimisticReorders = [];
+  final Set<int> _inflightPageStarts = <int>{};
 
   @override
   QueueViewState build() {
     _pendingOptimisticReorders.clear();
+    _inflightPageStarts.clear();
     return QueueViewState.initial();
   }
 
@@ -551,22 +590,39 @@ class QueueNotifier extends Notifier<QueueViewState> {
       return;
     }
     state = QueueViewState(
-      items: state.items,
+      totalCount: state.totalCount,
+      loadedItems: state.loadedItems,
       currentIndex: currentIndex,
       generationId: generationId,
     );
+    if (currentIndex != null &&
+        currentIndex >= 0 &&
+        currentIndex < state.totalCount &&
+        !state.loadedItems.containsKey(currentIndex)) {
+      ensureIndexLoaded(currentIndex);
+    }
   }
 
   void applyQueueEvent(QueueEvent ev) {
     ev.when(
-      snapshot: (items, currentIndex, generationId) {
+      snapshot: (items, totalCount, currentIndex, generationId) {
         if (generationId < state.generationId) return;
         _pendingOptimisticReorders.clear();
+        _inflightPageStarts.clear();
+        final resolvedTotal = totalCount > 0 ? totalCount : items.length;
+        final map = <int, QueueItemDto>{};
+        for (int i = 0; i < items.length; i++) {
+          map[i] = items[i];
+        }
         state = QueueViewState(
-          items: List<QueueItemDto>.unmodifiable(items),
+          totalCount: resolvedTotal,
+          loadedItems: Map<int, QueueItemDto>.unmodifiable(map),
           currentIndex: currentIndex,
           generationId: generationId,
         );
+        if (items.isEmpty && resolvedTotal > 0) {
+          unawaited(prefetchAround(currentIndex ?? 0));
+        }
       },
       reordered: (fromIndex, toIndex, currentIndex, generationId) {
         if (generationId < state.generationId) return;
@@ -575,23 +631,18 @@ class QueueNotifier extends Notifier<QueueViewState> {
             _pendingOptimisticReorders.first == (fromIndex, toIndex)) {
           _pendingOptimisticReorders.removeAt(0);
           state = QueueViewState(
-            items: state.items,
+            totalCount: state.totalCount,
+            loadedItems: state.loadedItems,
             currentIndex: currentIndex,
             generationId: generationId,
           );
           return;
         }
         _pendingOptimisticReorders.clear();
-        final next = List<QueueItemDto>.of(state.items);
-        if (fromIndex >= 0 &&
-            fromIndex < next.length &&
-            toIndex >= 0 &&
-            toIndex < next.length) {
-          final moved = next.removeAt(fromIndex);
-          next.insert(toIndex, moved);
-        }
+        final next = _shiftMapForReorder(state.loadedItems, fromIndex, toIndex);
         state = QueueViewState(
-          items: List<QueueItemDto>.unmodifiable(next),
+          totalCount: state.totalCount,
+          loadedItems: Map<int, QueueItemDto>.unmodifiable(next),
           currentIndex: currentIndex,
           generationId: generationId,
         );
@@ -599,21 +650,34 @@ class QueueNotifier extends Notifier<QueueViewState> {
       removed: (index, currentIndex, generationId) {
         if (generationId < state.generationId) return;
         _pendingOptimisticReorders.clear();
-        final next = List<QueueItemDto>.of(state.items);
-        if (index >= 0 && index < next.length) {
-          next.removeAt(index);
-        }
+        final next = <int, QueueItemDto>{};
+        state.loadedItems.forEach((k, v) {
+          if (k < index) {
+            next[k] = v;
+          } else if (k > index) {
+            next[k - 1] = v;
+          }
+        });
+        final nextTotal = (state.totalCount - 1).clamp(0, 1 << 30);
         state = QueueViewState(
-          items: List<QueueItemDto>.unmodifiable(next),
+          totalCount: nextTotal,
+          loadedItems: Map<int, QueueItemDto>.unmodifiable(next),
           currentIndex: currentIndex,
           generationId: generationId,
         );
+        if (nextTotal > 0 &&
+            currentIndex != null &&
+            !next.containsKey(currentIndex)) {
+          ensureIndexLoaded(currentIndex);
+        }
       },
       cleared: (generationId) {
         if (generationId < state.generationId) return;
         _pendingOptimisticReorders.clear();
+        _inflightPageStarts.clear();
         state = QueueViewState(
-          items: const [],
+          totalCount: 0,
+          loadedItems: const {},
           currentIndex: null,
           generationId: generationId,
         );
@@ -621,19 +685,92 @@ class QueueNotifier extends Notifier<QueueViewState> {
     );
   }
 
+  /// Ensures the page containing [index] (and adjacent lookahead page near boundaries)
+  /// is loaded from Rust SQLite for arbitrarily large queues (1k / 10k / 1M+ tracks).
+  void ensureIndexLoaded(int index) {
+    if (index < 0 || index >= state.totalCount) return;
+    final pageStart = (index ~/ _pageSize) * _pageSize;
+    unawaited(_fetchPage(pageStart, focusIndex: index));
+    final offsetInPage = index - pageStart;
+    if (offsetInPage < 25 && pageStart >= _pageSize) {
+      unawaited(_fetchPage(pageStart - _pageSize, focusIndex: index));
+    } else if (offsetInPage >= _pageSize - 25 &&
+        pageStart + _pageSize < state.totalCount) {
+      unawaited(_fetchPage(pageStart + _pageSize, focusIndex: index));
+    }
+  }
+
+  /// Prefetches a bidirectional window around [centerIndex] so jumping to the middle
+  /// of a huge playlist renders smoothly above and below with zero truncation.
+  Future<void> prefetchAround(int centerIndex) async {
+    if (state.totalCount <= 0) return;
+    final clamped = centerIndex.clamp(0, state.totalCount - 1);
+    final pageStart = (clamped ~/ _pageSize) * _pageSize;
+    final starts = <int>[pageStart];
+    if (pageStart >= _pageSize) {
+      starts.add(pageStart - _pageSize);
+    }
+    if (pageStart + _pageSize < state.totalCount) {
+      starts.add(pageStart + _pageSize);
+    }
+    await Future.wait([
+      for (final start in starts) _fetchPage(start, focusIndex: clamped),
+    ]);
+  }
+
+  Future<void> _fetchPage(int pageStart, {required int focusIndex}) async {
+    if (pageStart < 0 || pageStart >= state.totalCount) return;
+    if (!_inflightPageStarts.add(pageStart)) return;
+    final reqGen = state.generationId;
+    try {
+      final page = await rust_pb.queryQueuePage(
+        offset: pageStart,
+        limit: _pageSize,
+      );
+      if (page.generationId < state.generationId) return;
+      final baseMap = page.generationId > reqGen
+          ? <int, QueueItemDto>{}
+          : Map<int, QueueItemDto>.of(state.loadedItems);
+      for (int i = 0; i < page.items.length; i++) {
+        baseMap[page.offset + i] = page.items[i];
+      }
+      if (baseMap.length > _maxCachedItems) {
+        final cur = page.currentIndex ?? state.currentIndex ?? focusIndex;
+        final keys = baseMap.keys.toList()
+          ..sort((a, b) {
+            final da = (a - focusIndex).abs().clamp(0, (a - cur).abs());
+            final db = (b - focusIndex).abs().clamp(0, (b - cur).abs());
+            return db.compareTo(da);
+          });
+        final removeCount = baseMap.length - _maxCachedItems;
+        for (int i = 0; i < removeCount; i++) {
+          baseMap.remove(keys[i]);
+        }
+      }
+      state = QueueViewState(
+        totalCount: page.totalCount,
+        loadedItems: Map<int, QueueItemDto>.unmodifiable(baseMap),
+        currentIndex: page.currentIndex ?? state.currentIndex,
+        generationId: page.generationId,
+      );
+    } catch (_) {
+      // Safe fallback in widget tests without live Rust runtime
+    } finally {
+      _inflightPageStarts.remove(pageStart);
+    }
+  }
+
   /// Optimistic local reorder preventing visual flicker while Rust confirms.
   void reorderOptimistic(int fromIndex, int toIndex) {
-    final next = List<QueueItemDto>.of(state.items);
     if (fromIndex < 0 ||
-        fromIndex >= next.length ||
+        fromIndex >= state.totalCount ||
         toIndex < 0 ||
-        toIndex >= next.length ||
+        toIndex >= state.totalCount ||
         fromIndex == toIndex) {
       return;
     }
     _pendingOptimisticReorders.add((fromIndex, toIndex));
-    final item = next.removeAt(fromIndex);
-    next.insert(toIndex, item);
+    final next = _shiftMapForReorder(state.loadedItems, fromIndex, toIndex);
 
     int? cur = state.currentIndex;
     if (cur != null) {
@@ -646,9 +783,30 @@ class QueueNotifier extends Notifier<QueueViewState> {
       }
     }
     state = state.copyWith(
-      items: List<QueueItemDto>.unmodifiable(next),
+      loadedItems: Map<int, QueueItemDto>.unmodifiable(next),
       currentIndex: cur,
     );
+  }
+
+  static Map<int, QueueItemDto> _shiftMapForReorder(
+    Map<int, QueueItemDto> src,
+    int fromIndex,
+    int toIndex,
+  ) {
+    if (fromIndex == toIndex) return Map<int, QueueItemDto>.of(src);
+    final next = <int, QueueItemDto>{};
+    src.forEach((k, v) {
+      int dst = k;
+      if (k == fromIndex) {
+        dst = toIndex;
+      } else if (fromIndex < toIndex && k > fromIndex && k <= toIndex) {
+        dst = k - 1;
+      } else if (fromIndex > toIndex && k >= toIndex && k < fromIndex) {
+        dst = k + 1;
+      }
+      next[dst] = v;
+    });
+    return next;
   }
 }
 
@@ -793,6 +951,7 @@ class UiPrefsNotifier extends Notifier<UiPrefsState> {
     List<LibraryTabEntry> tabs = state.tabs;
     AudioBackendPreferenceDto backend = state.audioBackendPref;
     bool onboardingDone = false;
+    WindChimeLanguage language = state.language;
 
     for (final entry in entries) {
       switch (entry.key) {
@@ -820,6 +979,9 @@ class UiPrefsNotifier extends Notifier<UiPrefsState> {
         case 'app.onboarding_done':
           onboardingDone = entry.value == 'true' || entry.value == '1';
           break;
+        case 'ui.language':
+          language = WindChimeLanguage.fromCode(entry.value);
+          break;
       }
     }
 
@@ -830,7 +992,14 @@ class UiPrefsNotifier extends Notifier<UiPrefsState> {
       tabs: tabs,
       audioBackendPref: backend,
       onboardingDone: onboardingDone,
+      language: language,
     );
+  }
+
+  Future<void> setLanguage(WindChimeLanguage language) async {
+    if (state.language == language) return;
+    state = state.copyWith(language: language);
+    await _persistSetting('ui.language', language.code);
   }
 
   Future<void> markOnboardingDone() async {
@@ -1006,6 +1175,12 @@ class WindChimeEngineController {
       );
       final settings = await rust_set.getAllSettings();
       _ref.read(uiPrefsProvider.notifier).hydrateFromSettings(settings);
+      final visibleTabs = _ref.read(uiPrefsProvider).visibleTabs;
+      if (visibleTabs.isNotEmpty) {
+        _ref
+            .read(shellNavigationProvider.notifier)
+            .syncDefaultLibraryTab(visibleTabs.first);
+      }
 
       AudioDiagnosticsDto? diag;
       try {
@@ -1081,7 +1256,8 @@ class WindChimeEngineController {
 
     _subs.add(
       rust_streams.streamToast().listen((ev) {
-        _ref.read(toastProvider.notifier).show(WindChimeCopy.messageForToast(ev));
+        final l10n = WindChimeL10n(_ref.read(uiPrefsProvider).language);
+        _ref.read(toastProvider.notifier).show(l10n.messageForToast(ev));
       }),
     );
   }
@@ -1120,9 +1296,10 @@ class WindChimeEngineController {
     final pos = _ref.read(playbackPositionProvider);
     final track = pb.track;
     if (track == null && reason != 'stop') return;
+    final l10n = WindChimeL10n(_ref.read(uiPrefsProvider).language);
     await WindChimePlatformBridge.instance.syncMediaState(
       trackId: track?.id.toInt() ?? -1,
-      title: track?.title ?? WindChimeCopy.appDisplayTitle,
+      title: track?.title ?? l10n.appName,
       artist: track?.artistDisplay ?? '',
       album: track?.albumName ?? '',
       coverPath: pb.activeMediumCoverPath ?? '',

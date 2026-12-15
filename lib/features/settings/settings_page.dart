@@ -8,6 +8,7 @@ import 'package:windchime/app/shell/navigation_state.dart';
 import 'package:windchime/app/state/windchime_state.dart';
 import 'package:windchime/app/theme/windchime_copywriting.dart';
 import 'package:windchime/app/theme/windchime_glass_theme.dart';
+import 'package:windchime/app/theme/windchime_l10n.dart';
 import 'package:windchime/app/theme/windchime_motion.dart';
 import 'package:windchime/app/widgets/ambient_cover_backdrop.dart';
 import 'package:windchime/app/widgets/feather_mask.dart';
@@ -17,12 +18,12 @@ import 'package:windchime/app/widgets/tactile_glass_button.dart';
 import 'package:windchime/app/widgets/windchime_icons.dart';
 import 'package:windchime/src/rust/api/commands/app.dart' as rust_app;
 import 'package:windchime/src/rust/api/commands/library.dart' as rust_lib;
-import 'package:windchime/src/rust/api/commands/migrate.dart' as rust_mig;
 import 'package:windchime/src/rust/api/dto.dart';
 
 /// Page 3: Pure Native Settings Hub (D2: no `ui_mode` selector; D3: no dual-kernel
-/// wizard; D8: real output sample rate diagnostics; D9: multi-folder manager;
-/// About `ヽ(=^･ω･^=)丿` easter egg & 4-line ASCII cat).
+/// wizard; D8: real output sample rate diagnostics; D9: multi-folder manager with
+/// integrated quick/full library scan; bilingual `zh`/`en` switch; About page with
+/// `ヽ(=^･ω･^=)丿` easter egg & aligned 4-line ASCII cat).
 class WindChimeSettingsPage extends ConsumerStatefulWidget {
   const WindChimeSettingsPage({super.key});
 
@@ -33,18 +34,10 @@ class WindChimeSettingsPage extends ConsumerStatefulWidget {
 
 class _WindChimeSettingsPageState extends ConsumerState<WindChimeSettingsPage> {
   List<LibraryRootDto> _roots = const [];
-  List<SuggestedMusicDir> _suggestedDirs = const [];
-  PlatformPermissions _permissions = PlatformPermissions.desktopDefault;
   AudioDiagnosticsDto? _audioDiag;
   int _notifRebuildCount = 0;
 
   final TextEditingController _manualPathController = TextEditingController();
-  final TextEditingController _legacyDirController = TextEditingController(
-    text: '/storage/emulated/0/Download/铃音',
-  );
-  MigrationReportDto? _migrationReport;
-  String? _migrationError;
-  bool _migrationBusy = false;
   SettingsSubPage _activeLevel2 = SettingsSubPage.uiAppearance;
   ProviderSubscription<SettingsSubPage>? _subPageSub;
   ProviderSubscription<int>? _rootsVersionSub;
@@ -87,22 +80,14 @@ class _WindChimeSettingsPageState extends ConsumerState<WindChimeSettingsPage> {
     _subPageSub?.close();
     _rootsVersionSub?.close();
     _manualPathController.dispose();
-    _legacyDirController.dispose();
     super.dispose();
   }
 
   Future<void> _refreshFoldersData() async {
     try {
       final roots = await rust_lib.listLibraryRoots();
-      final perms = await WindChimePlatformBridge.instance.checkPermissions();
-      final suggested = await WindChimePlatformBridge.instance
-          .getSuggestedMusicDirs();
       if (!mounted) return;
-      setState(() {
-        _roots = roots;
-        _permissions = perms;
-        _suggestedDirs = suggested;
-      });
+      setState(() => _roots = roots);
     } catch (_) {
       // Safe no-op in headless widget tests
     }
@@ -126,11 +111,14 @@ class _WindChimeSettingsPageState extends ConsumerState<WindChimeSettingsPage> {
   Future<void> _startScan({required bool fullRescan}) async {
     final sync = ref.read(librarySyncProvider);
     if (sync.scanning) return;
+    final l10n = ref.read(windChimeL10nProvider);
     HapticFeedback.lightImpact();
     try {
       await rust_lib.startScan(fullRescan: fullRescan);
     } catch (e) {
-      ref.read(toastProvider.notifier).show('启动扫描失败：$e');
+      ref
+          .read(toastProvider.notifier)
+          .show(l10n.scanStartFailedToast(l10n.formatError(e)));
     }
   }
 
@@ -141,6 +129,7 @@ class _WindChimeSettingsPageState extends ConsumerState<WindChimeSettingsPage> {
   ) async {
     final trimmed = path.trim();
     if (trimmed.isEmpty) return;
+    final l10n = ref.read(windChimeL10nProvider);
     try {
       await rust_lib.addLibraryRoot(
         path: trimmed,
@@ -149,11 +138,15 @@ class _WindChimeSettingsPageState extends ConsumerState<WindChimeSettingsPage> {
       );
       _manualPathController.clear();
       await _refreshFoldersData();
-      ref.read(toastProvider.notifier).show('已添加目录：$displayName，正在自动扫描…');
+      ref
+          .read(toastProvider.notifier)
+          .show(l10n.folderAddedToast(displayName.isEmpty ? trimmed : displayName));
       // Auto-trigger incremental scan so newly added folders appear immediately in Library!
       unawaited(_startScan(fullRescan: false));
     } catch (e) {
-      ref.read(toastProvider.notifier).show('添加目录失败：$e');
+      ref
+          .read(toastProvider.notifier)
+          .show(l10n.folderAddFailedToast(l10n.formatError(e)));
     }
   }
 
@@ -168,38 +161,15 @@ class _WindChimeSettingsPageState extends ConsumerState<WindChimeSettingsPage> {
     await _addFolder(picked, name, LibraryRootKindDto.userFolder);
   }
 
-  Future<void> _runMigration({required bool execute}) async {
-    final dir = _legacyDirController.text.trim();
-    if (dir.isEmpty) return;
-    setState(() {
-      _migrationBusy = true;
-      _migrationError = null;
-    });
-    try {
-      final report = execute
-          ? await rust_mig.executeLegacyMigration(legacyDir: dir)
-          : await rust_mig.dryRunLegacyMigration(legacyDir: dir);
-      if (!mounted) return;
-      setState(() {
-        _migrationReport = report;
-        _migrationBusy = false;
-      });
-      if (execute) {
-        ref.read(toastProvider.notifier).show(WindChimeCopy.toastMigrationDone);
-      }
-    } catch (e) {
-      if (!mounted) return;
-      setState(() {
-        _migrationError = e.toString();
-        _migrationBusy = false;
-      });
-    }
+  String _formatHex(Color c) {
+    return '#${c.toARGB32().toRadixString(16).padLeft(8, '0').substring(2).toUpperCase()}';
   }
 
   @override
   Widget build(BuildContext context) {
     final nav = ref.watch(shellNavigationProvider);
     final glass = WindChimeGlassTheme.of(context);
+    final l10n = ref.watch(windChimeL10nProvider);
     final media = MediaQuery.of(context);
     final contentWidth = (media.size.width * 0.90).clamp(280.0, 520.0);
 
@@ -263,6 +233,7 @@ class _WindChimeSettingsPageState extends ConsumerState<WindChimeSettingsPage> {
                                         width: contentWidth,
                                         child: _buildRootPage(
                                           glass,
+                                          l10n,
                                           nav,
                                           media.padding.bottom + 140,
                                         ),
@@ -287,6 +258,7 @@ class _WindChimeSettingsPageState extends ConsumerState<WindChimeSettingsPage> {
                                         child: _buildLevel2Page(
                                           _activeLevel2,
                                           glass,
+                                          l10n,
                                           subPageBottomPad,
                                         ),
                                       ),
@@ -309,6 +281,7 @@ class _WindChimeSettingsPageState extends ConsumerState<WindChimeSettingsPage> {
                                         width: contentWidth,
                                         child: _buildBlurSliderPage(
                                           glass,
+                                          l10n,
                                           subPageBottomPad,
                                         ),
                                       ),
@@ -332,17 +305,18 @@ class _WindChimeSettingsPageState extends ConsumerState<WindChimeSettingsPage> {
   Widget _buildLevel2Page(
     SettingsSubPage sub,
     WindChimeGlassTheme glass,
+    WindChimeL10n l10n,
     double bottomPad,
   ) {
     return switch (sub) {
-      SettingsSubPage.uiAppearance => _buildUiAppearancePage(glass, bottomPad),
+      SettingsSubPage.uiAppearance =>
+        _buildUiAppearancePage(glass, l10n, bottomPad),
       SettingsSubPage.audioDiagnostics =>
-        _buildAudioDiagnosticsPage(glass, bottomPad),
+        _buildAudioDiagnosticsPage(glass, l10n, bottomPad),
       SettingsSubPage.folderManager =>
-        _buildFolderManagerPage(glass, bottomPad),
-      SettingsSubPage.migration => _buildMigrationPage(glass, bottomPad),
-      SettingsSubPage.about => _buildAboutPage(glass, bottomPad),
-      _ => _buildUiAppearancePage(glass, bottomPad),
+        _buildFolderManagerPage(glass, l10n, bottomPad),
+      SettingsSubPage.about => _buildAboutPage(glass, l10n, bottomPad),
+      _ => _buildUiAppearancePage(glass, l10n, bottomPad),
     };
   }
 
@@ -352,10 +326,11 @@ class _WindChimeSettingsPageState extends ConsumerState<WindChimeSettingsPage> {
 
   Widget _buildRootPage(
     WindChimeGlassTheme glass,
+    WindChimeL10n l10n,
     ShellNavigationState nav,
     double bottomPad,
   ) {
-    final sync = ref.watch(librarySyncProvider);
+    final currentLang = ref.watch(uiPrefsProvider.select((s) => s.language));
 
     return WindChimeFeatherMask(
       key: const ValueKey<SettingsSubPage>(SettingsSubPage.root),
@@ -366,7 +341,7 @@ class _WindChimeSettingsPageState extends ConsumerState<WindChimeSettingsPage> {
         ),
         padding: EdgeInsets.only(top: 6, bottom: bottomPad),
         children: [
-          // Circular 100×100 Glass Gear Crest + Title (`setting.css:26-55` / `ref_p3.png`)
+          // Circular 96×96 Glass Gear Crest + Title (`setting.css:26-55`)
           Center(
             child: Column(
               children: [
@@ -384,7 +359,7 @@ class _WindChimeSettingsPageState extends ConsumerState<WindChimeSettingsPage> {
                 ),
                 const SizedBox(height: 12),
                 Text(
-                  '设置',
+                  l10n.settingsTitle,
                   style: TextStyle(
                     fontSize: 18,
                     fontWeight: FontWeight.w700,
@@ -396,7 +371,7 @@ class _WindChimeSettingsPageState extends ConsumerState<WindChimeSettingsPage> {
           ),
           const SizedBox(height: 26),
 
-          // Dual Core Card: UI Appearance | Audio & Diagnostics (`setting_config`: 100px)
+          // Dual Core Card: UI Appearance | Audio & Diagnostics (`setting_config`: 98px)
           WindChimeGlassContainer(
             height: 98,
             borderRadius: BorderRadius.circular(25),
@@ -404,6 +379,8 @@ class _WindChimeSettingsPageState extends ConsumerState<WindChimeSettingsPage> {
               children: [
                 Expanded(
                   child: WindChimeTactileButton(
+                    width: double.infinity,
+                    height: double.infinity,
                     pressedScale: WindChimeMotion.scaleContainerPress,
                     onTap: () => ref
                         .read(shellNavigationProvider.notifier)
@@ -418,7 +395,9 @@ class _WindChimeSettingsPageState extends ConsumerState<WindChimeSettingsPage> {
                         ),
                         const SizedBox(height: 6),
                         Text(
-                          'UI 外观设置',
+                          l10n.uiAppearanceTitle,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
                           style: TextStyle(
                             fontSize: 13.5,
                             fontWeight: FontWeight.w700,
@@ -439,6 +418,8 @@ class _WindChimeSettingsPageState extends ConsumerState<WindChimeSettingsPage> {
                 ),
                 Expanded(
                   child: WindChimeTactileButton(
+                    width: double.infinity,
+                    height: double.infinity,
                     pressedScale: WindChimeMotion.scaleContainerPress,
                     onTap: () {
                       unawaited(_refreshDiagnostics());
@@ -456,7 +437,9 @@ class _WindChimeSettingsPageState extends ConsumerState<WindChimeSettingsPage> {
                         ),
                         const SizedBox(height: 6),
                         Text(
-                          '音频与诊断',
+                          l10n.audioDiagnosticsTitle,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
                           style: TextStyle(
                             fontSize: 13.5,
                             fontWeight: FontWeight.w700,
@@ -472,66 +455,12 @@ class _WindChimeSettingsPageState extends ConsumerState<WindChimeSettingsPage> {
           ),
           const SizedBox(height: 14),
 
-          // Quick Scan & Full Rescan Capsules (Full Rescan wires confirm dialog — fixes B8!)
-          _settingsRow(
-            glass: glass,
-            icon: Icons.bolt_rounded,
-            title: '快速扫描曲库',
-            subtitle: sync.scanning && !sync.fullRescan
-                ? '扫描中 ${sync.scanned}/${sync.total}...'
-                : '增量识别新增与变更音频',
-            trailing: sync.scanning && !sync.fullRescan
-                ? SizedBox(
-                    width: 18,
-                    height: 18,
-                    child: CircularProgressIndicator(
-                      strokeWidth: 2,
-                      color: glass.accentColor,
-                    ),
-                  )
-                : null,
-            onTap: () => unawaited(_startScan(fullRescan: false)),
-          ),
-          const SizedBox(height: 10),
-          _settingsRow(
-            glass: glass,
-            icon: Icons.refresh_rounded,
-            title: '完整扫描曲库',
-            subtitle: sync.scanning && sync.fullRescan
-                ? '重建中 ${sync.scanned}/${sync.total}...'
-                : '重新解析全部元数据与封面',
-            trailing: sync.scanning && sync.fullRescan
-                ? SizedBox(
-                    width: 18,
-                    height: 18,
-                    child: CircularProgressIndicator(
-                      strokeWidth: 2,
-                      color: glass.accentColor,
-                    ),
-                  )
-                : null,
-            onTap: () {
-              if (sync.scanning) return;
-              ref
-                  .read(shellNavigationProvider.notifier)
-                  .openConfirmDialog(
-                    ConfirmDialogPayload(
-                      title: '确认完整扫描曲库？',
-                      message: '将重新提取全部音乐文件的元数据与封面缓存，曲库较大时可能需要数秒。',
-                      confirmLabel: '开始完整扫描',
-                      onConfirm: () => unawaited(_startScan(fullRescan: true)),
-                    ),
-                  );
-            },
-          ),
-          const SizedBox(height: 10),
-
-          // D9 Multi-Folder Manager
+          // D9 Multi-Folder Manager (with integrated Quick Scan & Full Rescan!)
           _settingsRow(
             glass: glass,
             icon: Icons.folder_copy_outlined,
-            title: '曲库文件夹管理',
-            subtitle: '自由添加多个本地音乐目录与授权',
+            title: l10n.folderManagerTitle,
+            subtitle: l10n.folderManagerSubtitle,
             onTap: () {
               unawaited(_refreshFoldersData());
               ref
@@ -541,27 +470,83 @@ class _WindChimeSettingsPageState extends ConsumerState<WindChimeSettingsPage> {
           ),
           const SizedBox(height: 10),
 
-          // v0.8 Two-Phase Read-Only Migration
-          _settingsRow(
-            glass: glass,
-            icon: Icons.move_down_rounded,
-            title: '迁移旧版 v0.8 数据',
-            subtitle: '只读导入收藏、播放队列、进度与主题色',
-            onTap: () => ref
-                .read(shellNavigationProvider.notifier)
-                .openSettingsSubPage(SettingsSubPage.migration),
-          ),
-          const SizedBox(height: 10),
-
-          // Interactive 3-Step Gesture Playground (re-openable anytime, doc/01 §5)
-          _settingsRow(
-            glass: glass,
-            icon: Icons.touch_app_rounded,
-            title: '手势交互小课堂',
-            subtitle: '随时体验迷你栏切歌、长按精调与队列单手柄操作',
-            onTap: () => ref
-                .read(shellNavigationProvider.notifier)
-                .openModal(ActiveModalKind.onboarding),
+          // Bilingual Language Switch (`中文` | `English`) persisted in SQLite `app_kv`
+          WindChimeGlassContainer(
+            height: 62,
+            borderRadius: BorderRadius.circular(22),
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            child: Row(
+              children: [
+                Icon(
+                  Icons.translate_rounded,
+                  size: 22,
+                  color: glass.foregroundColor,
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        l10n.languageTitle,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 14.5,
+                          fontWeight: FontWeight.w700,
+                          color: glass.foregroundStrongColor,
+                        ),
+                      ),
+                      Text(
+                        l10n.languageSubtitle,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 11.5,
+                          color: glass.foregroundMutedColor,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    for (final lang in WindChimeLanguage.values) ...[
+                      if (lang != WindChimeLanguage.values.first)
+                        const SizedBox(width: 6),
+                      WindChimeTactileButton(
+                        useGlassContainer: true,
+                        height: 32,
+                        minTouchSize: 34,
+                        padding: const EdgeInsets.symmetric(horizontal: 11),
+                        borderRadius: BorderRadius.circular(16),
+                        isActive: currentLang == lang,
+                        pressedScale: WindChimeMotion.scaleButtonPress,
+                        onTap: () {
+                          HapticFeedback.selectionClick();
+                          unawaited(
+                            ref
+                                .read(uiPrefsProvider.notifier)
+                                .setLanguage(lang),
+                          );
+                        },
+                        builder: (_, fg, _) => Text(
+                          lang.nativeLabel,
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w700,
+                            color: currentLang == lang ? glass.accentColor : fg,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ],
+            ),
           ),
           const SizedBox(height: 10),
 
@@ -571,8 +556,8 @@ class _WindChimeSettingsPageState extends ConsumerState<WindChimeSettingsPage> {
             icon: Icons.pets_rounded,
             title: nav.aboutEasterEggTriggered
                 ? WindChimeCopy.menuAboutEasterEgg
-                : '关于铃音',
-            subtitle: WindChimeCopy.pageAboutSlogan,
+                : l10n.aboutTitle,
+            subtitle: l10n.aboutSlogan,
             onTap: () => ref
                 .read(shellNavigationProvider.notifier)
                 .openSettingsSubPage(SettingsSubPage.about),
@@ -586,13 +571,17 @@ class _WindChimeSettingsPageState extends ConsumerState<WindChimeSettingsPage> {
   // Page 3.1: UI Appearance Settings (Taskbar hidden automatically!)
   // -------------------------------------------------------------------------
 
-  Widget _buildUiAppearancePage(WindChimeGlassTheme glass, double bottomPad) {
+  Widget _buildUiAppearancePage(
+    WindChimeGlassTheme glass,
+    WindChimeL10n l10n,
+    double bottomPad,
+  ) {
     final prefs = ref.watch(uiPrefsProvider);
 
     return Column(
       key: const ValueKey<SettingsSubPage>(SettingsSubPage.uiAppearance),
       children: [
-        _subPageHeader('UI 外观设置', glass),
+        _subPageHeader(l10n.uiAppearanceTitle, glass, l10n),
         const SizedBox(height: 14),
         Expanded(
           child: ListView(
@@ -601,7 +590,7 @@ class _WindChimeSettingsPageState extends ConsumerState<WindChimeSettingsPage> {
             children: [
               // Button Press Highlight Toggle
               WindChimeGlassContainer(
-                height: 60,
+                height: 62,
                 borderRadius: BorderRadius.circular(22),
                 padding: const EdgeInsets.symmetric(horizontal: 16),
                 child: Row(
@@ -612,7 +601,7 @@ class _WindChimeSettingsPageState extends ConsumerState<WindChimeSettingsPage> {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text(
-                            '允许图标点击高亮',
+                            l10n.buttonHighlightTitle,
                             style: TextStyle(
                               fontSize: 14.5,
                               fontWeight: FontWeight.w700,
@@ -620,7 +609,9 @@ class _WindChimeSettingsPageState extends ConsumerState<WindChimeSettingsPage> {
                             ),
                           ),
                           Text(
-                            '按下按键时瞬间绽放主题强调色光晕',
+                            l10n.buttonHighlightSubtitle,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
                             style: TextStyle(
                               fontSize: 11.5,
                               color: glass.foregroundMutedColor,
@@ -629,6 +620,7 @@ class _WindChimeSettingsPageState extends ConsumerState<WindChimeSettingsPage> {
                         ],
                       ),
                     ),
+                    const SizedBox(width: 8),
                     WindChimeGlassToggle(
                       value: prefs.buttonHighlightEnabled,
                       onChanged: (v) => unawaited(
@@ -642,75 +634,64 @@ class _WindChimeSettingsPageState extends ConsumerState<WindChimeSettingsPage> {
               ),
               const SizedBox(height: 12),
 
-              // Accent Color Row with Reset to Sakura Pink (#F4C6CE) + HSV Picker
-              WindChimeGlassContainer(
+              // Accent Color Row: displays current `#RRGGBB` hex + color circle swatch -> HSV Picker
+              WindChimeTactileButton(
+                useGlassContainer: true,
+                width: double.infinity,
                 height: 64,
                 borderRadius: BorderRadius.circular(22),
                 padding: const EdgeInsets.symmetric(horizontal: 16),
-                child: Row(
+                pressedScale: WindChimeMotion.scaleContainerPress,
+                onTap: () => ref
+                    .read(shellNavigationProvider.notifier)
+                    .openModal(ActiveModalKind.colorPicker),
+                builder: (_, _, _) => Row(
                   children: [
                     Expanded(
-                      child: GestureDetector(
-                        behavior: HitTestBehavior.opaque,
-                        onTap: () => ref
-                            .read(shellNavigationProvider.notifier)
-                            .openModal(ActiveModalKind.colorPicker),
-                        child: Column(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              '修改主题色',
-                              style: TextStyle(
-                                fontSize: 14.5,
-                                fontWeight: FontWeight.w700,
-                                color: glass.foregroundStrongColor,
-                              ),
+                      child: Column(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            l10n.accentColorTitle,
+                            style: TextStyle(
+                              fontSize: 14.5,
+                              fontWeight: FontWeight.w700,
+                              color: glass.foregroundStrongColor,
                             ),
-                            Text(
-                              '支持 HSV 拾色与当前封面三分主色',
-                              style: TextStyle(
-                                fontSize: 11.5,
-                                color: glass.foregroundMutedColor,
-                              ),
+                          ),
+                          Text(
+                            l10n.accentColorSubtitle,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 11.5,
+                              color: glass.foregroundMutedColor,
                             ),
-                          ],
-                        ),
-                      ),
-                    ),
-                    WindChimeTactileButton(
-                      useGlassContainer: true,
-                      height: 30,
-                      minTouchSize: 36,
-                      padding: const EdgeInsets.symmetric(horizontal: 10),
-                      borderRadius: BorderRadius.circular(15),
-                      onTap: () => unawaited(
-                        ref.read(uiPrefsProvider.notifier).resetAccentColor(),
-                      ),
-                      builder: (_, fg, _) => Text(
-                        '樱花粉',
-                        style: TextStyle(
-                          fontSize: 11.5,
-                          fontWeight: FontWeight.w600,
-                          color: fg,
-                        ),
+                          ),
+                        ],
                       ),
                     ),
                     const SizedBox(width: 10),
-                    GestureDetector(
-                      onTap: () => ref
-                          .read(shellNavigationProvider.notifier)
-                          .openModal(ActiveModalKind.colorPicker),
-                      child: Container(
-                        width: 28,
-                        height: 28,
-                        decoration: BoxDecoration(
-                          color: prefs.accentColor,
-                          shape: BoxShape.circle,
-                          border: Border.all(
-                            color: Colors.white.withValues(alpha: 0.8),
-                            width: 1.5,
-                          ),
+                    Text(
+                      _formatHex(prefs.accentColor),
+                      style: TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w600,
+                        color: glass.foregroundColor,
+                        fontFeatures: const [FontFeature.tabularFigures()],
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Container(
+                      width: 26,
+                      height: 26,
+                      decoration: BoxDecoration(
+                        color: prefs.accentColor,
+                        shape: BoxShape.circle,
+                        border: Border.all(
+                          color: Colors.white.withValues(alpha: 0.8),
+                          width: 1.5,
                         ),
                       ),
                     ),
@@ -719,20 +700,18 @@ class _WindChimeSettingsPageState extends ConsumerState<WindChimeSettingsPage> {
               ),
               const SizedBox(height: 12),
 
-              // Background Blur Intensity Row -> Full-bleed Slider Page
+              // Background Blur Intensity Row: neutral right-side `50px` value (NOT accent-highlighted)
               _settingsRow(
                 glass: glass,
                 icon: Icons.blur_on_rounded,
-                title: '背景模糊度',
-                subtitle: prefs.blurIntensity <= 10
-                    ? '已自动启用二级局部毛玻璃保护可读性'
-                    : '调节全屏专辑封面氛围模糊强度',
+                title: l10n.blurIntensityTitle,
+                subtitle: l10n.blurIntensitySubtitle(prefs.blurIntensity),
                 trailing: Text(
                   '${prefs.blurIntensity.round()}px',
                   style: TextStyle(
                     fontSize: 14,
-                    fontWeight: FontWeight.w700,
-                    color: glass.accentColor,
+                    fontWeight: FontWeight.w600,
+                    color: glass.foregroundColor,
                     fontFeatures: const [FontFeature.tabularFigures()],
                   ),
                 ),
@@ -751,13 +730,17 @@ class _WindChimeSettingsPageState extends ConsumerState<WindChimeSettingsPage> {
   // Page 3.2: Handle-Free Full-Fill Liquid Blur Slider (0px..50px, Taskbar hidden!)
   // -------------------------------------------------------------------------
 
-  Widget _buildBlurSliderPage(WindChimeGlassTheme glass, double bottomPad) {
+  Widget _buildBlurSliderPage(
+    WindChimeGlassTheme glass,
+    WindChimeL10n l10n,
+    double bottomPad,
+  ) {
     final blur = ref.watch(uiPrefsProvider.select((s) => s.blurIntensity));
 
     return Column(
       key: const ValueKey<SettingsSubPage>(SettingsSubPage.blurSlider),
       children: [
-        _subPageHeader('背景模糊度', glass),
+        _subPageHeader(l10n.blurIntensityTitle, glass, l10n),
         const Spacer(),
         Text(
           '${blur.round()} px',
@@ -768,24 +751,7 @@ class _WindChimeSettingsPageState extends ConsumerState<WindChimeSettingsPage> {
             fontFeatures: const [FontFeature.tabularFigures()],
           ),
         ),
-        const SizedBox(height: 8),
-        WindChimeGlassContainer(
-          borderRadius: BorderRadius.circular(18),
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
-          child: Text(
-            blur <= 10.0
-                ? 'blur ≤ 10px：已自动开启二级局部毛玻璃 (材质 D)'
-                : 'blur > 10px：零离屏开销纯内发光渲染',
-            style: TextStyle(
-              fontSize: 12,
-              fontWeight: FontWeight.w600,
-              color: blur <= 10.0
-                  ? glass.accentColor
-                  : glass.foregroundColor,
-            ),
-          ),
-        ),
-        const SizedBox(height: 28),
+        const SizedBox(height: 32),
         // Full-fill handle-free liquid capsule slider
         LayoutBuilder(
           builder: (context, constraints) {
@@ -830,7 +796,7 @@ class _WindChimeSettingsPageState extends ConsumerState<WindChimeSettingsPage> {
                         mainAxisAlignment: MainAxisAlignment.spaceBetween,
                         children: [
                           Text(
-                            '0px 清晰',
+                            l10n.blurClearLabel,
                             style: TextStyle(
                               fontSize: 12,
                               fontWeight: FontWeight.w700,
@@ -838,7 +804,7 @@ class _WindChimeSettingsPageState extends ConsumerState<WindChimeSettingsPage> {
                             ),
                           ),
                           Text(
-                            '50px 氛围',
+                            l10n.blurAmbientLabel,
                             style: TextStyle(
                               fontSize: 12,
                               fontWeight: FontWeight.w700,
@@ -865,6 +831,7 @@ class _WindChimeSettingsPageState extends ConsumerState<WindChimeSettingsPage> {
 
   Widget _buildAudioDiagnosticsPage(
     WindChimeGlassTheme glass,
+    WindChimeL10n l10n,
     double bottomPad,
   ) {
     final prefs = ref.watch(uiPrefsProvider);
@@ -873,7 +840,7 @@ class _WindChimeSettingsPageState extends ConsumerState<WindChimeSettingsPage> {
     return Column(
       key: const ValueKey<SettingsSubPage>(SettingsSubPage.audioDiagnostics),
       children: [
-        _subPageHeader('音频与诊断', glass),
+        _subPageHeader(l10n.audioDiagnosticsTitle, glass, l10n),
         const SizedBox(height: 12),
         Expanded(
           child: ListView(
@@ -887,7 +854,7 @@ class _WindChimeSettingsPageState extends ConsumerState<WindChimeSettingsPage> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      '风铃 Rust 音频引擎实时状态',
+                      l10n.engineLiveStatusTitle,
                       style: TextStyle(
                         fontSize: 14.5,
                         fontWeight: FontWeight.w700,
@@ -896,31 +863,31 @@ class _WindChimeSettingsPageState extends ConsumerState<WindChimeSettingsPage> {
                     ),
                     const SizedBox(height: 10),
                     _diagLine(
-                      '当前输出后端',
-                      diag?.activeBackend.name ?? '未初始化',
+                      l10n.activeOutputBackend,
+                      diag?.activeBackend.name ?? l10n.notInitialized,
                       glass,
                     ),
                     _diagLine(
-                      '源文件采样率',
+                      l10n.sourceSampleRate,
                       diag?.sourceSampleRateHz != null
                           ? '${diag!.sourceSampleRateHz} Hz'
                           : '--',
                       glass,
                     ),
                     _diagLine(
-                      '设备真实输出采样率 (D8)',
+                      l10n.actualOutputSampleRate,
                       diag?.actualOutputSampleRateHz != null
                           ? '${diag!.actualOutputSampleRateHz} Hz'
                           : '--',
                       glass,
                     ),
                     _diagLine(
-                      '实时回调欠载 (xrun)',
+                      l10n.xrunCount,
                       '${diag?.xrunCount ?? BigInt.zero}',
                       glass,
                     ),
                     _diagLine(
-                      '前台通知重建次数 (节流检验)',
+                      l10n.notifRebuildCount,
                       '$_notifRebuildCount',
                       glass,
                     ),
@@ -935,7 +902,7 @@ class _WindChimeSettingsPageState extends ConsumerState<WindChimeSettingsPage> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      '高级输出后端回退',
+                      l10n.backendFallbackTitle,
                       style: TextStyle(
                         fontSize: 14.5,
                         fontWeight: FontWeight.w700,
@@ -944,7 +911,7 @@ class _WindChimeSettingsPageState extends ConsumerState<WindChimeSettingsPage> {
                     ),
                     const SizedBox(height: 4),
                     Text(
-                      '默认自动优先使用 AAudio 低延迟通道，如遇老机型蓝牙兼容性问题可手动回退。',
+                      l10n.backendFallbackHint,
                       style: TextStyle(
                         fontSize: 12,
                         color: glass.foregroundMutedColor,
@@ -958,12 +925,10 @@ class _WindChimeSettingsPageState extends ConsumerState<WindChimeSettingsPage> {
                         for (final opt in AudioBackendPreferenceDto.values)
                           WindChimeTactileButton(
                             useGlassContainer: true,
-                            minTouchSize: 40,
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 14,
-                              vertical: 8,
-                            ),
-                            borderRadius: BorderRadius.circular(18),
+                            height: 38,
+                            minTouchSize: 38,
+                            padding: const EdgeInsets.symmetric(horizontal: 14),
+                            borderRadius: BorderRadius.circular(19),
                             isActive: prefs.audioBackendPref == opt,
                             onTap: () => unawaited(
                               ref
@@ -971,14 +936,7 @@ class _WindChimeSettingsPageState extends ConsumerState<WindChimeSettingsPage> {
                                   .setAudioBackendPreference(opt),
                             ),
                             builder: (_, fg, _) => Text(
-                              switch (opt) {
-                                AudioBackendPreferenceDto.auto => '自动推荐',
-                                AudioBackendPreferenceDto.aAudio => 'AAudio',
-                                AudioBackendPreferenceDto.openSlEs =>
-                                  'OpenSL ES',
-                                AudioBackendPreferenceDto.audioTrack =>
-                                  'AudioTrack',
-                              },
+                              l10n.backendOptionLabel(opt),
                               style: TextStyle(
                                 fontSize: 12.5,
                                 fontWeight: FontWeight.w700,
@@ -999,137 +957,169 @@ class _WindChimeSettingsPageState extends ConsumerState<WindChimeSettingsPage> {
   }
 
   // -------------------------------------------------------------------------
-  // Page 3.4: Multi-Folder Library Roots Manager (D9)
+  // Page 3.4: Multi-Folder Library Roots Manager & Integrated Scan (D9)
   // -------------------------------------------------------------------------
 
-  Widget _buildFolderManagerPage(WindChimeGlassTheme glass, double bottomPad) {
+  Widget _buildFolderManagerPage(
+    WindChimeGlassTheme glass,
+    WindChimeL10n l10n,
+    double bottomPad,
+  ) {
+    final sync = ref.watch(librarySyncProvider);
+
     return Column(
       key: const ValueKey<SettingsSubPage>(SettingsSubPage.folderManager),
       children: [
-        _subPageHeader('曲库文件夹管理', glass),
+        _subPageHeader(l10n.folderManagerTitle, glass, l10n),
         const SizedBox(height: 12),
         Expanded(
           child: ListView(
             physics: const BouncingScrollPhysics(),
             padding: EdgeInsets.only(bottom: bottomPad),
             children: [
-              // Android Storage Permissions Panel
-              if (WindChimePlatformBridge.instance.isAndroidHost) ...[
-                WindChimeGlassContainer(
-                  borderRadius: BorderRadius.circular(22),
-                  padding: const EdgeInsets.all(14),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        '本地存储权限状态',
-                        style: TextStyle(
-                          fontSize: 13.5,
-                          fontWeight: FontWeight.w700,
-                          color: glass.foregroundStrongColor,
-                        ),
-                      ),
-                      const SizedBox(height: 6),
-                      Text(
-                        '音频读取：${_permissions.audio ? "已授权" : "未授权"} · 全盘直读 (.dsf/.dff/.m3u)：${_permissions.allFiles ? "已开启" : "未开启"}',
-                        style: TextStyle(
-                          fontSize: 12,
-                          color: glass.foregroundMutedColor,
-                        ),
-                      ),
-                      const SizedBox(height: 10),
-                      Row(
-                        children: [
-                          Expanded(
-                            child: WindChimeTactileButton(
-                              useGlassContainer: true,
-                              height: 38,
-                              borderRadius: BorderRadius.circular(19),
-                              onTap: () async {
-                                final res = await WindChimePlatformBridge
-                                    .instance
-                                    .requestAudioPermissions();
-                                if (mounted) setState(() => _permissions = res);
-                              },
-                              builder: (_, fg, _) => Text(
-                                '请求媒体权限',
-                                style: TextStyle(
-                                  fontSize: 12.5,
-                                  fontWeight: FontWeight.w700,
-                                  color: fg,
-                                ),
-                              ),
-                            ),
-                          ),
-                          const SizedBox(width: 8),
-                          Expanded(
-                            child: WindChimeTactileButton(
-                              useGlassContainer: true,
-                              height: 38,
-                              borderRadius: BorderRadius.circular(19),
-                              isActive: !_permissions.allFiles,
-                              onTap: () async {
-                                final res = await WindChimePlatformBridge
-                                    .instance
-                                    .requestAllFilesAccess();
-                                if (mounted) setState(() => _permissions = res);
-                              },
-                              builder: (_, fg, _) => Text(
-                                '开启全盘直读',
-                                style: TextStyle(
-                                  fontSize: 12.5,
-                                  fontWeight: FontWeight.w700,
-                                  color: fg,
-                                ),
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ],
-                  ),
-                ),
-                const SizedBox(height: 12),
-              ],
-
-              // Add Folder Actions (SAF picker + manual path input)
+              // Integrated Quick Scan & Full Rescan Action Row
               Row(
                 children: [
-                  if (WindChimePlatformBridge.instance.isAndroidHost)
-                    Expanded(
-                      child: WindChimeTactileButton(
-                        useGlassContainer: true,
-                        height: 44,
-                        borderRadius: BorderRadius.circular(22),
-                        onTap: () => unawaited(_pickFolderViaSaf()),
-                        builder: (_, fg, _) => Row(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          children: [
-                            Icon(
-                              Icons.create_new_folder_rounded,
-                              size: 18,
-                              color: fg,
-                            ),
-                            const SizedBox(width: 6),
-                            Text(
-                              '选择本地文件夹',
+                  Expanded(
+                    child: WindChimeTactileButton(
+                      useGlassContainer: true,
+                      width: double.infinity,
+                      height: 44,
+                      padding: const EdgeInsets.symmetric(horizontal: 14),
+                      borderRadius: BorderRadius.circular(22),
+                      onTap: () => unawaited(_startScan(fullRescan: false)),
+                      builder: (_, fg, _) => Row(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          if (sync.scanning && !sync.fullRescan)
+                            SizedBox(
+                              width: 15,
+                              height: 15,
+                              child: CircularProgressIndicator(
+                                strokeWidth: 2,
+                                color: glass.accentColor,
+                              ),
+                            )
+                          else
+                            Icon(Icons.bolt_rounded, size: 18, color: fg),
+                          const SizedBox(width: 6),
+                          Flexible(
+                            child: Text(
+                              sync.scanning && !sync.fullRescan
+                                  ? l10n.scanningCount(sync.scanned, sync.total)
+                                  : l10n.quickScan,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
                               style: TextStyle(
                                 fontSize: 13.5,
                                 fontWeight: FontWeight.w700,
                                 color: fg,
                               ),
                             ),
-                          ],
-                        ),
+                          ),
+                        ],
                       ),
                     ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: WindChimeTactileButton(
+                      useGlassContainer: true,
+                      width: double.infinity,
+                      height: 44,
+                      padding: const EdgeInsets.symmetric(horizontal: 14),
+                      borderRadius: BorderRadius.circular(22),
+                      onTap: () {
+                        if (sync.scanning) return;
+                        ref
+                            .read(shellNavigationProvider.notifier)
+                            .openConfirmDialog(
+                              ConfirmDialogPayload(
+                                title: l10n.confirmFullRescanTitle,
+                                message: l10n.confirmFullRescanMessage,
+                                confirmLabel: l10n.confirmFullRescanAction,
+                                onConfirm: () =>
+                                    unawaited(_startScan(fullRescan: true)),
+                              ),
+                            );
+                      },
+                      builder: (_, fg, _) => Row(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          if (sync.scanning && sync.fullRescan)
+                            SizedBox(
+                              width: 15,
+                              height: 15,
+                              child: CircularProgressIndicator(
+                                strokeWidth: 2,
+                                color: glass.accentColor,
+                              ),
+                            )
+                          else
+                            Icon(Icons.refresh_rounded, size: 18, color: fg),
+                          const SizedBox(width: 6),
+                          Flexible(
+                            child: Text(
+                              sync.scanning && sync.fullRescan
+                                  ? l10n.rebuildingCount(
+                                      sync.scanned,
+                                      sync.total,
+                                    )
+                                  : l10n.fullRescan,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 13.5,
+                                fontWeight: FontWeight.w700,
+                                color: fg,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
                 ],
               ),
               const SizedBox(height: 10),
+
+              // Pick Local Folder (Android SAF)
+              if (WindChimePlatformBridge.instance.isAndroidHost) ...[
+                WindChimeTactileButton(
+                  useGlassContainer: true,
+                  width: double.infinity,
+                  height: 44,
+                  padding: const EdgeInsets.symmetric(horizontal: 16),
+                  borderRadius: BorderRadius.circular(22),
+                  onTap: () => unawaited(_pickFolderViaSaf()),
+                  builder: (_, fg, _) => Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      Icon(
+                        Icons.create_new_folder_rounded,
+                        size: 18,
+                        color: fg,
+                      ),
+                      const SizedBox(width: 6),
+                      Text(
+                        l10n.pickLocalFolder,
+                        style: TextStyle(
+                          fontSize: 13.5,
+                          fontWeight: FontWeight.w700,
+                          color: fg,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 10),
+              ],
+
+              // Manual Folder Path Input (strictly validated in Rust for existence & readability!)
               WindChimeGlassContainer(
-                height: 44,
-                borderRadius: BorderRadius.circular(22),
-                padding: const EdgeInsets.only(left: 14, right: 6),
+                height: 46,
+                borderRadius: BorderRadius.circular(23),
+                padding: const EdgeInsets.only(left: 16, right: 6),
                 child: Row(
                   children: [
                     Expanded(
@@ -1142,7 +1132,7 @@ class _WindChimeSettingsPageState extends ConsumerState<WindChimeSettingsPage> {
                         decoration: InputDecoration(
                           isDense: true,
                           border: InputBorder.none,
-                          hintText: '手动输入目录路径（如 /storage/emulated/0/Music）',
+                          hintText: l10n.manualPathHint,
                           hintStyle: TextStyle(
                             fontSize: 12,
                             color: glass.foregroundMutedColor,
@@ -1150,14 +1140,13 @@ class _WindChimeSettingsPageState extends ConsumerState<WindChimeSettingsPage> {
                         ),
                       ),
                     ),
+                    const SizedBox(width: 6),
                     WindChimeTactileButton(
                       useGlassContainer: true,
+                      height: 34,
                       minTouchSize: 36,
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 12,
-                        vertical: 6,
-                      ),
-                      borderRadius: BorderRadius.circular(16),
+                      padding: const EdgeInsets.symmetric(horizontal: 14),
+                      borderRadius: BorderRadius.circular(17),
                       onTap: () {
                         final p = _manualPathController.text.trim();
                         if (p.isEmpty) return;
@@ -1171,7 +1160,7 @@ class _WindChimeSettingsPageState extends ConsumerState<WindChimeSettingsPage> {
                         );
                       },
                       builder: (_, fg, _) => Text(
-                        '添加',
+                        l10n.add,
                         style: TextStyle(
                           fontSize: 12.5,
                           fontWeight: FontWeight.w700,
@@ -1183,47 +1172,9 @@ class _WindChimeSettingsPageState extends ConsumerState<WindChimeSettingsPage> {
                 ),
               ),
 
-              // Suggested Common Directories on Android
-              if (_suggestedDirs.isNotEmpty) ...[
-                const SizedBox(height: 12),
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
-                  children: [
-                    for (final s in _suggestedDirs)
-                      WindChimeTactileButton(
-                        useGlassContainer: true,
-                        minTouchSize: 36,
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 12,
-                          vertical: 7,
-                        ),
-                        borderRadius: BorderRadius.circular(16),
-                        onTap: () => unawaited(
-                          _addFolder(
-                            s.path,
-                            s.displayName,
-                            s.kind == 'legacy_download_dir'
-                                ? LibraryRootKindDto.legacyDownloadDir
-                                : LibraryRootKindDto.userFolder,
-                          ),
-                        ),
-                        builder: (_, fg, _) => Text(
-                          '+ ${s.displayName}',
-                          style: TextStyle(
-                            fontSize: 12,
-                            fontWeight: FontWeight.w600,
-                            color: fg,
-                          ),
-                        ),
-                      ),
-                  ],
-                ),
-              ],
-
-              const SizedBox(height: 14),
+              const SizedBox(height: 16),
               Text(
-                '已配置的音乐目录 (${_roots.length})',
+                l10n.configuredFoldersHeader(_roots.length),
                 style: TextStyle(
                   fontSize: 12.5,
                   fontWeight: FontWeight.w700,
@@ -1236,7 +1187,7 @@ class _WindChimeSettingsPageState extends ConsumerState<WindChimeSettingsPage> {
                   padding: const EdgeInsets.symmetric(vertical: 20),
                   child: Center(
                     child: Text(
-                      '暂未添加任何音乐目录',
+                      l10n.noConfiguredFolders,
                       style: TextStyle(color: glass.foregroundMutedColor),
                     ),
                   ),
@@ -1245,7 +1196,7 @@ class _WindChimeSettingsPageState extends ConsumerState<WindChimeSettingsPage> {
                 for (final root in _roots) ...[
                   WindChimeGlassContainer(
                     borderRadius: BorderRadius.circular(20),
-                    padding: const EdgeInsets.fromLTRB(14, 10, 8, 10),
+                    padding: const EdgeInsets.fromLTRB(16, 12, 12, 12),
                     child: Row(
                       children: [
                         Expanded(
@@ -1254,6 +1205,8 @@ class _WindChimeSettingsPageState extends ConsumerState<WindChimeSettingsPage> {
                             children: [
                               Text(
                                 root.displayName,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
                                 style: TextStyle(
                                   fontSize: 14,
                                   fontWeight: FontWeight.w700,
@@ -1273,32 +1226,27 @@ class _WindChimeSettingsPageState extends ConsumerState<WindChimeSettingsPage> {
                             ],
                           ),
                         ),
-                        WindChimeGlassToggle(
-                          value: root.enabled,
-                          width: 44,
-                          height: 26,
-                          onChanged: (en) async {
-                            await rust_lib.setLibraryRootEnabled(
-                              rootId: root.id,
-                              enabled: en,
-                            );
-                            await _refreshFoldersData();
-                            unawaited(_startScan(fullRescan: false));
-                          },
-                        ),
+                        const SizedBox(width: 12),
+                        // Sleek circular glass delete button using original trash SVG
                         WindChimeTactileButton(
+                          useGlassContainer: true,
+                          width: 36,
+                          height: 36,
                           minTouchSize: 40,
-                          pressedScale: WindChimeMotion.scaleIconPress,
+                          circularHitTest: true,
+                          borderRadius: BorderRadius.circular(18),
+                          pressedScale: WindChimeMotion.scaleButtonPress,
+                          semanticLabel: l10n.removeFolderSemantic,
                           onTap: () async {
                             await rust_lib.removeLibraryRoot(rootId: root.id);
                             await _refreshFoldersData();
                             ref
                                 .read(toastProvider.notifier)
-                                .show('已移除目录：${root.displayName}');
+                                .show(l10n.folderRemovedToast(root.displayName));
                           },
-                          builder: (_, _, _) => Icon(
-                            Icons.delete_outline_rounded,
-                            size: 20,
+                          builder: (_, _, _) => WindChimeIcon(
+                            WindChimeIconData.trash,
+                            size: 17,
                             color: glass.warningColor,
                           ),
                         ),
@@ -1315,162 +1263,18 @@ class _WindChimeSettingsPageState extends ConsumerState<WindChimeSettingsPage> {
   }
 
   // -------------------------------------------------------------------------
-  // Page 3.5: Legacy v0.8 Two-Phase Read-Only Migrator
+  // Page 3.5: About Page with Signature 4-Line ASCII Cat (doc/01 §3.2)
   // -------------------------------------------------------------------------
 
-  Widget _buildMigrationPage(WindChimeGlassTheme glass, double bottomPad) {
-    final rep = _migrationReport;
-    return Column(
-      key: const ValueKey<SettingsSubPage>(SettingsSubPage.migration),
-      children: [
-        _subPageHeader('迁移旧版 v0.8 数据', glass),
-        const SizedBox(height: 12),
-        Expanded(
-          child: ListView(
-            physics: const BouncingScrollPhysics(),
-            padding: EdgeInsets.only(bottom: bottomPad),
-            children: [
-              WindChimeGlassContainer(
-                borderRadius: BorderRadius.circular(22),
-                padding: const EdgeInsets.all(16),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      '两阶段只读安全迁移（绝不改动旧文件）',
-                      style: TextStyle(
-                        fontSize: 14,
-                        fontWeight: FontWeight.w700,
-                        color: glass.foregroundStrongColor,
-                      ),
-                    ),
-                    const SizedBox(height: 6),
-                    Text(
-                      '仅读取 like.json、play_list.json、audio_player.json、config.json 与主题偏好。请先预检对账，再执行导入。',
-                      style: TextStyle(
-                        fontSize: 12,
-                        color: glass.foregroundMutedColor,
-                      ),
-                    ),
-                    const SizedBox(height: 12),
-                    WindChimeGlassContainer(
-                      height: 42,
-                      borderRadius: BorderRadius.circular(16),
-                      padding: const EdgeInsets.symmetric(horizontal: 12),
-                      child: Center(
-                        child: TextField(
-                          controller: _legacyDirController,
-                          style: TextStyle(
-                            fontSize: 13,
-                            color: glass.foregroundStrongColor,
-                          ),
-                          decoration: const InputDecoration(
-                            isDense: true,
-                            border: InputBorder.none,
-                            hintText: '旧版配置根目录路径',
-                          ),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(height: 12),
-                    Row(
-                      children: [
-                        Expanded(
-                          child: WindChimeTactileButton(
-                            useGlassContainer: true,
-                            height: 42,
-                            borderRadius: BorderRadius.circular(21),
-                            onTap: _migrationBusy
-                                ? null
-                                : () => unawaited(_runMigration(execute: false)),
-                            builder: (_, fg, _) => Text(
-                              '第一步：只读预检',
-                              style: TextStyle(
-                                fontSize: 13,
-                                fontWeight: FontWeight.w700,
-                                color: fg,
-                              ),
-                            ),
-                          ),
-                        ),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: WindChimeTactileButton(
-                            useGlassContainer: true,
-                            height: 42,
-                            borderRadius: BorderRadius.circular(21),
-                            isActive: true,
-                            onTap: _migrationBusy
-                                ? null
-                                : () => unawaited(_runMigration(execute: true)),
-                            builder: (_, fg, _) => Text(
-                              '第二步：执行导入',
-                              style: TextStyle(
-                                fontSize: 13,
-                                fontWeight: FontWeight.w700,
-                                color: fg,
-                              ),
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                    if (_migrationError != null) ...[
-                      const SizedBox(height: 10),
-                      Text(
-                        _migrationError!,
-                        style: TextStyle(
-                          fontSize: 12,
-                          color: glass.warningColor,
-                        ),
-                      ),
-                    ],
-                    if (rep != null) ...[
-                      const SizedBox(height: 14),
-                      Divider(color: glass.dividerColor, height: 1),
-                      const SizedBox(height: 10),
-                      _diagLine(
-                        '模式',
-                        rep.dryRun ? '仅预检（未写入）' : '已原子写入 SQLite',
-                        glass,
-                      ),
-                      _diagLine(
-                        '我的喜欢',
-                        '${rep.favoritesImported} / ${rep.favoritesFound}',
-                        glass,
-                      ),
-                      _diagLine(
-                        '播放队列',
-                        '${rep.queueImported} / ${rep.queueFound}',
-                        glass,
-                      ),
-                      _diagLine(
-                        '播放进度恢复',
-                        rep.playbackStateRestored ? '是' : '否',
-                        glass,
-                      ),
-                      _diagLine('外观与偏好项', '${rep.preferencesImported}', glass),
-                      _diagLine('失联孤儿路径', '${rep.orphanPaths.length}', glass),
-                    ],
-                  ],
-                ),
-              ),
-            ],
-          ),
-        ),
-      ],
-    );
-  }
-
-  // -------------------------------------------------------------------------
-  // Page 3.6: About Page with Signature 4-Line ASCII Cat (doc/01 §3.2)
-  // -------------------------------------------------------------------------
-
-  Widget _buildAboutPage(WindChimeGlassTheme glass, double bottomPad) {
+  Widget _buildAboutPage(
+    WindChimeGlassTheme glass,
+    WindChimeL10n l10n,
+    double bottomPad,
+  ) {
     return Column(
       key: const ValueKey<SettingsSubPage>(SettingsSubPage.about),
       children: [
-        _subPageHeader('关于铃音', glass),
+        _subPageHeader(l10n.aboutTitle, glass, l10n),
         const SizedBox(height: 18),
         Expanded(
           child: SingleChildScrollView(
@@ -1478,7 +1282,7 @@ class _WindChimeSettingsPageState extends ConsumerState<WindChimeSettingsPage> {
             child: WindChimeGlassContainer(
               width: double.infinity,
               borderRadius: BorderRadius.circular(25),
-              padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 28),
+              padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 30),
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
@@ -1491,49 +1295,43 @@ class _WindChimeSettingsPageState extends ConsumerState<WindChimeSettingsPage> {
                       fit: BoxFit.cover,
                     ),
                   ),
-                  const SizedBox(height: 16),
-                  Text(
-                    WindChimeCopy.asciiCat,
-                    style: TextStyle(
-                      fontFamily: 'monospace',
-                      fontSize: 19,
-                      height: 1.35,
-                      fontWeight: FontWeight.w600,
-                      color: glass.readableAccentColor,
+                  const SizedBox(height: 18),
+                  // Proportional sans font with strict left alignment matching original `setting_about.ets`
+                  Center(
+                    child: Text(
+                      WindChimeCopy.asciiCat,
+                      textAlign: TextAlign.left,
+                      style: TextStyle(
+                        fontSize: 18,
+                        height: 1.35,
+                        fontWeight: FontWeight.w500,
+                        color: glass.readableAccentColor,
+                      ),
                     ),
                   ),
-                  const SizedBox(height: 18),
+                  const SizedBox(height: 20),
                   Text(
-                    WindChimeCopy.appDisplayTitle,
+                    l10n.appName,
                     style: TextStyle(
-                      fontSize: 20,
+                      fontSize: 21,
                       fontWeight: FontWeight.w700,
                       color: glass.foregroundStrongColor,
                     ),
                   ),
-                  const SizedBox(height: 6),
+                  const SizedBox(height: 8),
                   Text(
-                    WindChimeCopy.pageAboutSlogan,
+                    l10n.aboutSlogan,
+                    textAlign: TextAlign.center,
                     style: TextStyle(
                       fontSize: 13.5,
                       color: glass.foregroundColor,
                     ),
                   ),
-                  const SizedBox(height: 16),
+                  const SizedBox(height: 18),
                   Divider(color: glass.dividerColor, height: 1),
                   const SizedBox(height: 14),
                   Text(
-                    'Rust 无锁音频/DSD 引擎 × 100% 纯原生 Flutter 液态玻璃\n零云端 · 零广告 · 零推荐流',
-                    textAlign: TextAlign.center,
-                    style: TextStyle(
-                      fontSize: 12,
-                      height: 1.5,
-                      color: glass.foregroundMutedColor,
-                    ),
-                  ),
-                  const SizedBox(height: 14),
-                  Text(
-                    '${WindChimeCopy.menuCommunity} · Nekofox-POT',
+                    '${l10n.communityLabel} · Nekofox-POT',
                     style: TextStyle(
                       fontSize: 12.5,
                       fontWeight: FontWeight.w600,
@@ -1549,16 +1347,21 @@ class _WindChimeSettingsPageState extends ConsumerState<WindChimeSettingsPage> {
     );
   }
 
-  Widget _subPageHeader(String title, WindChimeGlassTheme glass) {
+  Widget _subPageHeader(
+    String title,
+    WindChimeGlassTheme glass,
+    WindChimeL10n l10n,
+  ) {
     return Row(
       children: [
         WindChimeTactileButton(
           useGlassContainer: true,
           width: 44,
           height: 44,
+          circularHitTest: true,
           borderRadius: BorderRadius.circular(22),
           pressedScale: WindChimeMotion.scaleButtonPress,
-          semanticLabel: '返回',
+          semanticLabel: l10n.back,
           onTap: () => ref.read(shellNavigationProvider.notifier).consumeBack(),
           builder: (_, fg, _) => WindChimeIcon(
             WindChimeIconData.chevronBack,
@@ -1570,6 +1373,8 @@ class _WindChimeSettingsPageState extends ConsumerState<WindChimeSettingsPage> {
         Expanded(
           child: Text(
             title,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
             style: TextStyle(
               fontSize: 18,
               fontWeight: FontWeight.w700,
@@ -1591,6 +1396,7 @@ class _WindChimeSettingsPageState extends ConsumerState<WindChimeSettingsPage> {
   }) {
     return WindChimeTactileButton(
       useGlassContainer: true,
+      width: double.infinity,
       height: 62,
       borderRadius: BorderRadius.circular(22),
       padding: const EdgeInsets.symmetric(horizontal: 16),
@@ -1644,10 +1450,15 @@ class _WindChimeSettingsPageState extends ConsumerState<WindChimeSettingsPage> {
       child: Row(
         mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: [
-          Text(
-            label,
-            style: TextStyle(fontSize: 12.5, color: glass.foregroundMutedColor),
+          Flexible(
+            child: Text(
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(fontSize: 12.5, color: glass.foregroundMutedColor),
+            ),
           ),
+          const SizedBox(width: 10),
           Text(
             value,
             style: TextStyle(

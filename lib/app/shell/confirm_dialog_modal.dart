@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:windchime/app/shell/navigation_state.dart';
 import 'package:windchime/app/theme/windchime_glass_theme.dart';
+import 'package:windchime/app/theme/windchime_l10n.dart';
 import 'package:windchime/app/theme/windchime_motion.dart';
 import 'package:windchime/app/widgets/glass_container.dart';
 import 'package:windchime/app/widgets/tactile_glass_button.dart';
@@ -17,6 +18,7 @@ class WindChimeConfirmDialogModal extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final glass = WindChimeGlassTheme.of(context);
+    final l10n = ref.watch(windChimeL10nProvider);
 
     return Positioned.fill(
       child: GestureDetector(
@@ -70,13 +72,19 @@ class WindChimeConfirmDialogModal extends ConsumerWidget {
                           Expanded(
                             child: WindChimeTactileButton(
                               useGlassContainer: true,
+                              width: double.infinity,
                               height: 42,
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 14,
+                              ),
                               borderRadius: BorderRadius.circular(21),
                               onTap: () => ref
                                   .read(shellNavigationProvider.notifier)
                                   .closeModal(),
                               builder: (_, fg, _) => Text(
-                                '取消',
+                                l10n.cancel,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
                                 style: TextStyle(
                                   fontSize: 14,
                                   fontWeight: FontWeight.w600,
@@ -89,7 +97,11 @@ class WindChimeConfirmDialogModal extends ConsumerWidget {
                           Expanded(
                             child: WindChimeTactileButton(
                               useGlassContainer: true,
+                              width: double.infinity,
                               height: 42,
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 14,
+                              ),
                               borderRadius: BorderRadius.circular(21),
                               isActive: !payload.isDestructive,
                               onTap: () {
@@ -100,6 +112,8 @@ class WindChimeConfirmDialogModal extends ConsumerWidget {
                               },
                               builder: (_, fg, _) => Text(
                                 payload.confirmLabel,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
                                 style: TextStyle(
                                   fontSize: 14,
                                   fontWeight: FontWeight.w700,

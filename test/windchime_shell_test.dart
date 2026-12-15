@@ -88,13 +88,14 @@ void main() {
       await tester.pumpWidget(const WindChimeApp(autoStartEngine: false));
       await settleFrames();
 
-      // Default landing is Page 1 Player
-      expect(find.text('铃音 WindChime'), findsOneWidget);
+      // Default landing is Page 1 Player showing idle Unknown Track / Unknown Artist
+      expect(find.text('未知歌曲'), findsAtLeastNWidgets(1));
+      expect(find.text('未知歌手'), findsOneWidget);
 
       // Red Line #6: horizontal swipe on content area MUST NOT change pages!
       await tester.drag(find.byType(PageView), const Offset(-260, 0));
       await settleFrames();
-      expect(find.text('铃音 WindChime'), findsOneWidget);
+      expect(find.text('未知歌手'), findsOneWidget);
 
       // Navigate via bottom Taskbar touchstart strip to Page 3 Settings
       final navSettingsTarget = find.bySemanticsLabel('设置');
@@ -103,18 +104,32 @@ void main() {
       await settleFrames();
 
       expect(find.text('UI 外观设置'), findsOneWidget);
+      expect(find.text('曲库文件夹管理'), findsOneWidget);
       expect(find.text('关于铃音'), findsOneWidget);
+      expect(find.text('迁移旧版 v0.8 数据'), findsNothing);
+      expect(find.text('手势交互小课堂'), findsNothing);
 
       // Trigger About Easter Egg (`ヽ(=^･ω･^=)丿` + 4-line ASCII cat)
       await tester.tap(find.text('关于铃音'));
       await settleFrames();
       expect(find.text(WindChimeCopy.asciiCat), findsOneWidget);
       expect(find.text(WindChimeCopy.pageAboutSlogan), findsOneWidget);
+      expect(find.text('铃音'), findsOneWidget);
 
       // Return to Settings root -> menu label stays `ヽ(=^･ω･^=)丿` until leaving Settings!
       await tester.tap(find.bySemanticsLabel('返回'));
       await settleFrames();
       expect(find.text(WindChimeCopy.menuAboutEasterEgg), findsOneWidget);
+
+      // Switch language to English and verify bilingual brand/UI updates
+      await tester.tap(find.text('English'));
+      await settleFrames();
+      expect(find.text('Settings'), findsOneWidget);
+      expect(find.text('UI Appearance'), findsOneWidget);
+
+      // Switch back to Chinese before navigating to Page 2 Library
+      await tester.tap(find.text('中文'));
+      await settleFrames();
 
       // Switch to Page 2 Library -> verify tabs & 4-dot morph menu (Search shielded per D13)
       await tester.tap(find.bySemanticsLabel('曲库'));

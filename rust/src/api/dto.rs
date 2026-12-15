@@ -307,6 +307,16 @@ pub struct QueueItemDto {
     pub thumb_cover_path: Option<String>,
 }
 
+/// Paginated slice of the active playback queue (enables 1k / 10k / 1M track playlists with zero truncation).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct QueuePageDto {
+    pub items: Vec<QueueItemDto>,
+    pub total_count: u32,
+    pub offset: u32,
+    pub current_index: Option<u32>,
+    pub generation_id: u64,
+}
+
 /// Folder browser entry for Page 2 directory view.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FolderEntryDto {
@@ -438,7 +448,10 @@ pub struct PositionEvent {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum QueueEvent {
     Snapshot {
+        /// Full item list when queue size <= inline threshold; empty when virtualized via `query_queue_page`.
         items: Vec<QueueItemDto>,
+        /// True total queue length (never truncated; supports 1k / 10k / 1M+ tracks).
+        total_count: u32,
         current_index: Option<u32>,
         generation_id: u64,
     },

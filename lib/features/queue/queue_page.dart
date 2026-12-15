@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:windchime/app/shell/navigation_state.dart';
 import 'package:windchime/app/state/windchime_state.dart';
 import 'package:windchime/app/theme/windchime_glass_theme.dart';
+import 'package:windchime/app/theme/windchime_l10n.dart';
 import 'package:windchime/app/theme/windchime_motion.dart';
 import 'package:windchime/app/widgets/ambient_cover_backdrop.dart';
 import 'package:windchime/app/widgets/feather_mask.dart';
@@ -60,7 +61,11 @@ class _WindChimeQueuePageState extends ConsumerState<WindChimeQueuePage> {
   void _scrollToCurrentTrack({int? overrideIndex}) {
     final queue = ref.read(queueProvider);
     final idx = overrideIndex ?? queue.currentIndex;
-    if (idx == null || !_scrollController.hasClients) return;
+    if (idx == null || idx < 0 || idx >= queue.totalCount) return;
+    if (queue.itemAt(idx) == null) {
+      unawaited(ref.read(queueProvider.notifier).prefetchAround(idx));
+    }
+    if (!_scrollController.hasClients) return;
     final viewport = _scrollController.position.viewportDimension;
     final target = ((idx * _rowExtent) + 12.0 - (viewport * 0.40)).clamp(
       0.0,
@@ -73,21 +78,31 @@ class _WindChimeQueuePageState extends ConsumerState<WindChimeQueuePage> {
     );
   }
 
-  /// Computes occurrence-disambiguated stable keys (`q_<trackId>_<occ>`) so swapping
-  /// two rows NEVER destroys the active drag handle's State and allows true FLIP animations!
-  List<String> _buildStableRowKeys(List<QueueItemDto> items) {
+  /// Computes occurrence-disambiguated stable keys (`q_<trackId>_<occ>`) ONLY over
+  /// loaded items (O(loaded), stays O(1) even for 1M+ track queues) so swapping two rows
+  /// NEVER destroys the active drag handle's State and enables true FLIP animations!
+  (Map<int, String>, Map<String, int>) _buildStableLoadedKeys(
+    Map<int, QueueItemDto> loadedItems,
+  ) {
+    final sortedIndices = loadedItems.keys.toList()..sort();
     final counts = <int, int>{};
-    return List<String>.generate(items.length, (i) {
-      final tid = items[i].trackId;
+    final indexToKey = <int, String>{};
+    final keyToIndex = <String, int>{};
+    for (final idx in sortedIndices) {
+      final tid = loadedItems[idx]!.trackId;
       final occ = counts[tid] ?? 0;
       counts[tid] = occ + 1;
-      return 'q_${tid}_$occ';
-    }, growable: false);
+      final k = 'q_${tid}_$occ';
+      indexToKey[idx] = k;
+      keyToIndex[k] = idx;
+    }
+    return (indexToKey, keyToIndex);
   }
 
   @override
   Widget build(BuildContext context) {
     final queue = ref.watch(queueProvider);
+    final l10n = ref.watch(windChimeL10nProvider);
     final scrollSeq = ref.watch(
       shellNavigationProvider.select((s) => s.queueScrollRequestSeq),
     );
@@ -107,25 +122,25 @@ class _WindChimeQueuePageState extends ConsumerState<WindChimeQueuePage> {
       });
     }
 
-    // Auto-scroll gently whenever the playing track index changes (unless actively dragging)
+    // Auto-scroll smoothly whenever the playing track index changes (including first mount
+    // when jumping into a large 674/10k/1M playlist from a middle track!)
     if (queue.currentIndex != _lastSyncedIndex) {
       final prev = _lastSyncedIndex;
       _lastSyncedIndex = queue.currentIndex;
-      if (prev != null && queue.currentIndex != null && !_reordering) {
+      if (queue.currentIndex != null &&
+          !_reordering &&
+          (prev != null || queue.currentIndex! > 0)) {
         WidgetsBinding.instance.addPostFrameCallback((_) {
           if (mounted) _scrollToCurrentTrack(overrideIndex: queue.currentIndex);
         });
       }
     }
 
-    final total = queue.items.length;
+    final total = queue.totalCount;
     final displayIndex = queue.currentIndex != null && total > 0
         ? (queue.currentIndex! + 1).clamp(1, total)
         : 0;
-    final stableKeys = _buildStableRowKeys(queue.items);
-    final keyToIndex = <String, int>{
-      for (int i = 0; i < stableKeys.length; i++) stableKeys[i]: i,
-    };
+    final (indexToKey, keyToIndex) = _buildStableLoadedKeys(queue.loadedItems);
 
     return Padding(
       padding: EdgeInsets.only(top: media.padding.top + 10),
@@ -138,7 +153,7 @@ class _WindChimeQueuePageState extends ConsumerState<WindChimeQueuePage> {
             child: total == 0
                 ? Center(
                     child: Text(
-                      '队列里还没有歌曲，去曲库挑一首吧 ~',
+                      l10n.emptyQueuePrompt,
                       style: TextStyle(
                         fontSize: 14,
                         color: glass.foregroundMutedColor,
@@ -164,12 +179,33 @@ class _WindChimeQueuePageState extends ConsumerState<WindChimeQueuePage> {
                             itemExtent: _rowExtent,
                             delegate: SliverChildBuilderDelegate(
                               (context, index) {
-                                final item = queue.items[index];
+                                final item = queue.itemAt(index);
+                                if (item == null) {
+                                  WidgetsBinding.instance.addPostFrameCallback((
+                                    _,
+                                  ) {
+                                    if (mounted) {
+                                      ref
+                                          .read(queueProvider.notifier)
+                                          .ensureIndexLoaded(index);
+                                    }
+                                  });
+                                  return _QueuePlaceholderRow(
+                                    key: ValueKey<String>('q_slot_$index'),
+                                    horizontalPadding: sideMargin,
+                                    label: l10n.loadingQueueItem,
+                                  );
+                                }
                                 final isCurrent = queue.currentIndex == index;
                                 return _QueueItemRow(
-                                  key: ValueKey<String>(stableKeys[index]),
+                                  key: ValueKey<String>(
+                                    indexToKey[index] ?? 'q_idx_$index',
+                                  ),
                                   horizontalPadding: sideMargin,
                                   item: item,
+                                  artistLabel: l10n.localizeArtist(
+                                    item.artistDisplay,
+                                  ),
                                   index: index,
                                   totalCount: total,
                                   isCurrent: isCurrent,
@@ -219,7 +255,7 @@ class _WindChimeQueuePageState extends ConsumerState<WindChimeQueuePage> {
           ),
 
           // Top frosted header (`queue_show.css`: 90% × 50px, radius 12.5px, blur 10px)
-          // Left: `播放列表`, Right: `current / total`; tapping smoothly locates playing song!
+          // Left: `播放列表` / `Playlist`, Right: `current / total`; tapping smoothly locates playing song!
           Positioned(
             top: 0,
             left: sideMargin,
@@ -232,7 +268,7 @@ class _WindChimeQueuePageState extends ConsumerState<WindChimeQueuePage> {
               minTouchSize: 50,
               borderRadius: BorderRadius.circular(12.5),
               pressedScale: 0.96,
-              semanticLabel: '定位当前播放歌曲',
+              semanticLabel: l10n.locatePlayingTrack,
               onTap: total > 0
                   ? () {
                       HapticFeedback.selectionClick();
@@ -245,7 +281,7 @@ class _WindChimeQueuePageState extends ConsumerState<WindChimeQueuePage> {
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
                     Text(
-                      '播放列表',
+                      l10n.playlistHeaderTitle,
                       style: TextStyle(
                         fontSize: 15,
                         fontWeight: FontWeight.w700,
@@ -272,6 +308,40 @@ class _WindChimeQueuePageState extends ConsumerState<WindChimeQueuePage> {
   }
 }
 
+class _QueuePlaceholderRow extends StatelessWidget {
+  const _QueuePlaceholderRow({
+    super.key,
+    required this.horizontalPadding,
+    required this.label,
+  });
+
+  final double horizontalPadding;
+  final String label;
+
+  @override
+  Widget build(BuildContext context) {
+    final glass = WindChimeGlassTheme.of(context);
+    return Padding(
+      padding: EdgeInsets.fromLTRB(
+        horizontalPadding,
+        0,
+        horizontalPadding,
+        12.5,
+      ),
+      child: WindChimeGlassContainer(
+        height: 50,
+        borderRadius: BorderRadius.circular(25),
+        padding: const EdgeInsets.symmetric(horizontal: 16),
+        alignment: Alignment.centerLeft,
+        child: Text(
+          label,
+          style: TextStyle(fontSize: 12, color: glass.foregroundMutedColor),
+        ),
+      ),
+    );
+  }
+}
+
 enum _HandleAxisLock { none, horizontalDelete, verticalReorder }
 
 class _QueueItemRow extends StatefulWidget {
@@ -279,6 +349,7 @@ class _QueueItemRow extends StatefulWidget {
     super.key,
     required this.horizontalPadding,
     required this.item,
+    required this.artistLabel,
     required this.index,
     required this.totalCount,
     required this.isCurrent,
@@ -290,6 +361,7 @@ class _QueueItemRow extends StatefulWidget {
 
   final double horizontalPadding;
   final QueueItemDto item;
+  final String artistLabel;
   final int index;
   final int totalCount;
   final bool isCurrent;
@@ -658,7 +730,7 @@ class _QueueItemRowState extends State<_QueueItemRow>
                                             ),
                                             const SizedBox(height: 1),
                                             Text(
-                                              widget.item.artistDisplay,
+                                              widget.artistLabel,
                                               maxLines: 1,
                                               overflow: TextOverflow.ellipsis,
                                               style: TextStyle(

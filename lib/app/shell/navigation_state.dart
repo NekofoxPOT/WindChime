@@ -191,8 +191,13 @@ class ShellNavigationState {
 }
 
 class ShellNavigationNotifier extends Notifier<ShellNavigationState> {
+  bool _userPickedLibraryTab = false;
+
   @override
-  ShellNavigationState build() => const ShellNavigationState();
+  ShellNavigationState build() {
+    _userPickedLibraryTab = false;
+    return const ShellNavigationState();
+  }
 
   void setPage(int pageIndex) {
     final clamped = pageIndex.clamp(0, 3);
@@ -221,10 +226,22 @@ class ShellNavigationNotifier extends Notifier<ShellNavigationState> {
   }
 
   void selectLibraryTab(LibraryTabId tab) {
+    _userPickedLibraryTab = true;
     state = state.copyWith(
       activeLibraryTab: tab,
       clearLibraryDrillDown: true,
       activeModal: ActiveModalKind.none,
+    );
+  }
+
+  /// Applies the user's persisted first visible tab on startup (before manual selection)
+  /// so customized Library tab ordering (e.g. Playlists first) takes effect immediately.
+  void syncDefaultLibraryTab(LibraryTabId tab) {
+    if (_userPickedLibraryTab) return;
+    if (state.activeLibraryTab == tab && state.libraryDrillDown == null) return;
+    state = state.copyWith(
+      activeLibraryTab: tab,
+      clearLibraryDrillDown: true,
     );
   }
 

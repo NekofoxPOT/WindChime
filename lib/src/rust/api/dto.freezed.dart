@@ -704,10 +704,10 @@ return cleared(_that);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult maybeWhen<TResult extends Object?>({TResult Function( List<QueueItemDto> items,  int? currentIndex,  BigInt generationId)?  snapshot,TResult Function( int fromIndex,  int toIndex,  int? currentIndex,  BigInt generationId)?  reordered,TResult Function( int index,  int? currentIndex,  BigInt generationId)?  removed,TResult Function( BigInt generationId)?  cleared,required TResult orElse(),}) {final _that = this;
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>({TResult Function( List<QueueItemDto> items,  int totalCount,  int? currentIndex,  BigInt generationId)?  snapshot,TResult Function( int fromIndex,  int toIndex,  int? currentIndex,  BigInt generationId)?  reordered,TResult Function( int index,  int? currentIndex,  BigInt generationId)?  removed,TResult Function( BigInt generationId)?  cleared,required TResult orElse(),}) {final _that = this;
 switch (_that) {
 case QueueEvent_Snapshot() when snapshot != null:
-return snapshot(_that.items,_that.currentIndex,_that.generationId);case QueueEvent_Reordered() when reordered != null:
+return snapshot(_that.items,_that.totalCount,_that.currentIndex,_that.generationId);case QueueEvent_Reordered() when reordered != null:
 return reordered(_that.fromIndex,_that.toIndex,_that.currentIndex,_that.generationId);case QueueEvent_Removed() when removed != null:
 return removed(_that.index,_that.currentIndex,_that.generationId);case QueueEvent_Cleared() when cleared != null:
 return cleared(_that.generationId);case _:
@@ -728,10 +728,10 @@ return cleared(_that.generationId);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult when<TResult extends Object?>({required TResult Function( List<QueueItemDto> items,  int? currentIndex,  BigInt generationId)  snapshot,required TResult Function( int fromIndex,  int toIndex,  int? currentIndex,  BigInt generationId)  reordered,required TResult Function( int index,  int? currentIndex,  BigInt generationId)  removed,required TResult Function( BigInt generationId)  cleared,}) {final _that = this;
+@optionalTypeArgs TResult when<TResult extends Object?>({required TResult Function( List<QueueItemDto> items,  int totalCount,  int? currentIndex,  BigInt generationId)  snapshot,required TResult Function( int fromIndex,  int toIndex,  int? currentIndex,  BigInt generationId)  reordered,required TResult Function( int index,  int? currentIndex,  BigInt generationId)  removed,required TResult Function( BigInt generationId)  cleared,}) {final _that = this;
 switch (_that) {
 case QueueEvent_Snapshot():
-return snapshot(_that.items,_that.currentIndex,_that.generationId);case QueueEvent_Reordered():
+return snapshot(_that.items,_that.totalCount,_that.currentIndex,_that.generationId);case QueueEvent_Reordered():
 return reordered(_that.fromIndex,_that.toIndex,_that.currentIndex,_that.generationId);case QueueEvent_Removed():
 return removed(_that.index,_that.currentIndex,_that.generationId);case QueueEvent_Cleared():
 return cleared(_that.generationId);}
@@ -748,10 +748,10 @@ return cleared(_that.generationId);}
 /// }
 /// ```
 
-@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>({TResult? Function( List<QueueItemDto> items,  int? currentIndex,  BigInt generationId)?  snapshot,TResult? Function( int fromIndex,  int toIndex,  int? currentIndex,  BigInt generationId)?  reordered,TResult? Function( int index,  int? currentIndex,  BigInt generationId)?  removed,TResult? Function( BigInt generationId)?  cleared,}) {final _that = this;
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>({TResult? Function( List<QueueItemDto> items,  int totalCount,  int? currentIndex,  BigInt generationId)?  snapshot,TResult? Function( int fromIndex,  int toIndex,  int? currentIndex,  BigInt generationId)?  reordered,TResult? Function( int index,  int? currentIndex,  BigInt generationId)?  removed,TResult? Function( BigInt generationId)?  cleared,}) {final _that = this;
 switch (_that) {
 case QueueEvent_Snapshot() when snapshot != null:
-return snapshot(_that.items,_that.currentIndex,_that.generationId);case QueueEvent_Reordered() when reordered != null:
+return snapshot(_that.items,_that.totalCount,_that.currentIndex,_that.generationId);case QueueEvent_Reordered() when reordered != null:
 return reordered(_that.fromIndex,_that.toIndex,_that.currentIndex,_that.generationId);case QueueEvent_Removed() when removed != null:
 return removed(_that.index,_that.currentIndex,_that.generationId);case QueueEvent_Cleared() when cleared != null:
 return cleared(_that.generationId);case _:
@@ -766,16 +766,20 @@ return cleared(_that.generationId);case _:
 
 
 class QueueEvent_Snapshot extends QueueEvent {
-  const QueueEvent_Snapshot({required  List<QueueItemDto> items, this.currentIndex, required this.generationId}): _items = items,super._();
+  const QueueEvent_Snapshot({required  List<QueueItemDto> items, required this.totalCount, this.currentIndex, required this.generationId}): _items = items,super._();
   
 
+/// Full item list when queue size <= inline threshold; empty when virtualized via `query_queue_page`.
  final  List<QueueItemDto> _items;
+/// Full item list when queue size <= inline threshold; empty when virtualized via `query_queue_page`.
  List<QueueItemDto> get items {
   if (_items is EqualUnmodifiableListView) return _items;
   // ignore: implicit_dynamic_type
   return EqualUnmodifiableListView(_items);
 }
 
+/// True total queue length (never truncated; supports 1k / 10k / 1M+ tracks).
+ final  int totalCount;
  final  int? currentIndex;
 @override final  BigInt generationId;
 
@@ -789,18 +793,18 @@ $QueueEvent_SnapshotCopyWith<QueueEvent_Snapshot> get copyWith => _$QueueEvent_S
 
 @override
 bool operator ==(Object other) {
-    return identical(this, other) || (other.runtimeType == runtimeType&&other is QueueEvent_Snapshot&&const DeepCollectionEquality().equals(other.items, _items)&&(identical(other.currentIndex, currentIndex) || other.currentIndex == currentIndex)&&(identical(other.generationId, generationId) || other.generationId == generationId));
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is QueueEvent_Snapshot&&const DeepCollectionEquality().equals(other.items, _items)&&(identical(other.totalCount, totalCount) || other.totalCount == totalCount)&&(identical(other.currentIndex, currentIndex) || other.currentIndex == currentIndex)&&(identical(other.generationId, generationId) || other.generationId == generationId));
 }
 
 
 @override
 int get hashCode {
-    return Object.hash(runtimeType,const DeepCollectionEquality().hash(_items),currentIndex,generationId);
+    return Object.hash(runtimeType,const DeepCollectionEquality().hash(_items),totalCount,currentIndex,generationId);
 }
 
 @override
 String toString() {
-    return 'QueueEvent.snapshot(items: $items, currentIndex: $currentIndex, generationId: $generationId)';
+    return 'QueueEvent.snapshot(items: $items, totalCount: $totalCount, currentIndex: $currentIndex, generationId: $generationId)';
 }
 
 
@@ -811,7 +815,7 @@ abstract mixin class $QueueEvent_SnapshotCopyWith<$Res> implements $QueueEventCo
   factory $QueueEvent_SnapshotCopyWith(QueueEvent_Snapshot value, $Res Function(QueueEvent_Snapshot) _then) = _$QueueEvent_SnapshotCopyWithImpl;
 @override @useResult
 $Res call({
- List<QueueItemDto> items, int? currentIndex, BigInt generationId
+ List<QueueItemDto> items, int totalCount, int? currentIndex, BigInt generationId
 });
 
 
@@ -828,10 +832,11 @@ class _$QueueEvent_SnapshotCopyWithImpl<$Res>
 
 /// Create a copy of QueueEvent
 /// with the given fields replaced by the non-null parameter values.
-@override @pragma('vm:prefer-inline') $Res call({Object? items = null,Object? currentIndex = freezed,Object? generationId = null,}) {
+@override @pragma('vm:prefer-inline') $Res call({Object? items = null,Object? totalCount = null,Object? currentIndex = freezed,Object? generationId = null,}) {
   return _then(QueueEvent_Snapshot(
 items: null == items ? _self._items : items // ignore: cast_nullable_to_non_nullable
-as List<QueueItemDto>,currentIndex: freezed == currentIndex ? _self.currentIndex : currentIndex // ignore: cast_nullable_to_non_nullable
+as List<QueueItemDto>,totalCount: null == totalCount ? _self.totalCount : totalCount // ignore: cast_nullable_to_non_nullable
+as int,currentIndex: freezed == currentIndex ? _self.currentIndex : currentIndex // ignore: cast_nullable_to_non_nullable
 as int?,generationId: null == generationId ? _self.generationId : generationId // ignore: cast_nullable_to_non_nullable
 as BigInt,
   ));

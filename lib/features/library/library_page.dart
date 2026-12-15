@@ -8,6 +8,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:windchime/app/shell/navigation_state.dart';
 import 'package:windchime/app/state/windchime_state.dart';
 import 'package:windchime/app/theme/windchime_glass_theme.dart';
+import 'package:windchime/app/theme/windchime_l10n.dart';
 import 'package:windchime/app/theme/windchime_motion.dart';
 import 'package:windchime/app/widgets/ambient_cover_backdrop.dart';
 import 'package:windchime/app/widgets/feather_mask.dart';
@@ -52,7 +53,7 @@ class _WindChimeLibraryPageState extends ConsumerState<WindChimeLibraryPage>
   LibraryDrillDown? _visibleDrill;
   late LibraryTabId _pendingTab;
   LibraryDrillDown? _pendingDrill;
-  String _lastCardSwapKey = '';
+  late LibraryTabId _lastCardSwapTab;
   int _loadEpoch = 0;
 
   bool _loading = false;
@@ -81,7 +82,7 @@ class _WindChimeLibraryPageState extends ConsumerState<WindChimeLibraryPage>
     _visibleDrill = nav.libraryDrillDown;
     _pendingTab = _visibleTab;
     _pendingDrill = _visibleDrill;
-    _lastCardSwapKey = _cardKeyFor(_visibleTab, _visibleDrill);
+    _lastCardSwapTab = _visibleTab;
 
     _cardSwapController = AnimationController(
       vsync: this,
@@ -107,10 +108,6 @@ class _WindChimeLibraryPageState extends ConsumerState<WindChimeLibraryPage>
     super.dispose();
   }
 
-  String _cardKeyFor(LibraryTabId tab, LibraryDrillDown? drill) {
-    return '${tab.key}::${drill?.groupId ?? ""}::${drill?.folderStack.join("|") ?? ""}';
-  }
-
   void _scheduleOutThenInCardSwap(LibraryTabId tab, LibraryDrillDown? drill) {
     _pendingTab = tab;
     _pendingDrill = drill;
@@ -119,6 +116,18 @@ class _WindChimeLibraryPageState extends ConsumerState<WindChimeLibraryPage>
       return;
     }
     _cardSwapController.forward();
+  }
+
+  /// True for hierarchical categories that always display the embedded top path bar
+  /// (at both root and drilled-down levels so layout never jumps!).
+  bool _hasEmbeddedPathHeader(LibraryTabId tab, LibraryDrillDown? drill) {
+    if (drill != null) return true;
+    return tab == LibraryTabId.folders ||
+        tab == LibraryTabId.playlists ||
+        tab == LibraryTabId.artists ||
+        tab == LibraryTabId.albums ||
+        tab == LibraryTabId.albumArtists ||
+        tab == LibraryTabId.genres;
   }
 
   String _computeLoadKey(
@@ -156,18 +165,32 @@ class _WindChimeLibraryPageState extends ConsumerState<WindChimeLibraryPage>
       final tab = nav.activeLibraryTab;
       final drill = nav.libraryDrillDown;
 
-      // 1. Folder browser mode with breadcrumbs & `.m3u` listings
-      if (tab == LibraryTabId.folders) {
+      // 1. Folder browser mode with breadcrumbs & `.m3u` listings (and infinite track pagination)
+      if (tab == LibraryTabId.folders && drill?.groupId == null) {
         final currentDir = (drill != null && drill.folderStack.isNotEmpty)
             ? drill.folderStack.last
             : null;
+        if (append && currentDir != null) {
+          final page = await rust_lib.queryTracks(
+            filter: TrackFilterDto.byFolder(dirPath: currentDir),
+            page: PageRequestDto(offset: _tracks.length, limit: _pageSize),
+          );
+          if (!mounted || epoch != _loadEpoch) return;
+          setState(() {
+            _tracks = [..._tracks, ...page.items];
+            _totalTrackCount = page.totalCount;
+            _hasMoreTracks = page.hasMore;
+            _loading = false;
+          });
+          return;
+        }
         final listing = await rust_lib.listFolderEntries(dirPath: currentDir);
         if (!mounted || epoch != _loadEpoch) return;
         setState(() {
           _folderListing = listing;
           _tracks = listing.tracks;
           _totalTrackCount = listing.tracks.length;
-          _hasMoreTracks = false;
+          _hasMoreTracks = currentDir != null && listing.tracks.length >= 500;
           _groups = const [];
           _loading = false;
         });
@@ -256,11 +279,41 @@ class _WindChimeLibraryPageState extends ConsumerState<WindChimeLibraryPage>
     };
   }
 
-  Future<void> _playFromList(List<TrackSummaryDto> list, int index) async {
-    if (list.isEmpty) return;
+  /// Builds the COMPLETE playback queue directly inside Rust SQLite (supporting
+  /// 1k / 10k / 1M+ tracks & `.m3u` playlists with zero 200-item truncation!).
+  Future<void> _playTrackFromCurrentView({
+    required LibraryTabId tab,
+    required LibraryDrillDown? drill,
+    required TrackSummaryDto track,
+    required List<TrackSummaryDto> fallbackList,
+    required int fallbackIndex,
+  }) async {
     HapticFeedback.selectionClick();
-    final ids = Int64List.fromList(list.map((t) => t.id).toList());
-    await rust_pb.setQueueAndPlay(trackIds: ids, startIndex: index);
+    if (tab == LibraryTabId.folders && drill?.groupId == null) {
+      final dirPath =
+          _folderListing?.currentPath ??
+          (drill != null && drill.folderStack.isNotEmpty
+              ? drill.folderStack.last
+              : null);
+      if (dirPath != null && dirPath.isNotEmpty) {
+        await rust_pb.setQueueFromFilter(
+          filter: TrackFilterDto.byFolder(dirPath: dirPath),
+          startTrackId: track.id,
+        );
+        return;
+      }
+      if (fallbackList.isNotEmpty) {
+        final ids = Int64List.fromList(fallbackList.map((t) => t.id).toList());
+        await rust_pb.setQueueAndPlay(
+          trackIds: ids,
+          startIndex: fallbackIndex,
+        );
+      }
+      return;
+    }
+
+    final filter = _trackFilterFor(tab, drill);
+    await rust_pb.setQueueFromFilter(filter: filter, startTrackId: track.id);
   }
 
   void _syncMenuBackdrop(bool open) {
@@ -287,6 +340,7 @@ class _WindChimeLibraryPageState extends ConsumerState<WindChimeLibraryPage>
       engineBootstrapProvider.select((s) => s.ready),
     );
     final glass = WindChimeGlassTheme.of(context);
+    final l10n = ref.watch(windChimeL10nProvider);
 
     final nextKey = _computeLoadKey(nav, sync, engineReady);
     if (engineReady && nextKey != _lastLoadKey) {
@@ -296,13 +350,10 @@ class _WindChimeLibraryPageState extends ConsumerState<WindChimeLibraryPage>
       });
     }
 
-    // Sequential "Out-Then-In" card transition whenever tab or sub-item changes (NO overlap!)
-    final nextCardSwapKey = _cardKeyFor(
-      nav.activeLibraryTab,
-      nav.libraryDrillDown,
-    );
-    if (nextCardSwapKey != _lastCardSwapKey) {
-      _lastCardSwapKey = nextCardSwapKey;
+    // Sequential "Out-Then-In" card transition ONLY when switching top-level category tabs!
+    // Drilling into/out of sub-items (artist / album / playlist / folder) updates in-place with ZERO card bounce.
+    if (nav.activeLibraryTab != _lastCardSwapTab) {
+      _lastCardSwapTab = nav.activeLibraryTab;
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) {
           _scheduleOutThenInCardSwap(
@@ -311,7 +362,12 @@ class _WindChimeLibraryPageState extends ConsumerState<WindChimeLibraryPage>
           );
         }
       });
+    } else if (_visibleTab == nav.activeLibraryTab) {
+      _visibleDrill = nav.libraryDrillDown;
     }
+    final LibraryDrillDown? renderedDrill = _visibleTab == nav.activeLibraryTab
+        ? nav.libraryDrillDown
+        : _visibleDrill;
 
     final media = MediaQuery.of(context);
     final screenW = media.size.width;
@@ -364,7 +420,7 @@ class _WindChimeLibraryPageState extends ConsumerState<WindChimeLibraryPage>
                     child: Align(
                       alignment: Alignment.centerLeft,
                       child: Text(
-                        '文件浏览',
+                        l10n.libraryHeaderTitle,
                         style: TextStyle(
                           fontSize: 28,
                           fontWeight: FontWeight.w700,
@@ -419,7 +475,7 @@ class _WindChimeLibraryPageState extends ConsumerState<WindChimeLibraryPage>
                               final tab = visibleTabs[index];
                               final selected = nav.activeLibraryTab == tab;
                               return _ChoiceTabItem(
-                                label: tab.label,
+                                label: l10n.libraryTabLabel(tab),
                                 selected: selected,
                                 glass: glass,
                                 onTap: () {
@@ -456,7 +512,11 @@ class _WindChimeLibraryPageState extends ConsumerState<WindChimeLibraryPage>
                           const SizedBox(width: 10),
                           Expanded(
                             child: Text(
-                              '扫描中 ${sync.scanned}/${sync.total > 0 ? sync.total : "?"}  ${sync.currentFile}',
+                              l10n.scanningProgress(
+                                sync.scanned,
+                                sync.total,
+                                sync.currentFile,
+                              ),
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               style: TextStyle(
@@ -510,12 +570,15 @@ class _WindChimeLibraryPageState extends ConsumerState<WindChimeLibraryPage>
                               children: [
                                 Column(
                                   children: [
-                                    if (_visibleTab == LibraryTabId.folders ||
-                                        _visibleDrill != null)
+                                    if (_hasEmbeddedPathHeader(
+                                      _visibleTab,
+                                      renderedDrill,
+                                    ))
                                       _buildEmbeddedPathHeader(
                                         _visibleTab,
-                                        _visibleDrill,
+                                        renderedDrill,
                                         glass,
+                                        l10n,
                                       ),
                                     Expanded(
                                       child: Padding(
@@ -524,8 +587,9 @@ class _WindChimeLibraryPageState extends ConsumerState<WindChimeLibraryPage>
                                         ),
                                         child: _buildMainContent(
                                           tab: _visibleTab,
-                                          drill: _visibleDrill,
+                                          drill: renderedDrill,
                                           glass: glass,
+                                          l10n: l10n,
                                           bottomPad: 20,
                                         ),
                                       ),
@@ -623,7 +687,7 @@ class _WindChimeLibraryPageState extends ConsumerState<WindChimeLibraryPage>
                       child: Semantics(
                         container: true,
                         button: true,
-                        label: '分类栏设置',
+                        label: l10n.libraryTabSettings,
                         child: Listener(
                           behavior: HitTestBehavior.opaque,
                           onPointerDown: (_) =>
@@ -668,7 +732,7 @@ class _WindChimeLibraryPageState extends ConsumerState<WindChimeLibraryPage>
                         child: _buildDetailMenuOption(
                           glass: glass,
                           icon: WindChimeIconData.listOptions,
-                          label: '列表选项',
+                          label: l10n.listOptions,
                           onTap: () => ref
                               .read(shellNavigationProvider.notifier)
                               .openModal(ActiveModalKind.tabEditor),
@@ -726,13 +790,15 @@ class _WindChimeLibraryPageState extends ConsumerState<WindChimeLibraryPage>
   }
 
   /// Embedded in-card top path / breadcrumb header for Folder, Playlist, Album,
-  /// Artist, AlbumArtist, and Genre drill-downs (cleanly seated inside the glass card!).
+  /// Artist, AlbumArtist, and Genre views — present at BOTH root and sub-item levels
+  /// for visual continuity and zero vertical layout jump!
   Widget _buildEmbeddedPathHeader(
     LibraryTabId tab,
     LibraryDrillDown? drill,
     WindChimeGlassTheme glass,
+    WindChimeL10n l10n,
   ) {
-    if (tab == LibraryTabId.folders) {
+    if (tab == LibraryTabId.folders && drill?.groupId == null) {
       final stack = drill?.folderStack ?? const <String>[];
       return Column(
         mainAxisSize: MainAxisSize.min,
@@ -752,7 +818,7 @@ class _WindChimeLibraryPageState extends ConsumerState<WindChimeLibraryPage>
                       circularHitTest: true,
                       borderRadius: BorderRadius.circular(15),
                       pressedScale: WindChimeMotion.scaleButtonPress,
-                      semanticLabel: '返回上一级目录',
+                      semanticLabel: l10n.returnParentDir,
                       onTap: () => ref
                           .read(shellNavigationProvider.notifier)
                           .consumeBack(),
@@ -772,7 +838,7 @@ class _WindChimeLibraryPageState extends ConsumerState<WindChimeLibraryPage>
                         padding: const EdgeInsets.symmetric(horizontal: 6),
                         children: [
                           _crumbChip(
-                            label: '音乐根目录',
+                            label: l10n.musicRootDir,
                             active: stack.isEmpty,
                             glass: glass,
                             onTap: () => ref
@@ -817,7 +883,55 @@ class _WindChimeLibraryPageState extends ConsumerState<WindChimeLibraryPage>
       );
     }
 
-    if (drill == null) return const SizedBox.shrink();
+    // Root-level path indicator for drillable group tabs (Playlists / Artists / Albums / Album Artists / Genres)
+    if (drill == null) {
+      return Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
+            child: SizedBox(
+              height: 32,
+              child: Row(
+                children: [
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Text(
+                      l10n.libraryTabLabel(tab),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 13.5,
+                        fontWeight: FontWeight.w700,
+                        color: glass.foregroundStrongColor,
+                      ),
+                    ),
+                  ),
+                  if (!_loading)
+                    Text(
+                      l10n.groupCountLabel(_totalTrackCount),
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w600,
+                        color: glass.foregroundMutedColor,
+                        fontFeatures: const [FontFeature.tabularFigures()],
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ),
+          Container(
+            height: 1,
+            margin: const EdgeInsets.symmetric(horizontal: 18),
+            color: glass.dividerColor,
+          ),
+        ],
+      );
+    }
+
+    final parentLabel = l10n.libraryTabLabel(drill.tab);
+    final drillTitle = l10n.localizeGroupTitle(drill.tab, drill.title);
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
@@ -835,7 +949,7 @@ class _WindChimeLibraryPageState extends ConsumerState<WindChimeLibraryPage>
                   circularHitTest: true,
                   borderRadius: BorderRadius.circular(15),
                   pressedScale: WindChimeMotion.scaleButtonPress,
-                  semanticLabel: '返回${drill.tab.label}',
+                  semanticLabel: l10n.returnToTab(parentLabel),
                   onTap: () =>
                       ref.read(shellNavigationProvider.notifier).consumeBack(),
                   builder: (_, fg, _) => WindChimeIcon(
@@ -849,7 +963,7 @@ class _WindChimeLibraryPageState extends ConsumerState<WindChimeLibraryPage>
                   onTap: () =>
                       ref.read(shellNavigationProvider.notifier).consumeBack(),
                   child: Text(
-                    drill.tab.label,
+                    parentLabel,
                     style: TextStyle(
                       fontSize: 12.5,
                       fontWeight: FontWeight.w500,
@@ -864,7 +978,7 @@ class _WindChimeLibraryPageState extends ConsumerState<WindChimeLibraryPage>
                 ),
                 Expanded(
                   child: Text(
-                    drill.title,
+                    drillTitle,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(
@@ -876,7 +990,7 @@ class _WindChimeLibraryPageState extends ConsumerState<WindChimeLibraryPage>
                 ),
                 const SizedBox(width: 8),
                 Text(
-                  '$_totalTrackCount 首',
+                  l10n.trackCountLabel(_totalTrackCount),
                   style: TextStyle(
                     fontSize: 11.5,
                     fontWeight: FontWeight.w600,
@@ -927,6 +1041,7 @@ class _WindChimeLibraryPageState extends ConsumerState<WindChimeLibraryPage>
     required LibraryTabId tab,
     required LibraryDrillDown? drill,
     required WindChimeGlassTheme glass,
+    required WindChimeL10n l10n,
     required double bottomPad,
   }) {
     if (_loading) {
@@ -935,63 +1050,85 @@ class _WindChimeLibraryPageState extends ConsumerState<WindChimeLibraryPage>
     if (_error != null) {
       return Center(
         child: Text(
-          '曲库加载失败：$_error',
+          l10n.libraryLoadFailed(_error!),
           textAlign: TextAlign.center,
           style: TextStyle(color: glass.foregroundColor),
         ),
       );
     }
 
-    // Folder View (subfolders + `.m3u` playlists + direct tracks)
-    if (tab == LibraryTabId.folders && _folderListing != null) {
+    // Folder View (subfolders + `.m3u` playlists + paginated direct tracks)
+    if (tab == LibraryTabId.folders &&
+        drill?.groupId == null &&
+        _folderListing != null) {
       final listing = _folderListing!;
       final empty =
           listing.folders.isEmpty &&
           listing.playlists.isEmpty &&
-          listing.tracks.isEmpty;
+          _tracks.isEmpty;
       if (empty) {
-        return _buildEmptyLibraryPrompt(glass);
+        return _buildEmptyLibraryPrompt(glass, l10n);
       }
-      return WindChimeFeatherMask(
-        preset: WindChimeFeatherPreset.vertical25,
-        child: CustomScrollView(
-          physics: const BouncingScrollPhysics(
-            parent: AlwaysScrollableScrollPhysics(),
+      return NotificationListener<ScrollNotification>(
+        onNotification: (notification) {
+          if (_hasMoreTracks &&
+              !_loading &&
+              notification.metrics.pixels >=
+                  notification.metrics.maxScrollExtent - 320) {
+            unawaited(_loadCurrentView(append: true));
+          }
+          return false;
+        },
+        child: WindChimeFeatherMask(
+          preset: WindChimeFeatherPreset.vertical25,
+          child: CustomScrollView(
+            physics: const BouncingScrollPhysics(
+              parent: AlwaysScrollableScrollPhysics(),
+            ),
+            slivers: [
+              const SliverToBoxAdapter(child: SizedBox(height: 10)),
+              if (listing.folders.isNotEmpty)
+                SliverFixedExtentList.builder(
+                  itemExtent: _groupRowExtent,
+                  itemCount: listing.folders.length,
+                  itemBuilder: (context, index) =>
+                      _buildFolderRow(listing.folders[index], glass),
+                ),
+              if (listing.playlists.isNotEmpty)
+                SliverFixedExtentList.builder(
+                  itemExtent: _groupRowExtent,
+                  itemCount: listing.playlists.length,
+                  itemBuilder: (context, index) =>
+                      _buildFolderPlaylistRow(listing.playlists[index], glass),
+                ),
+              if (_tracks.isNotEmpty)
+                SliverFixedExtentList.builder(
+                  itemExtent: _trackRowExtent,
+                  itemCount: _tracks.length,
+                  itemBuilder: (context, index) {
+                    final track = _tracks[index];
+                    return _LibraryTrackRow(
+                      track: track,
+                      artistLabel: l10n.localizeArtist(track.artistDisplay),
+                      detailSemanticLabel: l10n.trackDetailsLabel,
+                      onTapPlay: () => unawaited(
+                        _playTrackFromCurrentView(
+                          tab: tab,
+                          drill: drill,
+                          track: track,
+                          fallbackList: _tracks,
+                          fallbackIndex: index,
+                        ),
+                      ),
+                      onTapDetail: () => ref
+                          .read(shellNavigationProvider.notifier)
+                          .openTrackDetail(track.id),
+                    );
+                  },
+                ),
+              SliverToBoxAdapter(child: SizedBox(height: bottomPad)),
+            ],
           ),
-          slivers: [
-            const SliverToBoxAdapter(child: SizedBox(height: 10)),
-            if (listing.folders.isNotEmpty)
-              SliverFixedExtentList.builder(
-                itemExtent: _groupRowExtent,
-                itemCount: listing.folders.length,
-                itemBuilder: (context, index) =>
-                    _buildFolderRow(listing.folders[index], glass),
-              ),
-            if (listing.playlists.isNotEmpty)
-              SliverFixedExtentList.builder(
-                itemExtent: _groupRowExtent,
-                itemCount: listing.playlists.length,
-                itemBuilder: (context, index) =>
-                    _buildFolderPlaylistRow(listing.playlists[index], glass),
-              ),
-            if (listing.tracks.isNotEmpty)
-              SliverFixedExtentList.builder(
-                itemExtent: _trackRowExtent,
-                itemCount: listing.tracks.length,
-                itemBuilder: (context, index) {
-                  final track = listing.tracks[index];
-                  return _LibraryTrackRow(
-                    track: track,
-                    onTapPlay: () =>
-                        unawaited(_playFromList(listing.tracks, index)),
-                    onTapDetail: () => ref
-                        .read(shellNavigationProvider.notifier)
-                        .openTrackDetail(track.id),
-                  );
-                },
-              ),
-            SliverToBoxAdapter(child: SizedBox(height: bottomPad)),
-          ],
         ),
       );
     }
@@ -1006,13 +1143,13 @@ class _WindChimeLibraryPageState extends ConsumerState<WindChimeLibraryPage>
           ),
           slivers: [
             SliverPadding(
-              padding: EdgeInsets.only(top: 14, bottom: bottomPad),
+              padding: EdgeInsets.only(top: 10, bottom: bottomPad),
               sliver: SliverFixedExtentList.builder(
                 itemExtent: _groupRowExtent,
                 itemCount: _groups.length,
                 itemBuilder: (context, index) {
                   final g = _groups[index];
-                  return _buildGroupRow(g, tab, glass);
+                  return _buildGroupRow(g, tab, glass, l10n);
                 },
               ),
             ),
@@ -1022,7 +1159,7 @@ class _WindChimeLibraryPageState extends ConsumerState<WindChimeLibraryPage>
     }
 
     if (_tracks.isEmpty) {
-      return _buildEmptyLibraryPrompt(glass);
+      return _buildEmptyLibraryPrompt(glass, l10n);
     }
 
     // Virtualized Flat Track List (`SliverFixedExtentList`, NO per-row glass borders!)
@@ -1058,7 +1195,17 @@ class _WindChimeLibraryPageState extends ConsumerState<WindChimeLibraryPage>
                   final track = _tracks[index];
                   return _LibraryTrackRow(
                     track: track,
-                    onTapPlay: () => unawaited(_playFromList(_tracks, index)),
+                    artistLabel: l10n.localizeArtist(track.artistDisplay),
+                    detailSemanticLabel: l10n.trackDetailsLabel,
+                    onTapPlay: () => unawaited(
+                      _playTrackFromCurrentView(
+                        tab: tab,
+                        drill: drill,
+                        track: track,
+                        fallbackList: _tracks,
+                        fallbackIndex: index,
+                      ),
+                    ),
                     onTapDetail: () => ref
                         .read(shellNavigationProvider.notifier)
                         .openTrackDetail(track.id),
@@ -1072,13 +1219,16 @@ class _WindChimeLibraryPageState extends ConsumerState<WindChimeLibraryPage>
     );
   }
 
-  Widget _buildEmptyLibraryPrompt(WindChimeGlassTheme glass) {
+  Widget _buildEmptyLibraryPrompt(
+    WindChimeGlassTheme glass,
+    WindChimeL10n l10n,
+  ) {
     return Center(
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
           Text(
-            '暂无歌曲',
+            l10n.noTracksTitle,
             style: TextStyle(
               fontSize: 15,
               fontWeight: FontWeight.w600,
@@ -1087,7 +1237,7 @@ class _WindChimeLibraryPageState extends ConsumerState<WindChimeLibraryPage>
           ),
           const SizedBox(height: 10),
           Text(
-            '请先在设置页添加本地音乐文件夹\n并进行一次数据库扫描',
+            l10n.noTracksHint,
             textAlign: TextAlign.center,
             style: TextStyle(
               fontSize: 13,
@@ -1109,7 +1259,7 @@ class _WindChimeLibraryPageState extends ConsumerState<WindChimeLibraryPage>
                   .openSettingsSubPage(SettingsSubPage.folderManager);
             },
             builder: (_, fg, _) => Text(
-              '前往添加音乐文件夹',
+              l10n.goToAddFolders,
               style: TextStyle(
                 fontSize: 13,
                 fontWeight: FontWeight.w700,
@@ -1128,8 +1278,10 @@ class _WindChimeLibraryPageState extends ConsumerState<WindChimeLibraryPage>
     GroupSummaryDto group,
     LibraryTabId tab,
     WindChimeGlassTheme glass,
+    WindChimeL10n l10n,
   ) {
     final bool isPlaylist = tab == LibraryTabId.playlists;
+    final displayTitle = l10n.localizeGroupTitle(tab, group.title);
     return Padding(
       padding: const EdgeInsets.only(bottom: 12.5),
       child: _FlatPressRow(
@@ -1172,7 +1324,7 @@ class _WindChimeLibraryPageState extends ConsumerState<WindChimeLibraryPage>
               const SizedBox(width: 12.5),
               Expanded(
                 child: Text(
-                  group.title,
+                  displayTitle,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(
@@ -1461,11 +1613,15 @@ class _FlatPressRowState extends State<_FlatPressRow> {
 class _LibraryTrackRow extends StatefulWidget {
   const _LibraryTrackRow({
     required this.track,
+    required this.artistLabel,
+    required this.detailSemanticLabel,
     required this.onTapPlay,
     required this.onTapDetail,
   });
 
   final TrackSummaryDto track;
+  final String artistLabel;
+  final String detailSemanticLabel;
   final VoidCallback onTapPlay;
   final VoidCallback onTapDetail;
 
@@ -1562,7 +1718,7 @@ class _LibraryTrackRowState extends State<_LibraryTrackRow> {
                                 ),
                                 const SizedBox(height: 1.5),
                                 Text(
-                                  widget.track.artistDisplay,
+                                  widget.artistLabel,
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
                                   style: TextStyle(
@@ -1603,7 +1759,7 @@ class _LibraryTrackRowState extends State<_LibraryTrackRow> {
                   circularHitTest: true,
                   borderRadius: BorderRadius.circular(15),
                   pressedScale: WindChimeMotion.scaleIconPress,
-                  semanticLabel: '曲目详情',
+                  semanticLabel: widget.detailSemanticLabel,
                   onTap: widget.onTapDetail,
                   builder: (_, fg, _) => Column(
                     mainAxisSize: MainAxisSize.min,

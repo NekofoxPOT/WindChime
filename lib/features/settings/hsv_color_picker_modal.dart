@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:windchime/app/shell/navigation_state.dart';
 import 'package:windchime/app/state/windchime_state.dart';
 import 'package:windchime/app/theme/windchime_glass_theme.dart';
+import 'package:windchime/app/theme/windchime_l10n.dart';
 import 'package:windchime/app/theme/windchime_motion.dart';
 import 'package:windchime/app/widgets/glass_container.dart';
 import 'package:windchime/app/widgets/tactile_glass_button.dart';
@@ -75,6 +76,7 @@ class _WindChimeColorPickerModalState
   @override
   Widget build(BuildContext context) {
     final glass = WindChimeGlassTheme.of(context);
+    final l10n = ref.watch(windChimeL10nProvider);
     final coverSwatches = ref.watch(
       playbackProvider.select((s) => s.dominantColors),
     );
@@ -93,8 +95,17 @@ class _WindChimeColorPickerModalState
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
         onTap: () => ref.read(shellNavigationProvider.notifier).closeModal(),
-        child: BackdropFilter(
-          filter: ImageFilter.blur(sigmaX: 20, sigmaY: 20),
+        child: TweenAnimationBuilder<double>(
+          tween: Tween<double>(begin: 0.0, end: 20.0),
+          duration: WindChimeMotion.standard,
+          curve: Curves.ease,
+          builder: (_, sigma, child) {
+            if (sigma <= 0.05) return child!;
+            return BackdropFilter(
+              filter: ImageFilter.blur(sigmaX: sigma, sigmaY: sigma),
+              child: child,
+            );
+          },
           child: Container(
             color: Colors.transparent,
             alignment: Alignment.center,
@@ -111,34 +122,51 @@ class _WindChimeColorPickerModalState
                   width: 320,
                   borderRadius: BorderRadius.circular(25),
                   padding: const EdgeInsets.all(18),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Row(
-                      children: [
-                        Text(
-                          '主题强调色',
-                          style: TextStyle(
-                            fontSize: 16,
-                            fontWeight: FontWeight.w700,
-                            color: glass.foregroundStrongColor,
-                          ),
-                        ),
-                        const Spacer(),
-                        Container(
-                          width: 26,
-                          height: 26,
-                          decoration: BoxDecoration(
-                            color: stagedColor,
-                            shape: BoxShape.circle,
-                            border: Border.all(
-                              color: Colors.white.withValues(alpha: 0.7),
-                              width: 1.5,
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Row(
+                        children: [
+                          Text(
+                            l10n.colorPickerTitle,
+                            style: TextStyle(
+                              fontSize: 16,
+                              fontWeight: FontWeight.w700,
+                              color: glass.foregroundStrongColor,
                             ),
                           ),
-                        ),
-                      ],
-                    ),
+                          const Spacer(),
+                          WindChimeTactileButton(
+                            useGlassContainer: true,
+                            height: 30,
+                            minTouchSize: 34,
+                            padding: const EdgeInsets.symmetric(horizontal: 10),
+                            borderRadius: BorderRadius.circular(15),
+                            onTap: () => _setFromColor(kWindChimeSakuraPink),
+                            builder: (_, fg, _) => Text(
+                              l10n.resetDefaultColor,
+                              style: TextStyle(
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w600,
+                                color: fg,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Container(
+                            width: 26,
+                            height: 26,
+                            decoration: BoxDecoration(
+                              color: stagedColor,
+                              shape: BoxShape.circle,
+                              border: Border.all(
+                                color: Colors.white.withValues(alpha: 0.7),
+                                width: 1.5,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
                     const SizedBox(height: 14),
 
                     // 2D Saturation / Value Pad
@@ -310,8 +338,8 @@ class _WindChimeColorPickerModalState
                       alignment: Alignment.centerLeft,
                       child: Text(
                         coverSwatches.isNotEmpty
-                            ? '当前封面三分推荐色 & 樱花粉'
-                            : '推荐色板（樱花粉）',
+                            ? l10n.coverSwatchesTitle
+                            : l10n.defaultSwatchesTitle,
                         style: TextStyle(
                           fontSize: 11.5,
                           color: glass.foregroundMutedColor,
@@ -350,13 +378,17 @@ class _WindChimeColorPickerModalState
                         Expanded(
                           child: WindChimeTactileButton(
                             useGlassContainer: true,
-                            height: 42,
-                            borderRadius: BorderRadius.circular(21),
+                            width: double.infinity,
+                            height: 44,
+                            padding: const EdgeInsets.symmetric(horizontal: 14),
+                            borderRadius: BorderRadius.circular(22),
                             onTap: () => ref
                                 .read(shellNavigationProvider.notifier)
                                 .closeModal(),
                             builder: (_, fg, _) => Text(
-                              '取消',
+                              l10n.cancel,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
                               style: TextStyle(
                                 fontSize: 14,
                                 fontWeight: FontWeight.w600,
@@ -369,12 +401,16 @@ class _WindChimeColorPickerModalState
                         Expanded(
                           child: WindChimeTactileButton(
                             useGlassContainer: true,
-                            height: 42,
-                            borderRadius: BorderRadius.circular(21),
+                            width: double.infinity,
+                            height: 44,
+                            padding: const EdgeInsets.symmetric(horizontal: 14),
+                            borderRadius: BorderRadius.circular(22),
                             isActive: true,
                             onTap: () => unawaited(_commit()),
                             builder: (_, fg, _) => Text(
-                              '应用主题色',
+                              l10n.applyAccentColor,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
                               style: TextStyle(
                                 fontSize: 14,
                                 fontWeight: FontWeight.w700,

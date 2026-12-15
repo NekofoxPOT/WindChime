@@ -12,15 +12,18 @@ use windchime_bridge::audio::{AudioBackendKind, AudioEngine, AudioEngineEvent, G
 use windchime_bridge::core::{
     FailureCircuitBreaker, NavigationOutcome, PlayMode, QueueNavigator, ToastCode,
 };
-use windchime_bridge::library::{self, CoverRecord, LibraryRoot, LibraryRootKind, TrackDetailRow};
+use windchime_bridge::library::{
+    self, CoverRecord, LibraryRoot, LibraryRootKind, QueueItemRow, TrackDetailRow,
+};
 use windchime_bridge::metadata::{AudioFormat, QualityBadge};
 
+use crate::api::commands::library::map_filter;
 use crate::api::dto::{
     ApiError, ApiErrorCode, AudioBackendKindDto, AudioBackendPreferenceDto, AudioDiagnosticsDto,
     AudioFormatDto, CoverPaletteDto, EngineInitReportDto, LibraryEvent, LibraryRootDto,
     LibraryRootKindDto, LibraryScopeDto, NowPlayingEvent, PlayModeDto, PlaybackStateEvent,
-    PlaybackStatusDto, PositionEvent, QualityBadgeDto, QueueEvent, QueueItemDto, SleepTimerEvent,
-    ToastCodeDto, ToastEvent, TrackDetailDto,
+    PlaybackStatusDto, PositionEvent, QualityBadgeDto, QueueEvent, QueueItemDto, QueuePageDto,
+    SleepTimerEvent, ToastCodeDto, ToastEvent, TrackDetailDto, TrackFilterDto,
 };
 use crate::frb_generated::StreamSink;
 
@@ -43,9 +46,13 @@ struct DbHandle {
     conn: Connection,
 }
 
+/// Queues up to this size inline all `QueueItemDto` metadata in `QueueEvent::Snapshot`;
+/// larger queues (1k / 10k / 1M+ tracks) stay ultra-lightweight in Rust (`Vec<i64>`) and
+/// stream arbitrary slices on-demand via `query_queue_page` with zero truncation!
+const INLINE_QUEUE_SNAPSHOT_LIMIT: usize = 500;
+
 struct QueueState {
-    items: Vec<QueueItemDto>,
-    paths: Vec<Option<PathBuf>>,
+    track_ids: Vec<i64>,
     navigator: QueueNavigator,
 }
 
@@ -103,8 +110,7 @@ impl EngineRuntime {
                 duration_ms: 0,
             }),
             queue: Mutex::new(QueueState {
-                items: Vec::new(),
-                paths: Vec::new(),
+                track_ids: Vec::new(),
                 navigator: QueueNavigator::new(seed),
             }),
             sleep_timer: Mutex::new(SleepTimerEvent {
@@ -447,23 +453,64 @@ impl EngineRuntime {
     }
 
     pub(crate) fn register_queue_sink(&self, sink: StreamSink<QueueEvent>) -> Result<(), ApiError> {
-        let snapshot = {
-            let guard = self
-                .queue
-                .lock()
-                .map_err(|_| ApiError::internal("queue mutex poisoned"))?;
-            QueueEvent::Snapshot {
-                items: guard.items.clone(),
-                current_index: guard.navigator.current_index().map(|i| i as u32),
-                generation_id: self.current_generation(),
-            }
-        };
+        let snapshot = self.build_queue_snapshot_event(self.current_generation())?;
         let _ = sink.add(snapshot);
         *self
             .queue_sink
             .lock()
             .map_err(|_| ApiError::internal("queue sink mutex poisoned"))? = Some(sink);
         Ok(())
+    }
+
+    fn resolve_queue_items(&self, ids: &[i64]) -> Vec<QueueItemDto> {
+        if ids.is_empty() {
+            return Vec::new();
+        }
+        let fetched = self
+            .with_db(|conn| {
+                library::get_queue_items_by_ids(conn, ids)
+                    .map_err(|e| ApiError::storage(e.to_string()))
+            })
+            .ok();
+
+        match fetched {
+            Some(rows) => ids
+                .iter()
+                .zip(rows)
+                .map(|(&tid, opt)| match opt {
+                    Some(row) => map_queue_item(row),
+                    None => placeholder_queue_item(tid),
+                })
+                .collect(),
+            None => ids.iter().map(|&tid| placeholder_queue_item(tid)).collect(),
+        }
+    }
+
+    fn build_queue_snapshot_event(&self, gen_id: u64) -> Result<QueueEvent, ApiError> {
+        let (inline_ids, total_count, current_index) = {
+            let guard = self
+                .queue
+                .lock()
+                .map_err(|_| ApiError::internal("queue mutex poisoned"))?;
+            let total = guard.track_ids.len();
+            let inline = if total <= INLINE_QUEUE_SNAPSHOT_LIMIT {
+                guard.track_ids.clone()
+            } else {
+                Vec::new()
+            };
+            (
+                inline,
+                total as u32,
+                guard.navigator.current_index().map(|i| i as u32),
+            )
+        };
+        let items = self.resolve_queue_items(&inline_ids);
+        Ok(QueueEvent::Snapshot {
+            items,
+            total_count,
+            current_index,
+            generation_id: gen_id,
+        })
     }
 
     pub(crate) fn register_sleep_timer_sink(
@@ -594,7 +641,19 @@ impl EngineRuntime {
     // Live Playback, Queue, Seek, Gapless & Sleep Timer Controls
     // ------------------------------------------------------------------------
 
+    fn has_loaded_track(&self) -> bool {
+        self.queue
+            .lock()
+            .ok()
+            .is_some_and(|q| !q.track_ids.is_empty() && q.navigator.current_index().is_some())
+    }
+
     pub(crate) fn play(&'static self) -> Result<(), ApiError> {
+        // Exact original behavior: clicking Play when no track is loaded MUST be a no-op!
+        if !self.has_loaded_track() {
+            return Ok(());
+        }
+
         let needs_reload = self
             .playback
             .lock()
@@ -626,6 +685,9 @@ impl EngineRuntime {
     }
 
     pub(crate) fn pause(&'static self) -> Result<(), ApiError> {
+        if !self.has_loaded_track() {
+            return Ok(());
+        }
         if let Some(engine) = self.audio_engine.get() {
             engine.pause();
         }
@@ -654,6 +716,10 @@ impl EngineRuntime {
     }
 
     pub(crate) fn toggle_play_pause(&'static self) -> Result<PlaybackStatusDto, ApiError> {
+        // Exact original behavior: no-op when queue has no loaded song!
+        if !self.has_loaded_track() {
+            return Ok(PlaybackStatusDto::Stopped);
+        }
         let next = {
             let state = self
                 .playback
@@ -758,68 +824,22 @@ impl EngineRuntime {
             )));
         }
 
-        let mut items = Vec::with_capacity(track_ids.len());
-        let mut paths = Vec::with_capacity(track_ids.len());
-
-        for tid in track_ids {
-            let resolved = self
-                .with_db(|conn| {
-                    library::get_track_detail(conn, tid)
-                        .map_err(|e| ApiError::storage(e.to_string()))
-                })
-                .ok()
-                .flatten();
-
-            if let Some(detail) = resolved {
-                paths.push(Some(PathBuf::from(&detail.path)));
-                items.push(QueueItemDto {
-                    track_id: detail.id,
-                    title: detail.title,
-                    artist_display: detail.artist_display,
-                    duration_ms: detail.duration_ms,
-                    quality_badge: map_badge(detail.quality_badge),
-                    sample_rate_hz: detail.sample_rate_hz,
-                    bit_depth: detail.bit_depth,
-                    bitrate_bps: detail.bitrate_bps,
-                    thumb_cover_path: detail.thumb_cover_path,
-                });
-            } else {
-                paths.push(None);
-                items.push(QueueItemDto {
-                    track_id: tid,
-                    title: String::new(),
-                    artist_display: String::new(),
-                    duration_ms: 0,
-                    quality_badge: QualityBadgeDto::Standard,
-                    sample_rate_hz: 0,
-                    bit_depth: 0,
-                    bitrate_bps: 0,
-                    thumb_cover_path: None,
-                });
-            }
-        }
-
         let gen_id = self.bump_generation();
-        let selected_idx = if items.is_empty() {
+        let selected_idx = if track_ids.is_empty() {
             None
         } else {
             Some(start_index as usize)
         };
 
-        let snapshot_event = {
+        {
             let mut q = self
                 .queue
                 .lock()
                 .map_err(|_| ApiError::internal("queue mutex poisoned"))?;
-            q.navigator.set_queue(items.len(), selected_idx);
-            q.items = items;
-            q.paths = paths;
-            QueueEvent::Snapshot {
-                items: q.items.clone(),
-                current_index: q.navigator.current_index().map(|i| i as u32),
-                generation_id: gen_id,
-            }
-        };
+            q.navigator.set_queue(track_ids.len(), selected_idx);
+            q.track_ids = track_ids;
+        }
+        let snapshot_event = self.build_queue_snapshot_event(gen_id)?;
         self.emit_queue(snapshot_event);
 
         if let Some(idx) = selected_idx {
@@ -831,9 +851,59 @@ impl EngineRuntime {
         Ok(gen_id)
     }
 
+    pub(crate) fn set_queue_from_filter(
+        &'static self,
+        filter: TrackFilterDto,
+        start_track_id: i64,
+    ) -> Result<u64, ApiError> {
+        let domain_filter = map_filter(filter);
+        let track_ids = self.with_db(|conn| {
+            library::query_track_ids(conn, &domain_filter)
+                .map_err(|e| ApiError::storage(e.to_string()))
+        })?;
+        if track_ids.is_empty() {
+            return self.set_queue_and_play(Vec::new(), 0);
+        }
+        let start_idx = track_ids
+            .iter()
+            .position(|&id| id == start_track_id)
+            .unwrap_or(0) as u32;
+        self.set_queue_and_play(track_ids, start_idx)
+    }
+
+    pub(crate) fn query_queue_page(
+        &self,
+        offset: u32,
+        limit: u32,
+    ) -> Result<QueuePageDto, ApiError> {
+        let safe_limit = if limit == 0 { 100 } else { limit.min(500) } as usize;
+        let (slice_ids, total_count, current_index) = {
+            let q = self
+                .queue
+                .lock()
+                .map_err(|_| ApiError::internal("queue mutex poisoned"))?;
+            let total = q.track_ids.len();
+            let start = (offset as usize).min(total);
+            let end = start.saturating_add(safe_limit).min(total);
+            (
+                q.track_ids[start..end].to_vec(),
+                total as u32,
+                q.navigator.current_index().map(|i| i as u32),
+            )
+        };
+        let items = self.resolve_queue_items(&slice_ids);
+        Ok(QueuePageDto {
+            items,
+            total_count,
+            offset,
+            current_index,
+            generation_id: self.current_generation(),
+        })
+    }
+
     pub(crate) fn play_queue_index(&'static self, index: u32) -> Result<u64, ApiError> {
         let gen_id = self.bump_generation();
-        let event = {
+        {
             let mut q = self
                 .queue
                 .lock()
@@ -841,16 +911,13 @@ impl EngineRuntime {
             if q.navigator.select_index(index as usize).is_none() {
                 return Err(ApiError::new(
                     ApiErrorCode::NotFound,
-                    format!("queue index {index} out of range (len={})", q.items.len()),
+                    format!(
+                        "queue index {index} out of range (len={})",
+                        q.track_ids.len()
+                    ),
                 ));
             }
-            QueueEvent::Snapshot {
-                items: q.items.clone(),
-                current_index: q.navigator.current_index().map(|i| i as u32),
-                generation_id: gen_id,
-            }
-        };
-        self.emit_queue(event);
+        }
         self.load_queue_index_into_engine(index as usize, gen_id)?;
         Ok(gen_id)
     }
@@ -902,18 +969,28 @@ impl EngineRuntime {
         Ok(gen_id)
     }
 
+    fn resolve_track_path(&self, track_id: i64) -> Option<PathBuf> {
+        self.with_db(|conn| {
+            library::get_track_path(conn, track_id).map_err(|e| ApiError::storage(e.to_string()))
+        })
+        .ok()
+        .flatten()
+        .map(PathBuf::from)
+    }
+
     fn load_queue_index_into_engine(
         &'static self,
         idx: usize,
         gen_id: u64,
     ) -> Result<(), ApiError> {
-        let file_path = {
+        let track_id = {
             let q = self
                 .queue
                 .lock()
                 .map_err(|_| ApiError::internal("queue mutex poisoned"))?;
-            q.paths.get(idx).cloned().flatten()
+            q.track_ids.get(idx).copied()
         };
+        let file_path = track_id.and_then(|tid| self.resolve_track_path(tid));
 
         self.publish_now_playing_for_index(idx, gen_id)?;
 
@@ -943,7 +1020,7 @@ impl EngineRuntime {
                 .queue
                 .lock()
                 .map_err(|_| ApiError::internal("queue mutex poisoned"))?;
-            q.items.get(idx).map(|item| item.track_id)
+            q.track_ids.get(idx).copied()
         };
 
         let (track_detail, palette) = if let Some(tid) = track_id {
@@ -999,10 +1076,11 @@ impl EngineRuntime {
         let Some(engine) = self.audio_engine.get() else {
             return;
         };
-        let next_path = self.queue.lock().ok().and_then(|q| {
+        let next_tid = self.queue.lock().ok().and_then(|q| {
             let next_idx = q.navigator.peek_auto_next()?;
-            q.paths.get(next_idx).cloned().flatten()
+            q.track_ids.get(next_idx).copied()
         });
+        let next_path = next_tid.and_then(|tid| self.resolve_track_path(tid));
         let next_gen = self.current_generation().saturating_add(1);
         engine.preload_next(next_path.filter(|p| p.is_file()), next_gen);
     }
@@ -1014,14 +1092,13 @@ impl EngineRuntime {
                 .queue
                 .lock()
                 .map_err(|_| ApiError::internal("queue mutex poisoned"))?;
-            if index as usize >= q.items.len() {
+            if index as usize >= q.track_ids.len() {
                 return Err(ApiError::not_found(format!(
                     "queue index {index} out of range"
                 )));
             }
             let was_current = q.navigator.current_index() == Some(index as usize);
-            q.items.remove(index as usize);
-            q.paths.remove(index as usize);
+            q.track_ids.remove(index as usize);
             q.navigator.on_item_removed(index as usize);
             let next_idx = q.navigator.current_index();
             let ev = QueueEvent::Removed {
@@ -1075,16 +1152,14 @@ impl EngineRuntime {
                 .queue
                 .lock()
                 .map_err(|_| ApiError::internal("queue mutex poisoned"))?;
-            let len = q.items.len();
+            let len = q.track_ids.len();
             if from_index as usize >= len || to_index as usize >= len {
                 return Err(ApiError::invalid_argument(format!(
                     "reorder indices ({from_index} -> {to_index}) out of bounds for queue len {len}"
                 )));
             }
-            let item = q.items.remove(from_index as usize);
-            let path = q.paths.remove(from_index as usize);
-            q.items.insert(to_index as usize, item);
-            q.paths.insert(to_index as usize, path);
+            let tid = q.track_ids.remove(from_index as usize);
+            q.track_ids.insert(to_index as usize, tid);
             q.navigator
                 .on_item_reordered(from_index as usize, to_index as usize);
             QueueEvent::Reordered {
@@ -1309,6 +1384,34 @@ fn map_badge(badge: QualityBadge) -> QualityBadgeDto {
     }
 }
 
+fn map_queue_item(row: QueueItemRow) -> QueueItemDto {
+    QueueItemDto {
+        track_id: row.track_id,
+        title: row.title,
+        artist_display: row.artist_display,
+        duration_ms: row.duration_ms,
+        quality_badge: map_badge(row.quality_badge),
+        sample_rate_hz: row.sample_rate_hz,
+        bit_depth: row.bit_depth,
+        bitrate_bps: row.bitrate_bps,
+        thumb_cover_path: row.thumb_cover_path,
+    }
+}
+
+fn placeholder_queue_item(track_id: i64) -> QueueItemDto {
+    QueueItemDto {
+        track_id,
+        title: String::new(),
+        artist_display: String::new(),
+        duration_ms: 0,
+        quality_badge: QualityBadgeDto::Standard,
+        sample_rate_hz: 0,
+        bit_depth: 0,
+        bitrate_bps: 0,
+        thumb_cover_path: None,
+    }
+}
+
 fn map_track_detail(row: TrackDetailRow) -> TrackDetailDto {
     TrackDetailDto {
         id: row.id,
@@ -1410,15 +1513,42 @@ mod tests {
         assert_eq!(report.root_count, 0);
         assert!(!report.migration_v08_done);
 
-        // Multi-folder library roots (D9)
+        // Empty queue play/toggle guard: MUST remain Stopped when no track is loaded!
+        assert_eq!(
+            playback::toggle_play_pause().expect("idle toggle"),
+            PlaybackStatusDto::Stopped
+        );
+        playback::play().expect("idle play");
+        assert_eq!(
+            runtime().playback.lock().unwrap().status,
+            PlaybackStatusDto::Stopped
+        );
+
+        // Multi-folder library roots (D9) with strict filesystem validation
+        let nonexistent = dir.join("does_not_exist_12345");
+        assert!(
+            lib_cmd::add_library_root(
+                nonexistent.to_string_lossy().into_owned(),
+                "无效目录".to_string(),
+                LibraryRootKindDto::UserFolder,
+            )
+            .is_err(),
+            "nonexistent folder path MUST be rejected"
+        );
+
+        let dsd_dir = dir.join("Music").join("DSD");
+        let legacy_dir = dir.join("Download").join("铃音");
+        std::fs::create_dir_all(&dsd_dir).expect("create dsd_dir");
+        std::fs::create_dir_all(&legacy_dir).expect("create legacy_dir");
+
         let r1 = lib_cmd::add_library_root(
-            "/storage/emulated/0/Music/DSD".to_string(),
+            dsd_dir.to_string_lossy().into_owned(),
             "DSD 母带".to_string(),
             LibraryRootKindDto::UserFolder,
         )
         .expect("add root 1");
         let r2 = lib_cmd::add_library_root(
-            "/storage/emulated/0/Download/铃音".to_string(),
+            legacy_dir.to_string_lossy().into_owned(),
             "旧目录".to_string(),
             LibraryRootKindDto::LegacyDownloadDir,
         )
@@ -1450,8 +1580,18 @@ mod tests {
         let diag = app::get_audio_diagnostics().expect("audio diagnostics");
         assert_eq!(diag.preferred_backend, AudioBackendPreferenceDto::OpenSlEs);
 
-        // Monotonic generation_id across queue & seek mutations
+        // Monotonic generation_id across queue & seek mutations + large-queue pagination
+        let large_ids: Vec<i64> = (1..=1200).collect();
+        let g_big = playback::set_queue_and_play(large_ids, 600).expect("set 1200-item queue");
+        let page = playback::query_queue_page(550, 100).expect("query middle page of 1200 queue");
+        assert_eq!(page.total_count, 1200);
+        assert_eq!(page.offset, 550);
+        assert_eq!(page.items.len(), 100);
+        assert_eq!(page.items[0].track_id, 551);
+        assert_eq!(page.current_index, Some(600));
+
         let g1 = playback::set_queue_and_play(vec![10, 20, 30], 0).expect("set queue");
+        assert!(g1 > g_big);
         let g2 = playback::seek_to(42_000).expect("seek");
         assert!(g2 > g1);
         playback::reorder_queue_item(0, 2).expect("reorder queue");

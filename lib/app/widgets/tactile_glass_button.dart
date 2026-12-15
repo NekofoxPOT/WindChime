@@ -178,6 +178,9 @@ class _WindChimeTactileButtonState extends State<WindChimeTactileButton> {
         ? glass.accentColor
         : glass.foregroundStrongColor;
 
+    final bool expandWidth = widget.width == double.infinity;
+    final bool expandHeight = widget.height == double.infinity;
+
     final Widget visual = TweenAnimationBuilder<Color?>(
       tween: ColorTween(end: targetFg),
       duration: WindChimeMotion.standard,
@@ -188,6 +191,7 @@ class _WindChimeTactileButtonState extends State<WindChimeTactileButton> {
         if (widget.useGlassContainer) {
           // When `width == null`, avoid passing `Alignment.center` directly to Container
           // (which expands to maxWidth); instead let child hug its natural `fit-content` width!
+          // When `width == double.infinity` or explicit finite width, center inside full box!
           if (widget.width == null && widget.height != null) {
             content = Align(
               alignment: Alignment.center,
@@ -220,12 +224,25 @@ class _WindChimeTactileButtonState extends State<WindChimeTactileButton> {
       },
     );
 
-    final double minW = widget.circularHitTest
-        ? (widget.width ?? widget.minTouchSize)
-        : widget.minTouchSize;
-    final double minH = widget.circularHitTest
-        ? (widget.height ?? widget.minTouchSize)
-        : widget.minTouchSize;
+    final double minW = expandWidth
+        ? 0.0
+        : (widget.circularHitTest
+              ? (widget.width ?? widget.minTouchSize)
+              : widget.minTouchSize);
+    final double minH = expandHeight
+        ? 0.0
+        : (widget.circularHitTest
+              ? (widget.height ?? widget.minTouchSize)
+              : widget.minTouchSize);
+
+    final Widget scaledVisual = AnimatedScale(
+      scale: _pressed ? widget.pressedScale : 1.0,
+      duration: _pressed
+          ? const Duration(milliseconds: 110)
+          : WindChimeMotion.standard,
+      curve: _pressed ? Curves.easeOutCubic : WindChimeMotion.jelly,
+      child: RepaintBoundary(child: visual),
+    );
 
     final Widget interactive = Listener(
       behavior: widget.circularHitTest
@@ -238,18 +255,17 @@ class _WindChimeTactileButtonState extends State<WindChimeTactileButton> {
       child: ConstrainedBox(
         key: _hitBoxKey,
         constraints: BoxConstraints(minWidth: minW, minHeight: minH),
-        child: Center(
-          widthFactor: 1.0,
-          heightFactor: 1.0,
-          child: AnimatedScale(
-            scale: _pressed ? widget.pressedScale : 1.0,
-            duration: _pressed
-                ? const Duration(milliseconds: 110)
-                : WindChimeMotion.standard,
-            curve: _pressed ? Curves.easeOutCubic : WindChimeMotion.jelly,
-            child: RepaintBoundary(child: visual),
-          ),
-        ),
+        child: (expandWidth || expandHeight)
+            ? SizedBox(
+                width: expandWidth ? double.infinity : null,
+                height: expandHeight ? double.infinity : null,
+                child: scaledVisual,
+              )
+            : Center(
+                widthFactor: 1.0,
+                heightFactor: 1.0,
+                child: scaledVisual,
+              ),
       ),
     );
 

@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:windchime/app/shell/navigation_state.dart';
 import 'package:windchime/app/state/windchime_state.dart';
 import 'package:windchime/app/theme/windchime_glass_theme.dart';
+import 'package:windchime/app/theme/windchime_l10n.dart';
 import 'package:windchime/app/theme/windchime_motion.dart';
 import 'package:windchime/app/widgets/feather_mask.dart';
 import 'package:windchime/app/widgets/glass_container.dart';
@@ -56,10 +57,10 @@ class _WindChimeSleepTimerModalState
     super.dispose();
   }
 
-  Future<void> _confirmTimer() async {
+  Future<void> _confirmTimer(WindChimeL10n l10n) async {
     final totalSec = _selectedHour * 3600 + _selectedMinute * 60;
     if (totalSec <= 0) {
-      ref.read(toastProvider.notifier).show('请先选择一个大于 0 分钟的定时哦');
+      ref.read(toastProvider.notifier).show(l10n.selectPositiveDuration);
       return;
     }
     HapticFeedback.lightImpact();
@@ -81,14 +82,24 @@ class _WindChimeSleepTimerModalState
   @override
   Widget build(BuildContext context) {
     final glass = WindChimeGlassTheme.of(context);
+    final l10n = ref.watch(windChimeL10nProvider);
     final timerState = ref.watch(sleepTimerProvider);
 
     return Positioned.fill(
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
         onTap: () => ref.read(shellNavigationProvider.notifier).closeModal(),
-        child: BackdropFilter(
-          filter: ImageFilter.blur(sigmaX: 20, sigmaY: 20),
+        child: TweenAnimationBuilder<double>(
+          tween: Tween<double>(begin: 0.0, end: 20.0),
+          duration: WindChimeMotion.standard,
+          curve: Curves.ease,
+          builder: (_, sigma, child) {
+            if (sigma <= 0.05) return child!;
+            return BackdropFilter(
+              filter: ImageFilter.blur(sigmaX: sigma, sigmaY: sigma),
+              child: child,
+            );
+          },
           child: Container(
             color: Colors.transparent,
             alignment: Alignment.center,
@@ -102,7 +113,7 @@ class _WindChimeSleepTimerModalState
                 builder: (context, scale, child) =>
                     Transform.scale(scale: scale, child: child),
                 child: WindChimeGlassContainer(
-                  width: 300,
+                  width: 312,
                   borderRadius: BorderRadius.circular(25),
                   padding: const EdgeInsets.symmetric(
                     horizontal: 24,
@@ -113,7 +124,9 @@ class _WindChimeSleepTimerModalState
                     children: [
                       if (timerState.active) ...[
                         Text(
-                          '剩余 ${formatDurationMs(timerState.remainingSec * 1000)}',
+                          l10n.remainingTime(
+                            formatDurationMs(timerState.remainingSec * 1000),
+                          ),
                           style: TextStyle(
                             fontSize: 13,
                             fontWeight: FontWeight.w700,
@@ -150,7 +163,7 @@ class _WindChimeSleepTimerModalState
                               ),
                               const SizedBox(height: 6),
                               Text(
-                                '小时',
+                                l10n.hours,
                                 style: TextStyle(
                                   fontSize: 12,
                                   fontWeight: FontWeight.w600,
@@ -196,7 +209,7 @@ class _WindChimeSleepTimerModalState
                               ),
                               const SizedBox(height: 6),
                               Text(
-                                '分钟',
+                                l10n.minutes,
                                 style: TextStyle(
                                   fontSize: 12,
                                   fontWeight: FontWeight.w600,
@@ -207,18 +220,24 @@ class _WindChimeSleepTimerModalState
                           ),
                         ],
                       ),
-                      const SizedBox(height: 16),
-                      // Buttons: 开始计时 | 取消 (`sleep_timer_buttons`)
+                      const SizedBox(height: 18),
+                      // Full-width balanced glass buttons (`开始计时` | `取消`)
                       Row(
                         children: [
                           Expanded(
                             child: WindChimeTactileButton(
                               useGlassContainer: true,
-                              height: 42,
-                              borderRadius: BorderRadius.circular(21),
-                              onTap: () => unawaited(_confirmTimer()),
+                              width: double.infinity,
+                              height: 44,
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 14,
+                              ),
+                              borderRadius: BorderRadius.circular(22),
+                              onTap: () => unawaited(_confirmTimer(l10n)),
                               builder: (_, fg, _) => Text(
-                                '开始计时',
+                                l10n.startTimer,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
                                 style: TextStyle(
                                   fontSize: 14,
                                   fontWeight: FontWeight.w600,
@@ -231,15 +250,23 @@ class _WindChimeSleepTimerModalState
                           Expanded(
                             child: WindChimeTactileButton(
                               useGlassContainer: true,
-                              height: 42,
-                              borderRadius: BorderRadius.circular(21),
+                              width: double.infinity,
+                              height: 44,
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 14,
+                              ),
+                              borderRadius: BorderRadius.circular(22),
                               onTap: timerState.active
                                   ? () => unawaited(_cancelTimer())
                                   : () => ref
                                         .read(shellNavigationProvider.notifier)
                                         .closeModal(),
                               builder: (_, fg, _) => Text(
-                                timerState.active ? '取消定时' : '取消',
+                                timerState.active
+                                    ? l10n.cancelTimer
+                                    : l10n.cancel,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
                                 style: TextStyle(
                                   fontSize: 14,
                                   fontWeight: FontWeight.w600,
@@ -263,12 +290,16 @@ class _WindChimeSleepTimerModalState
                                 setState(() => _stopAfterCurrent = v),
                           ),
                           const SizedBox(width: 10),
-                          Text(
-                            '播放完最后一首歌后再停止。',
-                            style: TextStyle(
-                              fontSize: 12,
-                              fontWeight: FontWeight.w500,
-                              color: glass.foregroundColor,
+                          Flexible(
+                            child: Text(
+                              l10n.stopAfterCurrentTrack,
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w500,
+                                color: glass.foregroundColor,
+                              ),
                             ),
                           ),
                         ],

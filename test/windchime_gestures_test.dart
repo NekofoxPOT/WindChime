@@ -155,11 +155,11 @@ void main() {
       expect(find.text('1:50 / 3:20'), findsNothing);
 
       // Short tap on Mini-Bar (< 500ms, <= 10px) glides smoothly back to Page 1 Player!
-      await tester.tap(find.text('未知歌曲'));
+      await tester.tap(find.text('未知歌曲').first);
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 450));
       await tester.pump();
-      expect(find.text('铃音 WindChime'), findsOneWidget);
+      expect(find.text('未知歌手'), findsOneWidget);
     });
 
     testWidgets('Queue single-handle locks horizontal delete at >= 65px and lights trash icon', (tester) async {
@@ -170,6 +170,7 @@ void main() {
         QueueEvent.snapshot(
           generationId: BigInt.one,
           currentIndex: 0,
+          totalCount: 2,
           items: [
             QueueItemDto(
               trackId: 1,
