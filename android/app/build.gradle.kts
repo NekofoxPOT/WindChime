@@ -1,3 +1,4 @@
+import java.io.File
 import java.util.Properties
 
 plugins {
@@ -47,7 +48,12 @@ android {
             create("release") {
                 val storeFilePath = keystoreProperties.getProperty("storeFile")?.trim()
                     ?: error("android/key.properties is missing 'storeFile'")
-                val resolvedStoreFile = file(storeFilePath)
+                val rawFile = File(storeFilePath)
+                val resolvedStoreFile = when {
+                    rawFile.isAbsolute -> rawFile
+                    file(storeFilePath).exists() -> file(storeFilePath)
+                    else -> rootProject.file(storeFilePath)
+                }
                 require(resolvedStoreFile.exists()) {
                     "Release keystore file not found: ${resolvedStoreFile.absolutePath}"
                 }
