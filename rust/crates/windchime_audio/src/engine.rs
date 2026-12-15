@@ -8,7 +8,7 @@
 //! - Supports both live platform streams (AAudio / cpal) and headless pull consumers for tests.
 
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU32, AtomicU64, AtomicU8, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
@@ -21,7 +21,7 @@ use crate::decoder::{open_decoder, AudioDecoder, DecodeOutcome};
 use crate::ring::{
     create_realtime_channel, RealtimeConsumer, RealtimeSharedState, DEFAULT_RING_SAMPLES,
 };
-use crate::sink::{open_platform_stream, AudioBackendKind, RealtimeOutputStream};
+use crate::sink::{open_platform_stream_with_backend, AudioBackendKind, RealtimeOutputStream};
 
 /// Remaining-duration threshold triggering Gapless next-track pre-open (< 3s, doc/04 §2.3).
 pub const GAPLESS_PRELOAD_THRESHOLD_MS: u64 = 3_000;
@@ -71,6 +71,7 @@ enum EngineCommand {
         kind: FilterKind,
         band: EqBand,
     },
+    SwitchBackend(AudioBackendKind),
     Shutdown,
 }
 
@@ -93,28 +94,36 @@ pub struct AudioEngine {
     source_sr: Arc<AtomicU32>,
     duration_ms: Arc<AtomicU64>,
     base_position_ms: Arc<AtomicU64>,
-    backend_kind: AudioBackendKind,
+    backend_kind: Arc<AtomicU8>,
     worker: Mutex<Option<JoinHandle<()>>>,
 }
 
 impl AudioEngine {
-    /// Spawns a live platform audio engine (AAudio on Android, `cpal` on desktop).
-    /// Falls back cleanly to headless mode if no audio output device exists (e.g. CI).
+    /// Spawns a live platform audio engine using the default backend (`AAudio` on Android, `cpal` on desktop).
     pub fn spawn_platform<F>(on_event: F) -> Self
     where
         F: Fn(AudioEngineEvent) + Send + 'static,
     {
+        Self::spawn_platform_with_backend(AudioBackendKind::AAudio, on_event)
+    }
+
+    /// Spawns a live platform audio engine with the requested output backend (`AAudio` or `OpenSL ES` on Android).
+    /// Falls back cleanly to headless mode if no audio output device exists (e.g. CI).
+    pub fn spawn_platform_with_backend<F>(preferred: AudioBackendKind, on_event: F) -> Self
+    where
+        F: Fn(AudioEngineEvent) + Send + 'static,
+    {
         let (producer, consumer, shared) = create_realtime_channel(DEFAULT_RING_SAMPLES, 48_000);
-        let (backend_kind, output_stream, actual_sr) = match open_platform_stream(48_000, consumer)
-        {
-            Ok(mut stream) => {
-                let kind = stream.backend_kind();
-                let sr = stream.actual_sample_rate_hz();
-                let _ = stream.start();
-                (kind, Some(stream), sr)
-            }
-            Err(_) => (AudioBackendKind::Null, None, 48_000),
-        };
+        let (backend_kind, output_stream, actual_sr) =
+            match open_platform_stream_with_backend(preferred, 48_000, consumer) {
+                Ok(mut stream) => {
+                    let kind = stream.backend_kind();
+                    let sr = stream.actual_sample_rate_hz();
+                    let _ = stream.start();
+                    (kind, Some(stream), sr)
+                }
+                Err(_) => (AudioBackendKind::Null, None, 48_000),
+            };
         shared.set_output_sample_rate_hz(actual_sr);
         Self::spawn_with_producer(producer, shared, backend_kind, output_stream, on_event)
     }
@@ -147,11 +156,13 @@ impl AudioEngine {
         let source_sr = Arc::new(AtomicU32::new(0));
         let duration_ms = Arc::new(AtomicU64::new(0));
         let base_position_ms = Arc::new(AtomicU64::new(0));
+        let backend_atomic = Arc::new(AtomicU8::new(backend_kind.to_u8()));
 
         let worker_shared = Arc::clone(&shared);
         let worker_source_sr = Arc::clone(&source_sr);
         let worker_duration = Arc::clone(&duration_ms);
         let worker_base_pos = Arc::clone(&base_position_ms);
+        let worker_backend = Arc::clone(&backend_atomic);
 
         let worker = thread::Builder::new()
             .name("windchime-decode".to_string())
@@ -163,6 +174,7 @@ impl AudioEngine {
                     worker_source_sr,
                     worker_duration,
                     worker_base_pos,
+                    worker_backend,
                     output_stream,
                     on_event,
                 );
@@ -175,7 +187,7 @@ impl AudioEngine {
             source_sr,
             duration_ms,
             base_position_ms,
-            backend_kind,
+            backend_kind: backend_atomic,
             worker: Mutex::new(Some(worker)),
         }
     }
@@ -237,6 +249,12 @@ impl AudioEngine {
         self.send_cmd(EngineCommand::SetEqBand { index, kind, band });
     }
 
+    /// Seamlessly hot-switches the live hardware output backend (e.g. AAudio <-> OpenSL ES)
+    /// without losing the current track, queue, or playback position.
+    pub fn switch_backend(&self, preferred: AudioBackendKind) {
+        self.send_cmd(EngineCommand::SwitchBackend(preferred));
+    }
+
     /// Lock-free telemetry snapshot (safe to call from any thread at 5Hz+).
     pub fn snapshot(&self) -> AudioEngineSnapshot {
         let out_sr = self.shared.output_sample_rate_hz();
@@ -254,7 +272,7 @@ impl AudioEngine {
         let clamped_pos = if dur > 0 { pos.min(dur) } else { pos };
 
         AudioEngineSnapshot {
-            backend: self.backend_kind,
+            backend: AudioBackendKind::from_u8(self.backend_kind.load(Ordering::Acquire)),
             is_playing: self.shared.is_playing(),
             source_sample_rate_hz: self.source_sr.load(Ordering::Acquire),
             output_sample_rate_hz: out_sr,
@@ -290,6 +308,7 @@ fn run_decode_loop<F>(
     source_sr: Arc<AtomicU32>,
     duration_ms: Arc<AtomicU64>,
     base_position_ms: Arc<AtomicU64>,
+    backend_kind: Arc<AtomicU8>,
     mut output_stream: Option<Box<dyn RealtimeOutputStream>>,
     on_event: F,
 ) where
@@ -377,6 +396,70 @@ fn run_decode_loop<F>(
                     EngineCommand::SetEqEnabled(en) => eq.set_enabled(en),
                     EngineCommand::SetEqBand { index, kind, band } => {
                         eq.set_band(index, kind, band);
+                    }
+                    EngineCommand::SwitchBackend(preferred) => {
+                        let should_switch = output_stream.as_ref().is_some_and(|s| {
+                            let cur = s.backend_kind();
+                            cur != preferred
+                                && matches!(
+                                    cur,
+                                    AudioBackendKind::AAudio | AudioBackendKind::OpenSlEs
+                                )
+                        });
+                        if should_switch {
+                            if let Some(old_stream) = output_stream.take() {
+                                let was_playing = shared.is_playing();
+                                let target_sr = shared.output_sample_rate_hz();
+                                match old_stream.into_consumer() {
+                                    Some(consumer) => {
+                                        match open_platform_stream_with_backend(
+                                            preferred, target_sr, consumer,
+                                        ) {
+                                            Ok(mut new_stream) => {
+                                                let live_kind = new_stream.backend_kind();
+                                                let new_sr = new_stream.actual_sample_rate_hz();
+                                                backend_kind
+                                                    .store(live_kind.to_u8(), Ordering::Release);
+                                                if new_sr != shared.output_sample_rate_hz() {
+                                                    shared.set_output_sample_rate_hz(new_sr);
+                                                    eq.set_sample_rate(new_sr);
+                                                    if let Some(dec) = decoder.as_ref() {
+                                                        resampler = StereoResampler::new(
+                                                            dec.output_spec().sample_rate_hz,
+                                                            new_sr,
+                                                        );
+                                                    }
+                                                }
+                                                if was_playing {
+                                                    let _ = new_stream.start();
+                                                    hardware_paused = false;
+                                                    paused_since = None;
+                                                } else {
+                                                    hardware_paused = true;
+                                                    paused_since = None;
+                                                }
+                                                stalled_since = None;
+                                                last_observed_frames = shared.played_frames();
+                                                output_stream = Some(new_stream);
+                                            }
+                                            Err(_) => {
+                                                backend_kind.store(
+                                                    AudioBackendKind::Null.to_u8(),
+                                                    Ordering::Release,
+                                                );
+                                            }
+                                        }
+                                    }
+                                    None => {
+                                        // Desktop/headless stream cannot transfer consumer; leave unchanged.
+                                        backend_kind.store(
+                                            AudioBackendKind::Null.to_u8(),
+                                            Ordering::Release,
+                                        );
+                                    }
+                                }
+                            }
+                        }
                     }
                     EngineCommand::Play => {
                         pending_start_play = false;

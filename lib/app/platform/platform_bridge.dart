@@ -22,17 +22,20 @@ class PlatformPermissions {
   );
 }
 
-/// Hardware media volume step snapshot (`min..max`, e.g. `0..15`, `0..30`, or `0..150` on HyperOS/MIUI).
+/// Hardware media volume step snapshot normalized to authentic discrete device levels
+/// (e.g. `0..15` with `stepUnit = 10` on HyperOS/MIUI 150-step ROMs, or `0..15`/`0..30` with `stepUnit = 1`).
 class HardwareVolumeSnapshot {
   const HardwareVolumeSnapshot({
     this.min = 0,
     required this.current,
     required this.max,
+    this.stepUnit = 1,
   });
 
   final int min;
   final int current;
   final int max;
+  final int stepUnit;
 
   int get span => (max - min) <= 0 ? 1 : (max - min);
 
@@ -128,8 +131,14 @@ class WindChimePlatformBridge {
         final min = (args['min'] as num?)?.toInt() ?? 0;
         final current = (args['current'] as num?)?.toInt() ?? min;
         final max = (args['max'] as num?)?.toInt() ?? 15;
+        final stepUnit = (args['stepUnit'] as num?)?.toInt() ?? 1;
         _hardwareVolumeController.add(
-          HardwareVolumeSnapshot(min: min, current: current, max: max),
+          HardwareVolumeSnapshot(
+            min: min,
+            current: current,
+            max: max,
+            stepUnit: stepUnit,
+          ),
         );
         break;
     }
@@ -199,6 +208,7 @@ class WindChimePlatformBridge {
         min: (res?['min'] as num?)?.toInt() ?? 0,
         current: (res?['current'] as num?)?.toInt() ?? 12,
         max: (res?['max'] as num?)?.toInt() ?? 15,
+        stepUnit: (res?['stepUnit'] as num?)?.toInt() ?? 1,
       );
     } on MissingPluginException {
       return const HardwareVolumeSnapshot(current: 12, max: 15);
@@ -217,6 +227,7 @@ class WindChimePlatformBridge {
         min: (res?['min'] as num?)?.toInt() ?? 0,
         current: (res?['current'] as num?)?.toInt() ?? 12,
         max: (res?['max'] as num?)?.toInt() ?? 15,
+        stepUnit: (res?['stepUnit'] as num?)?.toInt() ?? 1,
       );
     } on MissingPluginException {
       return const HardwareVolumeSnapshot(current: 12, max: 15);
@@ -236,6 +247,7 @@ class WindChimePlatformBridge {
         min: (res?['min'] as num?)?.toInt() ?? 0,
         current: (res?['current'] as num?)?.toInt() ?? level,
         max: (res?['max'] as num?)?.toInt() ?? 15,
+        stepUnit: (res?['stepUnit'] as num?)?.toInt() ?? 1,
       );
     } on MissingPluginException {
       return HardwareVolumeSnapshot(current: level.clamp(0, 15), max: 15);

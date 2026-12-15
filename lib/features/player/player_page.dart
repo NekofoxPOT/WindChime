@@ -51,6 +51,9 @@ class _WindChimePlayerPageState extends ConsumerState<WindChimePlayerPage> {
   double _heartScale = 1.0;
   bool _volumePressed = false;
   bool _volumeDragging = false;
+  DateTime _lastLocalVolumeEditAt = DateTime.fromMillisecondsSinceEpoch(0);
+  int? _queuedVolumeWrite;
+  bool _volumeWriteInFlight = false;
 
   @override
   void initState() {
@@ -59,10 +62,41 @@ class _WindChimePlayerPageState extends ConsumerState<WindChimePlayerPage> {
       snap,
     ) {
       if (!mounted) return;
+      // Strictly ignore async OS echo callbacks during or right after local drag/tap
+      // so stale intermediate values NEVER snap the capsule backwards ("UI 抽风").
+      if (_volumeDragging ||
+          DateTime.now().difference(_lastLocalVolumeEditAt) <
+              const Duration(milliseconds: 350)) {
+        return;
+      }
+      if (snap.current == _hwVolume.current &&
+          snap.max == _hwVolume.max &&
+          snap.min == _hwVolume.min) {
+        return;
+      }
       HapticFeedback.selectionClick();
       setState(() => _hwVolume = snap);
     });
     unawaited(_syncInitialVolume());
+  }
+
+  void _enqueueVolumeWrite(int level) {
+    _queuedVolumeWrite = level;
+    if (_volumeWriteInFlight) return;
+    _volumeWriteInFlight = true;
+    unawaited(_drainVolumeWrites());
+  }
+
+  Future<void> _drainVolumeWrites() async {
+    try {
+      while (_queuedVolumeWrite != null) {
+        final target = _queuedVolumeWrite!;
+        _queuedVolumeWrite = null;
+        await WindChimePlatformBridge.instance.setSystemVolume(target);
+      }
+    } finally {
+      _volumeWriteInFlight = false;
+    }
   }
 
   Future<void> _syncInitialVolume() async {
@@ -390,6 +424,7 @@ class _WindChimePlayerPageState extends ConsumerState<WindChimePlayerPage> {
       final nextRatio = (localDx / denom).clamp(0.0, 1.0);
       final nextLevel = (minStep + (nextRatio * (maxStep - minStep)).round())
           .clamp(minStep, maxStep);
+      _lastLocalVolumeEditAt = DateTime.now();
       if (nextLevel != _hwVolume.current) {
         HapticFeedback.selectionClick();
         setState(
@@ -397,20 +432,10 @@ class _WindChimePlayerPageState extends ConsumerState<WindChimePlayerPage> {
             min: minStep,
             current: nextLevel,
             max: maxStep,
+            stepUnit: _hwVolume.stepUnit,
           ),
         );
-        unawaited(
-          WindChimePlatformBridge.instance.setSystemVolume(nextLevel).then((
-            actual,
-          ) {
-            if (!mounted || _volumeDragging) return;
-            if (actual.current != _hwVolume.current ||
-                actual.max != _hwVolume.max ||
-                actual.min != _hwVolume.min) {
-              setState(() => _hwVolume = actual);
-            }
-          }),
-        );
+        _enqueueVolumeWrite(nextLevel);
       }
     }
 
@@ -467,10 +492,16 @@ class _WindChimePlayerPageState extends ConsumerState<WindChimePlayerPage> {
                       ? (d) => handleDrag(d.localPosition.dx, liveW)
                       : null,
                   onHorizontalDragEnd: expanded
-                      ? (_) => setState(() => _volumeDragging = false)
+                      ? (_) {
+                          _lastLocalVolumeEditAt = DateTime.now();
+                          setState(() => _volumeDragging = false);
+                        }
                       : null,
                   onHorizontalDragCancel: expanded
-                      ? () => setState(() => _volumeDragging = false)
+                      ? () {
+                          _lastLocalVolumeEditAt = DateTime.now();
+                          setState(() => _volumeDragging = false);
+                        }
                       : null,
                   child: Stack(
                     fit: StackFit.expand,

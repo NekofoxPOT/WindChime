@@ -143,6 +143,13 @@ impl AAudioOutputStream {
         requested_sample_rate_hz: u32,
         consumer: RealtimeConsumer,
     ) -> Result<Self, AudioSinkError> {
+        Self::open_or_return(requested_sample_rate_hz, consumer).map_err(|(e, _)| e)
+    }
+
+    pub fn open_or_return(
+        requested_sample_rate_hz: u32,
+        consumer: RealtimeConsumer,
+    ) -> Result<Self, (AudioSinkError, RealtimeConsumer)> {
         let ctx_ptr = Box::into_raw(Box::new(AAudioCallbackContext {
             consumer: UnsafeCell::new(consumer),
             disconnected: AtomicBool::new(false),
@@ -156,10 +163,8 @@ impl AAudioOutputStream {
                 actual_sample_rate_hz: actual_sr,
             }),
             Err(err) => {
-                unsafe {
-                    drop(Box::from_raw(ctx_ptr));
-                }
-                Err(err)
+                let ctx = unsafe { Box::from_raw(ctx_ptr) };
+                Err((err, ctx.consumer.into_inner()))
             }
         }
     }
@@ -361,13 +366,26 @@ impl RealtimeOutputStream for AAudioOutputStream {
             }
         }
     }
+
+    fn into_consumer(mut self: Box<Self>) -> Option<RealtimeConsumer> {
+        self.close_current_stream();
+        if self.ctx_ptr.is_null() {
+            return None;
+        }
+        let ctx = unsafe { Box::from_raw(self.ctx_ptr) };
+        self.ctx_ptr = null_mut();
+        Some(ctx.consumer.into_inner())
+    }
 }
 
 impl Drop for AAudioOutputStream {
     fn drop(&mut self) {
         self.close_current_stream();
-        unsafe {
-            drop(Box::from_raw(self.ctx_ptr));
+        if !self.ctx_ptr.is_null() {
+            unsafe {
+                drop(Box::from_raw(self.ctx_ptr));
+            }
+            self.ctx_ptr = null_mut();
         }
     }
 }

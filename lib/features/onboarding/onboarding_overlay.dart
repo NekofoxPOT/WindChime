@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:ui';
 
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -8,19 +7,20 @@ import 'package:windchime/app/platform/platform_bridge.dart';
 import 'package:windchime/app/state/windchime_state.dart';
 import 'package:windchime/app/theme/windchime_copywriting.dart';
 import 'package:windchime/app/theme/windchime_glass_theme.dart';
+import 'package:windchime/app/theme/windchime_l10n.dart';
 import 'package:windchime/app/theme/windchime_motion.dart';
 import 'package:windchime/app/widgets/glass_container.dart';
 import 'package:windchime/app/widgets/tactile_glass_button.dart';
+import 'package:windchime/app/widgets/windchime_icons.dart';
 import 'package:windchime/src/rust/api/commands/library.dart' as rust_lib;
 import 'package:windchime/src/rust/api/dto.dart';
 
-/// 3-Step Minimalist Interactive Gesture Onboarding (doc/01 §5 & doc/08 D3):
+/// 4-Step Pure Native Liquid Glass Welcome Onboarding Flow:
 ///
-/// - ZERO technical dual-kernel选择题 (new concept count = 0).
-/// - Step 1: Pure Sakura welcome ritual.
-/// - Step 2: Audio permission & local music folder setup (D9 multi-folder).
-/// - Step 3: 3 live hands-on interactive gesture try-it cards (replacing legacy heavy GIFs!).
-/// - Always skippable & re-openable anytime from Page 3 Settings ("手势交互小课堂").
+/// 1. 欢迎 (Sakura WindChime icon + language toggle + staggered jelly entrance)
+/// 2. 获取储存权限、选择路径（或稍后选择）
+/// 3. 选择编码器 / 音频输出接口（AAudio 默认 / OpenSL ES）& 选择主题色（实时氛围预览）
+/// 4. 欢迎使用（配置摘要 + 猫狐颜文字 + 开始使用）
 class WindChimeOnboardingOverlay extends ConsumerStatefulWidget {
   const WindChimeOnboardingOverlay({super.key, required this.onFinished});
 
@@ -33,29 +33,93 @@ class WindChimeOnboardingOverlay extends ConsumerStatefulWidget {
 
 class _WindChimeOnboardingOverlayState
     extends ConsumerState<WindChimeOnboardingOverlay> {
+  static const List<Color> _presetColors = <Color>[
+    kWindChimeSakuraPink, // #F4C6CE 樱花粉 (Default)
+    Color(0xFF66CCFF), // 天依蓝
+    Color(0xFF7FD8BE), // 薄荷青
+    Color(0xFFC0AEF6), // 淡紫罗兰
+    Color(0xFFF6B08A), // 暖杏橘
+    Color(0xFFF2849E), // 绯樱红
+  ];
+
   int _step = 0;
-  bool _addedAnyFolder = false;
-
-  // Step 3 live gesture try-it states
-  bool _triedMiniSwipe = false;
-  double _trySwipeDx = 0.0;
-
-  bool _triedMiniLongPress = false;
-  Timer? _tryHoldTimer;
-  bool _tryHolding = false;
-
-  bool _triedQueueHandle = false;
-  double _tryHandleDx = 0.0;
+  bool _storageGranted = false;
+  bool _addedNewFolder = false;
+  List<LibraryRootDto> _roots = const [];
 
   @override
-  void dispose() {
-    _tryHoldTimer?.cancel();
-    super.dispose();
+  void initState() {
+    super.initState();
+    unawaited(_refreshStorageAndRoots());
+  }
+
+  Future<void> _refreshStorageAndRoots() async {
+    try {
+      final perms = await WindChimePlatformBridge.instance.checkPermissions();
+      List<LibraryRootDto> roots = const [];
+      try {
+        roots = await rust_lib.listLibraryRoots();
+      } catch (_) {
+        // Safe no-op in headless widget tests
+      }
+      if (!mounted) return;
+      setState(() {
+        _storageGranted = perms.audio && perms.allFiles;
+        _roots = roots;
+      });
+    } catch (_) {
+      // Safe no-op in tests
+    }
+  }
+
+  Future<void> _requestStoragePermissions() async {
+    HapticFeedback.selectionClick();
+    var perms = await WindChimePlatformBridge.instance.requestAudioPermissions();
+    if (!perms.allFiles) {
+      perms = await WindChimePlatformBridge.instance.requestAllFilesAccess();
+    }
+    if (!mounted) return;
+    setState(() => _storageGranted = perms.audio && perms.allFiles);
+  }
+
+  Future<void> _pickFolder(WindChimeL10n l10n) async {
+    HapticFeedback.selectionClick();
+    if (!_storageGranted) {
+      await _requestStoragePermissions();
+    }
+    final picked = await WindChimePlatformBridge.instance.pickDirectory();
+    if (picked == null || picked.isEmpty) return;
+    final name =
+        picked
+            .split(RegExp(r'[/\\]'))
+            .where((s) => s.isNotEmpty)
+            .lastOrNull ??
+        picked;
+    try {
+      await rust_lib.addLibraryRoot(
+        path: picked,
+        displayName: name,
+        kind: LibraryRootKindDto.userFolder,
+      );
+      final updated = await rust_lib.listLibraryRoots();
+      if (!mounted) return;
+      setState(() {
+        _roots = updated;
+        _addedNewFolder = true;
+      });
+      ref.read(toastProvider.notifier).show(l10n.folderAddedToast(name));
+    } catch (e) {
+      if (!mounted) return;
+      ref
+          .read(toastProvider.notifier)
+          .show(l10n.folderAddFailedToast(l10n.formatError(e)));
+    }
   }
 
   Future<void> _finishAndMaybeScan() async {
+    HapticFeedback.lightImpact();
     await ref.read(uiPrefsProvider.notifier).markOnboardingDone();
-    if (_addedAnyFolder) {
+    if (_addedNewFolder) {
       try {
         await rust_lib.startScan(fullRescan: false);
       } catch (_) {
@@ -65,500 +129,1163 @@ class _WindChimeOnboardingOverlayState
     widget.onFinished();
   }
 
-  Future<void> _pickFolder() async {
-    await WindChimePlatformBridge.instance.requestAudioPermissions();
-    final picked = await WindChimePlatformBridge.instance.pickDirectory();
-    if (picked == null || picked.isEmpty) return;
-    final name = picked
-            .split(RegExp(r'[/\\]'))
-            .where((s) => s.isNotEmpty)
-            .lastOrNull ??
-        picked;
-    await rust_lib.addLibraryRoot(
-      path: picked,
-      displayName: name,
-      kind: LibraryRootKindDto.userFolder,
-    );
-    if (!mounted) return;
-    setState(() => _addedAnyFolder = true);
-    ref.read(toastProvider.notifier).show('已添加音乐目录：$name');
+  String _formatHex(Color c) {
+    return '#${c.toARGB32().toRadixString(16).padLeft(8, '0').substring(2).toUpperCase()}';
   }
 
   @override
   Widget build(BuildContext context) {
-    final glass = WindChimeGlassTheme.of(context);
+    final prefs = ref.watch(uiPrefsProvider);
+    final l10n = ref.watch(windChimeL10nProvider);
+    final accent = prefs.accentColor;
     final media = MediaQuery.of(context);
 
+    // Build a light pearl Liquid Glass theme synchronized live with the user's chosen accent color
+    final welcomeGlass = WindChimeGlassTheme.fromState(
+      accentColor: accent,
+      isLightCover: true,
+      blurIntensity: 48.0,
+      buttonHighlightEnabled: true,
+    );
+
     return Positioned.fill(
-      child: BackdropFilter(
-        filter: ImageFilter.blur(sigmaX: 24, sigmaY: 24),
-        child: Container(
-          color: const Color(0xFF14131C).withValues(alpha: 0.78),
-          padding: EdgeInsets.fromLTRB(
-            24,
-            media.padding.top + 16,
-            24,
-            media.padding.bottom + 24,
+      child: Theme(
+        data: buildWindChimeThemeData(welcomeGlass),
+        child: AnnotatedRegion<SystemUiOverlayStyle>(
+          value: SystemUiOverlayStyle.dark.copyWith(
+            statusBarColor: Colors.transparent,
+            systemNavigationBarColor: Colors.transparent,
           ),
-          child: Column(
-            children: [
-              // Top bar: step indicator + always-visible Skip button
-              Row(
-                children: [
-                  Row(
-                    children: List.generate(3, (i) {
-                      final active = i == _step;
-                      return AnimatedContainer(
-                        duration: WindChimeMotion.medium,
-                        curve: WindChimeMotion.jelly,
-                        margin: const EdgeInsets.only(right: 6),
-                        width: active ? 24 : 8,
-                        height: 8,
-                        decoration: BoxDecoration(
-                          borderRadius: BorderRadius.circular(4),
-                          color: active
-                              ? kWindChimeSakuraPink
-                              : Colors.white.withValues(alpha: 0.28),
-                        ),
-                      );
-                    }),
-                  ),
-                  const Spacer(),
-                  WindChimeTactileButton(
-                    minTouchSize: 44,
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 12,
-                      vertical: 6,
-                    ),
-                    onTap: () => unawaited(_finishAndMaybeScan()),
-                    builder: (_, _, _) => Text(
-                      '跳过',
-                      style: TextStyle(
-                        fontSize: 13.5,
-                        fontWeight: FontWeight.w600,
-                        color: Colors.white.withValues(alpha: 0.72),
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 16),
-
-              // Main step stage
-              Expanded(
-                child: AnimatedSwitcher(
+          child: Material(
+            color: const Color(0xFFF6F4F7),
+            child: Stack(
+              fit: StackFit.expand,
+              children: [
+                // Ambient live-tinted Sakura / accent liquid-glass background aura
+                AnimatedContainer(
                   duration: WindChimeMotion.standard,
-                  switchInCurve: WindChimeMotion.jelly,
-                  child: switch (_step) {
-                    0 => _buildStepWelcome(glass),
-                    1 => _buildStepFolders(glass),
-                    _ => _buildStepGestures(glass),
-                  },
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _buildStepWelcome(WindChimeGlassTheme glass) {
-    return TweenAnimationBuilder<double>(
-      key: const ValueKey<int>(0),
-      tween: Tween<double>(begin: 1.0, end: 0.0),
-      duration: const Duration(milliseconds: 520),
-      curve: WindChimeMotion.jelly,
-      builder: (context, t, child) => Transform.translate(
-        offset: Offset(0, 48 * t),
-        child: Opacity(opacity: (1.0 - t).clamp(0.0, 1.0), child: child),
-      ),
-      child: Column(
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          WindChimeGlassContainer(
-            width: 148,
-            height: 148,
-            borderRadius: BorderRadius.circular(74),
-            alignment: Alignment.center,
-            surfaceTint: kWindChimeSakuraPink.withValues(alpha: 0.16),
-            child: Text(
-              WindChimeCopy.asciiCat,
-              style: const TextStyle(
-                fontFamily: 'monospace',
-                fontSize: 18,
-                height: 1.32,
-                fontWeight: FontWeight.w700,
-                color: kWindChimeSakuraPink,
-              ),
-            ),
-          ),
-          const SizedBox(height: 28),
-          const Text(
-            WindChimeCopy.appDisplayTitle,
-            style: TextStyle(
-              fontSize: 28,
-              fontWeight: FontWeight.w700,
-              color: Colors.white,
-            ),
-          ),
-          const SizedBox(height: 10),
-          Text(
-            '纯净本地无损 / DSD 液态玻璃随身音乐机\n零云端 · 零广告 · 零推荐流',
-            textAlign: TextAlign.center,
-            style: TextStyle(
-              fontSize: 13.5,
-              height: 1.55,
-              color: Colors.white.withValues(alpha: 0.72),
-            ),
-          ),
-          const SizedBox(height: 44),
-          WindChimeTactileButton(
-            useGlassContainer: true,
-            width: 210,
-            height: 52,
-            borderRadius: BorderRadius.circular(26),
-            isActive: true,
-            onTap: () {
-              HapticFeedback.selectionClick();
-              setState(() => _step = 1);
-            },
-            builder: (_, _, _) => const Text(
-              '欢迎',
-              style: TextStyle(
-                fontSize: 16,
-                fontWeight: FontWeight.w700,
-                color: kWindChimeSakuraPink,
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildStepFolders(WindChimeGlassTheme glass) {
-    return Column(
-      key: const ValueKey<int>(1),
-      mainAxisAlignment: MainAxisAlignment.center,
-      children: [
-        const Icon(
-          Icons.folder_special_rounded,
-          size: 56,
-          color: kWindChimeSakuraPink,
-        ),
-        const SizedBox(height: 20),
-        const Text(
-          '选择你的本地音乐目录',
-          style: TextStyle(
-            fontSize: 22,
-            fontWeight: FontWeight.w700,
-            color: Colors.white,
-          ),
-        ),
-        const SizedBox(height: 10),
-        Text(
-          '支持自由添加多个文件夹，原生直解 FLAC / WAV / ALAC / DSD (.dsf / .dff)',
-          textAlign: TextAlign.center,
-          style: TextStyle(
-            fontSize: 13,
-            height: 1.5,
-            color: Colors.white.withValues(alpha: 0.72),
-          ),
-        ),
-        const SizedBox(height: 28),
-        WindChimeTactileButton(
-          useGlassContainer: true,
-          width: 240,
-          height: 48,
-          borderRadius: BorderRadius.circular(24),
-          isActive: true,
-          onTap: () => unawaited(_pickFolder()),
-          builder: (_, _, _) => const Row(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              Icon(
-                Icons.create_new_folder_rounded,
-                size: 19,
-                color: kWindChimeSakuraPink,
-              ),
-              SizedBox(width: 8),
-              Text(
-                '授权并添加音乐文件夹',
-                style: TextStyle(
-                  fontSize: 14,
-                  fontWeight: FontWeight.w700,
-                  color: kWindChimeSakuraPink,
-                ),
-              ),
-            ],
-          ),
-        ),
-        const SizedBox(height: 14),
-        WindChimeTactileButton(
-          useGlassContainer: true,
-          width: 240,
-          height: 46,
-          borderRadius: BorderRadius.circular(23),
-          onTap: () {
-            HapticFeedback.selectionClick();
-            setState(() => _step = 2);
-          },
-          builder: (_, _, _) => Text(
-            _addedAnyFolder ? '下一步：体验手势' : '稍后在设置里添加',
-            style: TextStyle(
-              fontSize: 13.5,
-              fontWeight: FontWeight.w600,
-              color: Colors.white.withValues(alpha: 0.88),
-            ),
-          ),
-        ),
-      ],
-    );
-  }
-
-  Widget _buildStepGestures(WindChimeGlassTheme glass) {
-    return ListView(
-      key: const ValueKey<int>(2),
-      physics: const BouncingScrollPhysics(),
-      children: [
-        const Text(
-          '手势交互小课堂',
-          textAlign: TextAlign.center,
-          style: TextStyle(
-            fontSize: 22,
-            fontWeight: FontWeight.w700,
-            color: Colors.white,
-          ),
-        ),
-        const SizedBox(height: 6),
-        Text(
-          '上手滑一滑，马上掌握铃音的三连肌肉记忆',
-          textAlign: TextAlign.center,
-          style: TextStyle(
-            fontSize: 12.5,
-            color: Colors.white.withValues(alpha: 0.70),
-          ),
-        ),
-        const SizedBox(height: 20),
-
-        // Interactive Card 1: Mini-bar ±50px Swipe to Switch Track
-        _gestureCard(
-          title: '1. 左右滑动迷你栏切歌 (±50px)',
-          done: _triedMiniSwipe,
-          child: GestureDetector(
-            onHorizontalDragUpdate: (d) {
-              setState(() => _trySwipeDx = (_trySwipeDx + d.delta.dx).clamp(-100, 100));
-            },
-            onHorizontalDragEnd: (_) {
-              if (_trySwipeDx.abs() >= 50) {
-                HapticFeedback.lightImpact();
-                setState(() => _triedMiniSwipe = true);
-              }
-              setState(() => _trySwipeDx = 0);
-            },
-            child: WindChimeGlassContainer(
-              height: 48,
-              borderRadius: BorderRadius.circular(24),
-              padding: const EdgeInsets.symmetric(horizontal: 16),
-              child: Center(
-                child: Transform.translate(
-                  offset: Offset(_trySwipeDx, 0),
-                  child: Text(
-                    _triedMiniSwipe ? '切歌成功！✓' : '← 按住我左右滑过 50px →',
-                    style: TextStyle(
-                      fontSize: 13,
-                      fontWeight: FontWeight.w700,
-                      color: _triedMiniSwipe
-                          ? kWindChimeSakuraPink
-                          : Colors.white.withValues(alpha: 0.90),
+                  curve: Curves.ease,
+                  decoration: BoxDecoration(
+                    gradient: RadialGradient(
+                      center: const Alignment(-0.55, -0.65),
+                      radius: 1.35,
+                      colors: [
+                        accent.withValues(alpha: 0.42),
+                        const Color(0xFFF5F3F7),
+                        accent.withValues(alpha: 0.22),
+                      ],
+                      stops: const [0.0, 0.55, 1.0],
                     ),
                   ),
                 ),
-              ),
-            ),
-          ),
-        ),
-        const SizedBox(height: 12),
-
-        // Interactive Card 2: Mini-bar 500ms Long-Press Fullscreen Scrub
-        _gestureCard(
-          title: '2. 长按迷你栏 0.5 秒原地精调进度',
-          done: _triedMiniLongPress,
-          child: Listener(
-            behavior: HitTestBehavior.opaque,
-            onPointerDown: (_) {
-              setState(() => _tryHolding = true);
-              _tryHoldTimer?.cancel();
-              _tryHoldTimer = Timer(const Duration(milliseconds: 500), () {
-                if (!mounted || !_tryHolding) return;
-                HapticFeedback.mediumImpact();
-                setState(() => _triedMiniLongPress = true);
-              });
-            },
-            onPointerUp: (_) {
-              _tryHoldTimer?.cancel();
-              setState(() => _tryHolding = false);
-            },
-            onPointerCancel: (_) {
-              _tryHoldTimer?.cancel();
-              setState(() => _tryHolding = false);
-            },
-            child: AnimatedScale(
-              scale: _tryHolding ? 0.95 : 1.0,
-              duration: WindChimeMotion.fast,
-              child: WindChimeGlassContainer(
-                height: 48,
-                borderRadius: BorderRadius.circular(24),
-                accentBorderColor: _triedMiniLongPress
-                    ? kWindChimeSakuraPink
-                    : null,
-                alignment: Alignment.center,
-                child: Text(
-                  _triedMiniLongPress
-                      ? '已唤醒全屏进度精调！✓'
-                      : (_tryHolding ? '继续按住...' : '长按我满 0.5 秒试试'),
-                  style: TextStyle(
-                    fontSize: 13,
-                    fontWeight: FontWeight.w700,
-                    color: _triedMiniLongPress
-                        ? kWindChimeSakuraPink
-                        : Colors.white.withValues(alpha: 0.90),
-                  ),
-                ),
-              ),
-            ),
-          ),
-        ),
-        const SizedBox(height: 12),
-
-        // Interactive Card 3: Queue Single-Handle Left Swipe 65px Delete
-        _gestureCard(
-          title: '3. 队列右侧双点手柄：左滑 65px 删 / 上下拖排',
-          done: _triedQueueHandle,
-          child: Stack(
-            alignment: Alignment.centerRight,
-            children: [
-              if (_tryHandleDx < -8)
-                Padding(
-                  padding: const EdgeInsets.only(right: 6),
-                  child: Icon(
-                    Icons.delete_outline_rounded,
-                    color: _tryHandleDx.abs() >= 65
-                        ? kWindChimeSakuraPink
-                        : Colors.white54,
-                  ),
-                ),
-              Transform.translate(
-                offset: Offset(_tryHandleDx, 0),
-                child: WindChimeGlassContainer(
-                  height: 48,
-                  borderRadius: BorderRadius.circular(22),
-                  padding: const EdgeInsets.only(left: 16, right: 6),
-                  child: Row(
-                    children: [
-                      Expanded(
-                        child: Text(
-                          _triedQueueHandle ? '触觉滑删到位！✓' : '按住右侧双点向左滑 65px',
-                          style: TextStyle(
-                            fontSize: 13,
-                            fontWeight: FontWeight.w700,
-                            color: _triedQueueHandle
-                                ? kWindChimeSakuraPink
-                                : Colors.white.withValues(alpha: 0.90),
-                          ),
+                Positioned(
+                  right: -80,
+                  bottom: -60,
+                  child: IgnorePointer(
+                    child: AnimatedContainer(
+                      duration: WindChimeMotion.standard,
+                      width: 280,
+                      height: 280,
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        gradient: RadialGradient(
+                          colors: [
+                            accent.withValues(alpha: 0.36),
+                            accent.withValues(alpha: 0.0),
+                          ],
                         ),
                       ),
-                      GestureDetector(
-                        behavior: HitTestBehavior.opaque,
-                        onHorizontalDragUpdate: (d) {
-                          final next = (_tryHandleDx + d.delta.dx).clamp(
-                            -90.0,
-                            0.0,
-                          );
-                          if (next.abs() >= 65 && !_triedQueueHandle) {
-                            HapticFeedback.mediumImpact();
-                            setState(() => _triedQueueHandle = true);
-                          }
-                          setState(() => _tryHandleDx = next);
-                        },
-                        onHorizontalDragEnd: (_) =>
-                            setState(() => _tryHandleDx = 0),
-                        child: const SizedBox(
-                          width: 44,
-                          height: 44,
-                          child: Icon(
-                            Icons.drag_indicator_rounded,
-                            color: Colors.white70,
+                    ),
+                  ),
+                ),
+
+                // Main foreground layout
+                Padding(
+                  padding: EdgeInsets.fromLTRB(
+                    24,
+                    media.padding.top + 16,
+                    24,
+                    media.padding.bottom + 24,
+                  ),
+                  child: Column(
+                    children: [
+                      // Top Bar: 4-step morphing indicator + bilingual language pill
+                      Row(
+                        children: [
+                          Row(
+                            children: List.generate(4, (i) {
+                              final active = i == _step;
+                              final passed = i < _step;
+                              return AnimatedContainer(
+                                duration: WindChimeMotion.medium,
+                                curve: WindChimeMotion.jelly,
+                                margin: const EdgeInsets.only(right: 6),
+                                width: active ? 26 : 8,
+                                height: 8,
+                                decoration: BoxDecoration(
+                                  borderRadius: BorderRadius.circular(4),
+                                  color: active
+                                      ? accent
+                                      : (passed
+                                            ? accent.withValues(alpha: 0.55)
+                                            : Colors.black.withValues(
+                                                alpha: 0.14,
+                                              )),
+                                ),
+                              );
+                            }),
                           ),
+                          const Spacer(),
+                          WindChimeGlassContainer(
+                            height: 32,
+                            borderRadius: BorderRadius.circular(16),
+                            padding: const EdgeInsets.all(2),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                _langChip(
+                                  label: '中文',
+                                  selected:
+                                      prefs.language == WindChimeLanguage.zh,
+                                  accent: accent,
+                                  glass: welcomeGlass,
+                                  onTap: () => unawaited(
+                                    ref
+                                        .read(uiPrefsProvider.notifier)
+                                        .setLanguage(WindChimeLanguage.zh),
+                                  ),
+                                ),
+                                _langChip(
+                                  label: 'EN',
+                                  selected:
+                                      prefs.language == WindChimeLanguage.en,
+                                  accent: accent,
+                                  glass: welcomeGlass,
+                                  onTap: () => unawaited(
+                                    ref
+                                        .read(uiPrefsProvider.notifier)
+                                        .setLanguage(WindChimeLanguage.en),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 16),
+
+                      // 4-Step Animated Stage
+                      Expanded(
+                        child: AnimatedSwitcher(
+                          duration: const Duration(milliseconds: 360),
+                          switchInCurve: WindChimeMotion.jelly,
+                          switchOutCurve: Curves.easeInCubic,
+                          transitionBuilder: (child, animation) {
+                            final offset = Tween<Offset>(
+                              begin: const Offset(0, 0.06),
+                              end: Offset.zero,
+                            ).animate(animation);
+                            return FadeTransition(
+                              opacity: animation,
+                              child: SlideTransition(
+                                position: offset,
+                                child: child,
+                              ),
+                            );
+                          },
+                          child: switch (_step) {
+                            0 => _buildStep1Welcome(welcomeGlass, l10n, accent),
+                            1 => _buildStep2PermissionsAndFolders(
+                              welcomeGlass,
+                              l10n,
+                              accent,
+                            ),
+                            2 => _buildStep3AudioAndTheme(
+                              welcomeGlass,
+                              l10n,
+                              prefs,
+                              accent,
+                            ),
+                            _ => _buildStep4Ready(
+                              welcomeGlass,
+                              l10n,
+                              prefs,
+                              accent,
+                            ),
+                          },
                         ),
                       ),
                     ],
                   ),
                 ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _langChip({
+    required String label,
+    required bool selected,
+    required Color accent,
+    required WindChimeGlassTheme glass,
+    required VoidCallback onTap,
+  }) {
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: () {
+        HapticFeedback.selectionClick();
+        onTap();
+      },
+      child: AnimatedContainer(
+        duration: WindChimeMotion.fast,
+        curve: Curves.ease,
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(14),
+          color: selected ? accent.withValues(alpha: 0.28) : Colors.transparent,
+        ),
+        child: Text(
+          label,
+          style: TextStyle(
+            fontSize: 11.5,
+            fontWeight: FontWeight.w700,
+            color: selected
+                ? glass.foregroundStrongColor
+                : glass.foregroundMutedColor,
+          ),
+        ),
+      ),
+    );
+  }
+
+  // ---------------------------------------------------------------------------
+  // Step 1: 欢迎 (Welcome)
+  // ---------------------------------------------------------------------------
+
+  Widget _buildStep1Welcome(
+    WindChimeGlassTheme glass,
+    WindChimeL10n l10n,
+    Color accent,
+  ) {
+    return Column(
+      key: const ValueKey<int>(0),
+      mainAxisAlignment: MainAxisAlignment.center,
+      children: [
+        const Spacer(flex: 2),
+        WindChimeGlassContainer(
+          width: 152,
+          height: 152,
+          borderRadius: BorderRadius.circular(42),
+          alignment: Alignment.center,
+          padding: const EdgeInsets.all(14),
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(30),
+            child: Image.asset(
+              'assets/images/icon_round.png',
+              width: 124,
+              height: 124,
+              fit: BoxFit.cover,
+            ),
+          ),
+        ),
+        const SizedBox(height: 28),
+        Text(
+          l10n.appName,
+          style: TextStyle(
+            fontSize: 32,
+            fontWeight: FontWeight.w700,
+            letterSpacing: 1.0,
+            color: glass.foregroundStrongColor,
+          ),
+        ),
+        const SizedBox(height: 12),
+        Text(
+          l10n.onboardingTagline,
+          textAlign: TextAlign.center,
+          style: TextStyle(
+            fontSize: 13.5,
+            height: 1.6,
+            color: glass.foregroundMutedColor,
+          ),
+        ),
+        const Spacer(flex: 3),
+        _primaryPillButton(
+          label: l10n.onboardingWelcomeBtn,
+          accent: accent,
+          glass: glass,
+          width: 184,
+          height: 54,
+          onTap: () {
+            HapticFeedback.selectionClick();
+            setState(() => _step = 1);
+          },
+        ),
+        const SizedBox(height: 18),
+      ],
+    );
+  }
+
+  // ---------------------------------------------------------------------------
+  // Step 2: 获取储存权限、选择路径（或稍后选择）
+  // ---------------------------------------------------------------------------
+
+  Widget _buildStep2PermissionsAndFolders(
+    WindChimeGlassTheme glass,
+    WindChimeL10n l10n,
+    Color accent,
+  ) {
+    return Column(
+      key: const ValueKey<int>(1),
+      children: [
+        Expanded(
+          child: SingleChildScrollView(
+            physics: const BouncingScrollPhysics(),
+            child: Column(
+              children: [
+                const SizedBox(height: 12),
+                WindChimeGlassContainer(
+                  width: 68,
+                  height: 68,
+                  borderRadius: BorderRadius.circular(24),
+                  alignment: Alignment.center,
+                  child: WindChimeIcon(
+                    WindChimeIconData.folder,
+                    size: 32,
+                    color: accent,
+                  ),
+                ),
+                const SizedBox(height: 18),
+                Text(
+                  l10n.onboardingStepPermTitle,
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    fontSize: 23,
+                    fontWeight: FontWeight.w700,
+                    color: glass.foregroundStrongColor,
+                  ),
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  l10n.onboardingStepPermSubtitle,
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    fontSize: 13,
+                    height: 1.5,
+                    color: glass.foregroundMutedColor,
+                  ),
+                ),
+                const SizedBox(height: 22),
+
+                // Storage Permission Card
+                WindChimeGlassContainer(
+                  borderRadius: BorderRadius.circular(22),
+                  padding: const EdgeInsets.all(16),
+                  child: Row(
+                    children: [
+                      Icon(
+                        _storageGranted
+                            ? Icons.verified_rounded
+                            : Icons.folder_open_rounded,
+                        size: 24,
+                        color: _storageGranted
+                            ? accent
+                            : glass.foregroundColor,
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Text(
+                          _storageGranted
+                              ? l10n.onboardingPermGranted
+                              : l10n.onboardingPermNeeded,
+                          style: TextStyle(
+                            fontSize: 14,
+                            fontWeight: FontWeight.w700,
+                            color: glass.foregroundStrongColor,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      if (!_storageGranted)
+                        WindChimeTactileButton(
+                          useGlassContainer: true,
+                          height: 36,
+                          minTouchSize: 36,
+                          padding: const EdgeInsets.symmetric(horizontal: 14),
+                          borderRadius: BorderRadius.circular(18),
+                          isActive: true,
+                          onTap: () => unawaited(_requestStoragePermissions()),
+                          builder: (_, fg, _) => Text(
+                            l10n.onboardingGrantPermBtn,
+                            style: TextStyle(
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w700,
+                              color: fg,
+                            ),
+                          ),
+                        )
+                      else
+                        Icon(
+                          Icons.check_circle_rounded,
+                          size: 22,
+                          color: accent,
+                        ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 14),
+
+                // Folder Picker Card
+                WindChimeGlassContainer(
+                  borderRadius: BorderRadius.circular(22),
+                  padding: const EdgeInsets.all(16),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      WindChimeTactileButton(
+                        useGlassContainer: true,
+                        width: double.infinity,
+                        height: 48,
+                        borderRadius: BorderRadius.circular(20),
+                        isActive: true,
+                        onTap: () => unawaited(_pickFolder(l10n)),
+                        builder: (_, fg, _) => Row(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            Icon(
+                              Icons.create_new_folder_outlined,
+                              size: 19,
+                              color: fg,
+                            ),
+                            const SizedBox(width: 8),
+                            Text(
+                              l10n.onboardingAddFolderBtn,
+                              style: TextStyle(
+                                fontSize: 14,
+                                fontWeight: FontWeight.w700,
+                                color: fg,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      if (_roots.isNotEmpty) ...[
+                        const SizedBox(height: 12),
+                        Text(
+                          l10n.configuredFoldersHeader(_roots.length),
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                            color: glass.foregroundMutedColor,
+                          ),
+                        ),
+                        const SizedBox(height: 8),
+                        Wrap(
+                          spacing: 8,
+                          runSpacing: 8,
+                          children: [
+                            for (final root in _roots.take(6))
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 11,
+                                  vertical: 6,
+                                ),
+                                decoration: BoxDecoration(
+                                  borderRadius: BorderRadius.circular(14),
+                                  color: accent.withValues(alpha: 0.16),
+                                ),
+                                child: Text(
+                                  root.displayName,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w600,
+                                    color: glass.foregroundStrongColor,
+                                  ),
+                                ),
+                              ),
+                          ],
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(height: 14),
+
+        // Bottom Navigation Row: Back + Choose Later / Next
+        Row(
+          children: [
+            _secondaryPillButton(
+              label: l10n.onboardingPrevStep,
+              glass: glass,
+              onTap: () {
+                HapticFeedback.selectionClick();
+                setState(() => _step = 0);
+              },
+            ),
+            const Spacer(),
+            if (_roots.isEmpty)
+              _secondaryPillButton(
+                label: l10n.onboardingChooseLater,
+                glass: glass,
+                onTap: () {
+                  HapticFeedback.selectionClick();
+                  setState(() => _step = 2);
+                },
+              )
+            else
+              _primaryPillButton(
+                label: l10n.onboardingNextStep,
+                accent: accent,
+                glass: glass,
+                width: 148,
+                height: 48,
+                onTap: () {
+                  HapticFeedback.selectionClick();
+                  setState(() => _step = 2);
+                },
+              ),
+          ],
+        ),
+      ],
+    );
+  }
+
+  // ---------------------------------------------------------------------------
+  // Step 3: 选择编码器（音频输出接口），选择主题色
+  // ---------------------------------------------------------------------------
+
+  Widget _buildStep3AudioAndTheme(
+    WindChimeGlassTheme glass,
+    WindChimeL10n l10n,
+    UiPrefsState prefs,
+    Color accent,
+  ) {
+    final selectedBackend =
+        prefs.audioBackendPref == AudioBackendPreferenceDto.openSlEs
+        ? AudioBackendPreferenceDto.openSlEs
+        : AudioBackendPreferenceDto.aAudio;
+    final hsv = HSVColor.fromColor(accent);
+
+    return Column(
+      key: const ValueKey<int>(2),
+      children: [
+        Expanded(
+          child: SingleChildScrollView(
+            physics: const BouncingScrollPhysics(),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                const SizedBox(height: 6),
+                Text(
+                  l10n.onboardingStepAudioThemeTitle,
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    fontSize: 23,
+                    fontWeight: FontWeight.w700,
+                    color: glass.foregroundStrongColor,
+                  ),
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  l10n.onboardingStepAudioThemeSubtitle,
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    fontSize: 12.8,
+                    height: 1.45,
+                    color: glass.foregroundMutedColor,
+                  ),
+                ),
+                const SizedBox(height: 18),
+
+                // Section A: Audio Output Interface (AAudio / OpenSL ES)
+                WindChimeGlassContainer(
+                  borderRadius: BorderRadius.circular(22),
+                  padding: const EdgeInsets.all(14),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        l10n.onboardingEncoderSection,
+                        style: TextStyle(
+                          fontSize: 13.5,
+                          fontWeight: FontWeight.w700,
+                          color: glass.foregroundStrongColor,
+                        ),
+                      ),
+                      const SizedBox(height: 10),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: _backendCard(
+                              opt: AudioBackendPreferenceDto.aAudio,
+                              selected:
+                                  selectedBackend ==
+                                  AudioBackendPreferenceDto.aAudio,
+                              icon: WindChimeIconData.audioWave,
+                              glass: glass,
+                              l10n: l10n,
+                              accent: accent,
+                            ),
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: _backendCard(
+                              opt: AudioBackendPreferenceDto.openSlEs,
+                              selected:
+                                  selectedBackend ==
+                                  AudioBackendPreferenceDto.openSlEs,
+                              icon: WindChimeIconData.windChimeBell,
+                              glass: glass,
+                              l10n: l10n,
+                              accent: accent,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 14),
+
+                // Section B: Theme Accent Color Swatches + Live Hue Bar
+                WindChimeGlassContainer(
+                  borderRadius: BorderRadius.circular(22),
+                  padding: const EdgeInsets.all(16),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Text(
+                            l10n.onboardingThemeSection,
+                            style: TextStyle(
+                              fontSize: 13.5,
+                              fontWeight: FontWeight.w700,
+                              color: glass.foregroundStrongColor,
+                            ),
+                          ),
+                          const Spacer(),
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 10,
+                              vertical: 4,
+                            ),
+                            decoration: BoxDecoration(
+                              borderRadius: BorderRadius.circular(12),
+                              color: accent.withValues(alpha: 0.24),
+                            ),
+                            child: Text(
+                              _formatHex(accent),
+                              style: TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w700,
+                                color: glass.foregroundStrongColor,
+                                fontFeatures: const [
+                                  FontFeature.tabularFigures(),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 14),
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          for (final swatch in _presetColors)
+                            _colorSwatchCircle(
+                              color: swatch,
+                              selected: swatch.toARGB32() == accent.toARGB32(),
+                              onTap: () {
+                                HapticFeedback.selectionClick();
+                                unawaited(
+                                  ref
+                                      .read(uiPrefsProvider.notifier)
+                                      .setAccentColor(swatch),
+                                );
+                              },
+                            ),
+                        ],
+                      ),
+                      const SizedBox(height: 16),
+                      Text(
+                        l10n.onboardingCustomHue,
+                        style: TextStyle(
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w600,
+                          color: glass.foregroundMutedColor,
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      _HueSliderBar(
+                        hue: hsv.hue,
+                        onHueChanged: (nextHue) {
+                          final sat = hsv.saturation < 0.18
+                              ? 0.30
+                              : hsv.saturation.clamp(0.22, 0.72);
+                          final val = hsv.value.clamp(0.86, 0.98);
+                          final nextColor = HSVColor.fromAHSV(
+                            1.0,
+                            nextHue,
+                            sat,
+                            val,
+                          ).toColor();
+                          unawaited(
+                            ref
+                                .read(uiPrefsProvider.notifier)
+                                .setAccentColor(nextColor),
+                          );
+                        },
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(height: 14),
+        Row(
+          children: [
+            _secondaryPillButton(
+              label: l10n.onboardingPrevStep,
+              glass: glass,
+              onTap: () {
+                HapticFeedback.selectionClick();
+                setState(() => _step = 1);
+              },
+            ),
+            const Spacer(),
+            _primaryPillButton(
+              label: l10n.onboardingNextStep,
+              accent: accent,
+              glass: glass,
+              width: 148,
+              height: 48,
+              onTap: () {
+                HapticFeedback.selectionClick();
+                setState(() => _step = 3);
+              },
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+
+  Widget _backendCard({
+    required AudioBackendPreferenceDto opt,
+    required bool selected,
+    required WindChimeIconData icon,
+    required WindChimeGlassTheme glass,
+    required WindChimeL10n l10n,
+    required Color accent,
+  }) {
+    return WindChimeTactileButton(
+      useGlassContainer: true,
+      height: 108,
+      borderRadius: BorderRadius.circular(18),
+      padding: const EdgeInsets.all(12),
+      pressedScale: WindChimeMotion.scaleContainerPress,
+      isActive: selected,
+      onTap: () {
+        HapticFeedback.selectionClick();
+        unawaited(
+          ref.read(uiPrefsProvider.notifier).setAudioBackendPreference(opt),
+        );
+      },
+      builder: (_, _, _) => Column(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          WindChimeIcon(
+            icon,
+            size: 26,
+            color: selected ? accent : glass.foregroundColor,
+          ),
+          const SizedBox(height: 8),
+          Text(
+            l10n.backendOptionLabel(opt),
+            style: TextStyle(
+              fontSize: 14.5,
+              fontWeight: FontWeight.w700,
+              color: selected ? accent : glass.foregroundStrongColor,
+            ),
+          ),
+          const SizedBox(height: 3),
+          Text(
+            l10n.backendOptionDesc(opt),
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              fontSize: 10.5,
+              height: 1.25,
+              color: glass.foregroundMutedColor,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _colorSwatchCircle({
+    required Color color,
+    required bool selected,
+    required VoidCallback onTap,
+  }) {
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: onTap,
+      child: AnimatedScale(
+        scale: selected ? 1.14 : 1.0,
+        duration: WindChimeMotion.medium,
+        curve: WindChimeMotion.jelly,
+        child: Container(
+          width: 38,
+          height: 38,
+          decoration: BoxDecoration(
+            color: color,
+            shape: BoxShape.circle,
+            border: Border.all(
+              color: selected
+                  ? Colors.white
+                  : Colors.white.withValues(alpha: 0.65),
+              width: selected ? 3.0 : 1.5,
+            ),
+            boxShadow: [
+              BoxShadow(
+                color: color.withValues(alpha: selected ? 0.50 : 0.25),
+                blurRadius: selected ? 12 : 6,
+                offset: const Offset(0, 3),
+              ),
+            ],
+          ),
+          child: selected
+              ? const Icon(Icons.check_rounded, size: 18, color: Colors.white)
+              : null,
+        ),
+      ),
+    );
+  }
+
+  // ---------------------------------------------------------------------------
+  // Step 4: 欢迎使用 (Ready)
+  // ---------------------------------------------------------------------------
+
+  Widget _buildStep4Ready(
+    WindChimeGlassTheme glass,
+    WindChimeL10n l10n,
+    UiPrefsState prefs,
+    Color accent,
+  ) {
+    final selectedBackend =
+        prefs.audioBackendPref == AudioBackendPreferenceDto.openSlEs
+        ? AudioBackendPreferenceDto.openSlEs
+        : AudioBackendPreferenceDto.aAudio;
+
+    return Column(
+      key: const ValueKey<int>(3),
+      mainAxisAlignment: MainAxisAlignment.center,
+      children: [
+        const Spacer(flex: 2),
+        WindChimeGlassContainer(
+          width: 112,
+          height: 112,
+          borderRadius: BorderRadius.circular(32),
+          alignment: Alignment.center,
+          padding: const EdgeInsets.all(10),
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(24),
+            child: Image.asset(
+              'assets/images/icon_round.png',
+              width: 92,
+              height: 92,
+              fit: BoxFit.cover,
+            ),
+          ),
+        ),
+        const SizedBox(height: 18),
+        Text(
+          WindChimeCopy.asciiCat,
+          textAlign: TextAlign.left,
+          style: TextStyle(
+            fontFamily: 'monospace',
+            fontSize: 15,
+            height: 1.32,
+            fontWeight: FontWeight.w700,
+            color: accent,
+          ),
+        ),
+        const SizedBox(height: 16),
+        Text(
+          l10n.onboardingReadyTitle,
+          style: TextStyle(
+            fontSize: 28,
+            fontWeight: FontWeight.w700,
+            color: glass.foregroundStrongColor,
+          ),
+        ),
+        const SizedBox(height: 8),
+        Text(
+          l10n.onboardingReadySubtitle,
+          textAlign: TextAlign.center,
+          style: TextStyle(fontSize: 13.5, color: glass.foregroundMutedColor),
+        ),
+        const SizedBox(height: 22),
+
+        // Compact Configuration Summary Card
+        WindChimeGlassContainer(
+          borderRadius: BorderRadius.circular(20),
+          padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 14),
+          child: Column(
+            children: [
+              _summaryLine(
+                l10n.backendFallbackTitle,
+                l10n.backendOptionLabel(selectedBackend),
+                glass,
+              ),
+              const SizedBox(height: 8),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Text(
+                    l10n.accentColorTitle,
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      color: glass.foregroundMutedColor,
+                    ),
+                  ),
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Container(
+                        width: 12,
+                        height: 12,
+                        decoration: BoxDecoration(
+                          color: accent,
+                          shape: BoxShape.circle,
+                        ),
+                      ),
+                      const SizedBox(width: 6),
+                      Text(
+                        _formatHex(accent),
+                        style: TextStyle(
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w700,
+                          color: glass.foregroundStrongColor,
+                          fontFeatures: const [FontFeature.tabularFigures()],
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              _summaryLine(
+                l10n.folderManagerTitle,
+                l10n.onboardingFoldersSummary(_roots.length),
+                glass,
               ),
             ],
           ),
         ),
-        const SizedBox(height: 24),
+        const Spacer(flex: 3),
 
-        Center(
-          child: WindChimeTactileButton(
-            useGlassContainer: true,
-            width: 220,
-            height: 50,
-            borderRadius: BorderRadius.circular(25),
-            isActive: true,
-            onTap: () => unawaited(_finishAndMaybeScan()),
-            builder: (_, _, _) => const Text(
-              '开始使用',
-              style: TextStyle(
-                fontSize: 15.5,
-                fontWeight: FontWeight.w700,
-                color: kWindChimeSakuraPink,
-              ),
+        Row(
+          children: [
+            _secondaryPillButton(
+              label: l10n.onboardingPrevStep,
+              glass: glass,
+              onTap: () {
+                HapticFeedback.selectionClick();
+                setState(() => _step = 2);
+              },
             ),
+            const Spacer(),
+            _primaryPillButton(
+              label: l10n.onboardingStartBtn,
+              accent: accent,
+              glass: glass,
+              width: 176,
+              height: 52,
+              onTap: () => unawaited(_finishAndMaybeScan()),
+            ),
+          ],
+        ),
+        const SizedBox(height: 8),
+      ],
+    );
+  }
+
+  Widget _summaryLine(
+    String label,
+    String value,
+    WindChimeGlassTheme glass,
+  ) {
+    return Row(
+      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+      children: [
+        Text(
+          label,
+          style: TextStyle(fontSize: 12.5, color: glass.foregroundMutedColor),
+        ),
+        Text(
+          value,
+          style: TextStyle(
+            fontSize: 12.5,
+            fontWeight: FontWeight.w700,
+            color: glass.foregroundStrongColor,
           ),
         ),
       ],
     );
   }
 
-  Widget _gestureCard({
-    required String title,
-    required bool done,
-    required Widget child,
+  Widget _primaryPillButton({
+    required String label,
+    required Color accent,
+    required WindChimeGlassTheme glass,
+    required double width,
+    required double height,
+    required VoidCallback onTap,
   }) {
-    return WindChimeGlassContainer(
-      borderRadius: BorderRadius.circular(22),
-      padding: const EdgeInsets.all(14),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              Expanded(
-                child: Text(
-                  title,
-                  style: const TextStyle(
-                    fontSize: 13,
-                    fontWeight: FontWeight.w700,
-                    color: Colors.white,
+    final useDarkText = accent.computeLuminance() > 0.58;
+    return WindChimeTactileButton(
+      width: width,
+      height: height,
+      borderRadius: BorderRadius.circular(height / 2),
+      pressedScale: WindChimeMotion.scaleButtonPress,
+      onTap: onTap,
+      builder: (_, _, _) => Container(
+        width: width,
+        height: height,
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(height / 2),
+          color: accent,
+          boxShadow: [
+            BoxShadow(
+              color: accent.withValues(alpha: 0.42),
+              blurRadius: 18,
+              offset: const Offset(0, 6),
+            ),
+          ],
+        ),
+        alignment: Alignment.center,
+        child: Text(
+          label,
+          style: TextStyle(
+            fontSize: 15.5,
+            fontWeight: FontWeight.w700,
+            color: useDarkText ? const Color(0xFF2B2226) : Colors.white,
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _secondaryPillButton({
+    required String label,
+    required WindChimeGlassTheme glass,
+    required VoidCallback onTap,
+  }) {
+    return WindChimeTactileButton(
+      useGlassContainer: true,
+      height: 46,
+      minTouchSize: 46,
+      padding: const EdgeInsets.symmetric(horizontal: 20),
+      borderRadius: BorderRadius.circular(23),
+      pressedScale: WindChimeMotion.scaleButtonPress,
+      onTap: onTap,
+      builder: (_, fg, _) => Text(
+        label,
+        style: TextStyle(
+          fontSize: 14,
+          fontWeight: FontWeight.w600,
+          color: fg,
+        ),
+      ),
+    );
+  }
+}
+
+/// Interactive liquid-glass rainbow hue slider for Step 3 live theme color tuning.
+class _HueSliderBar extends StatelessWidget {
+  const _HueSliderBar({required this.hue, required this.onHueChanged});
+
+  final double hue;
+  final ValueChanged<double> onHueChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final w = constraints.maxWidth.clamp(1.0, double.infinity);
+        void handleDx(double dx) {
+          final nextHue = ((dx / w).clamp(0.0, 1.0)) * 360.0;
+          onHueChanged(nextHue);
+        }
+
+        final knobX = ((hue / 360.0).clamp(0.0, 1.0)) * (w - 22.0);
+        return GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTapDown: (d) => handleDx(d.localPosition.dx),
+          onHorizontalDragUpdate: (d) => handleDx(d.localPosition.dx),
+          child: SizedBox(
+            height: 28,
+            child: Stack(
+              alignment: Alignment.centerLeft,
+              children: [
+                Container(
+                  height: 14,
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(7),
+                    gradient: const LinearGradient(
+                      colors: [
+                        Color(0xFFF4A8B8),
+                        Color(0xFFF6D08A),
+                        Color(0xFF9EE6B5),
+                        Color(0xFF8CD6FA),
+                        Color(0xFFC2AEF7),
+                        Color(0xFFF4A8B8),
+                      ],
+                    ),
+                    border: Border.all(
+                      color: Colors.white.withValues(alpha: 0.7),
+                      width: 1,
+                    ),
                   ),
                 ),
-              ),
-              if (done)
-                const Icon(
-                  Icons.check_circle_rounded,
-                  size: 18,
-                  color: kWindChimeSakuraPink,
+                Positioned(
+                  left: knobX,
+                  child: Container(
+                    width: 22,
+                    height: 22,
+                    decoration: BoxDecoration(
+                      color: Colors.white,
+                      shape: BoxShape.circle,
+                      boxShadow: [
+                        BoxShadow(
+                          color: Colors.black.withValues(alpha: 0.18),
+                          blurRadius: 6,
+                          offset: const Offset(0, 2),
+                        ),
+                      ],
+                    ),
+                  ),
                 ),
-            ],
+              ],
+            ),
           ),
-          const SizedBox(height: 10),
-          child,
-        ],
-      ),
+        );
+      },
     );
   }
 }

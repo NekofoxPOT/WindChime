@@ -4,6 +4,8 @@
 pub mod aaudio;
 #[cfg(not(target_os = "android"))]
 pub mod cpal_sink;
+#[cfg(target_os = "android")]
+pub mod opensles;
 
 use windchime_dsp::AudioSpec;
 
@@ -22,6 +24,28 @@ pub enum AudioBackendKind {
     CpalDesktop,
     /// Headless sink for automated unit tests and offline verification.
     Null,
+}
+
+impl AudioBackendKind {
+    pub const fn to_u8(self) -> u8 {
+        match self {
+            Self::AAudio => 0,
+            Self::OpenSlEs => 1,
+            Self::AudioTrack => 2,
+            Self::CpalDesktop => 3,
+            Self::Null => 4,
+        }
+    }
+
+    pub const fn from_u8(v: u8) -> Self {
+        match v {
+            0 => Self::AAudio,
+            1 => Self::OpenSlEs,
+            2 => Self::AudioTrack,
+            3 => Self::CpalDesktop,
+            _ => Self::Null,
+        }
+    }
 }
 
 /// Errors returned by an [`AudioSink`] implementation.
@@ -92,24 +116,74 @@ pub trait RealtimeOutputStream: Send {
     fn recover_stream(&mut self) -> Result<u32, AudioSinkError> {
         self.ensure_running()
     }
+
+    /// Cleanly tears down this hardware stream and returns the bound [`RealtimeConsumer`]
+    /// so the audio engine can seamlessly hot-switch output backends (e.g. AAudio <-> OpenSL ES).
+    fn into_consumer(self: Box<Self>) -> Option<RealtimeConsumer> {
+        None
+    }
+}
+
+/// Opens the native hardware output stream for the current platform using the requested
+/// preferred backend (`AAudio` default on Android, with live `OpenSL ES` selection & fallback).
+pub fn open_platform_stream_with_backend(
+    preferred: AudioBackendKind,
+    requested_sample_rate_hz: u32,
+    consumer: RealtimeConsumer,
+) -> Result<Box<dyn RealtimeOutputStream>, (AudioSinkError, RealtimeConsumer)> {
+    #[cfg(target_os = "android")]
+    {
+        match preferred {
+            AudioBackendKind::OpenSlEs => {
+                match opensles::OpenSlEsOutputStream::open_or_return(
+                    requested_sample_rate_hz,
+                    consumer,
+                ) {
+                    Ok(stream) => Ok(Box::new(stream)),
+                    Err((_err, returned_consumer)) => {
+                        // Graceful safety fallback to AAudio if OpenSL ES refuses to open
+                        let stream = aaudio::AAudioOutputStream::open_or_return(
+                            requested_sample_rate_hz,
+                            returned_consumer,
+                        )?;
+                        Ok(Box::new(stream))
+                    }
+                }
+            }
+            _ => {
+                match aaudio::AAudioOutputStream::open_or_return(requested_sample_rate_hz, consumer)
+                {
+                    Ok(stream) => Ok(Box::new(stream)),
+                    Err((_err, returned_consumer)) => {
+                        // Graceful safety fallback to OpenSL ES if AAudio fails to open
+                        let stream = opensles::OpenSlEsOutputStream::open_or_return(
+                            requested_sample_rate_hz,
+                            returned_consumer,
+                        )?;
+                        Ok(Box::new(stream))
+                    }
+                }
+            }
+        }
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        let _ = preferred;
+        match cpal_sink::CpalOutputStream::open(requested_sample_rate_hz, consumer) {
+            Ok(stream) => Ok(Box::new(stream)),
+            Err((err, returned_consumer)) => Err((err, returned_consumer)),
+        }
+    }
 }
 
 /// Opens the native hardware output stream for the current platform, binding `consumer`
-/// directly to the real-time callback.
+/// directly to the real-time callback (defaults to AAudio on Android).
 pub fn open_platform_stream(
     requested_sample_rate_hz: u32,
     consumer: RealtimeConsumer,
 ) -> Result<Box<dyn RealtimeOutputStream>, AudioSinkError> {
-    #[cfg(target_os = "android")]
-    {
-        let stream = aaudio::AAudioOutputStream::open(requested_sample_rate_hz, consumer)?;
-        Ok(Box::new(stream))
-    }
-    #[cfg(not(target_os = "android"))]
-    {
-        let stream = cpal_sink::CpalOutputStream::open(requested_sample_rate_hz, consumer)?;
-        Ok(Box::new(stream))
-    }
+    open_platform_stream_with_backend(AudioBackendKind::AAudio, requested_sample_rate_hz, consumer)
+        .map_err(|(e, _)| e)
 }
 
 /// Headless sink implementation used by cross-platform unit tests.

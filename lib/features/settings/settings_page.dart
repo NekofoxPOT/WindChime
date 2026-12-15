@@ -16,7 +16,6 @@ import 'package:windchime/app/widgets/glass_container.dart';
 import 'package:windchime/app/widgets/glass_toggle.dart';
 import 'package:windchime/app/widgets/tactile_glass_button.dart';
 import 'package:windchime/app/widgets/windchime_icons.dart';
-import 'package:windchime/src/rust/api/commands/app.dart' as rust_app;
 import 'package:windchime/src/rust/api/commands/library.dart' as rust_lib;
 import 'package:windchime/src/rust/api/dto.dart';
 
@@ -34,8 +33,6 @@ class WindChimeSettingsPage extends ConsumerStatefulWidget {
 
 class _WindChimeSettingsPageState extends ConsumerState<WindChimeSettingsPage> {
   List<LibraryRootDto> _roots = const [];
-  AudioDiagnosticsDto? _audioDiag;
-  int _notifRebuildCount = 0;
 
   final TextEditingController _manualPathController = TextEditingController();
   SettingsSubPage _activeLevel2 = SettingsSubPage.uiAppearance;
@@ -70,8 +67,6 @@ class _WindChimeSettingsPageState extends ConsumerState<WindChimeSettingsPage> {
   void _syncSubPageData(SettingsSubPage sub) {
     if (sub == SettingsSubPage.folderManager) {
       unawaited(_refreshFoldersData());
-    } else if (sub == SettingsSubPage.audioDiagnostics) {
-      unawaited(_refreshDiagnostics());
     }
   }
 
@@ -90,21 +85,6 @@ class _WindChimeSettingsPageState extends ConsumerState<WindChimeSettingsPage> {
       setState(() => _roots = roots);
     } catch (_) {
       // Safe no-op in headless widget tests
-    }
-  }
-
-  Future<void> _refreshDiagnostics() async {
-    try {
-      final diag = await rust_app.getAudioDiagnostics();
-      final notifs = await WindChimePlatformBridge.instance
-          .getNotificationRebuildCount();
-      if (!mounted) return;
-      setState(() {
-        _audioDiag = diag;
-        _notifRebuildCount = notifs;
-      });
-    } catch (_) {
-      // Safe no-op
     }
   }
 
@@ -191,7 +171,6 @@ class _WindChimeSettingsPageState extends ConsumerState<WindChimeSettingsPage> {
       if (!mounted) return;
       setState(() {
         _roots = const [];
-        _audioDiag = null;
         _manualPathController.clear();
       });
       ref.read(toastProvider.notifier).show(l10n.resetAppDoneToast);
@@ -460,7 +439,6 @@ class _WindChimeSettingsPageState extends ConsumerState<WindChimeSettingsPage> {
                     height: double.infinity,
                     pressedScale: WindChimeMotion.scaleContainerPress,
                     onTap: () {
-                      unawaited(_refreshDiagnostics());
                       ref
                           .read(shellNavigationProvider.notifier)
                           .openSettingsSubPage(SettingsSubPage.audioDiagnostics);
@@ -894,7 +872,7 @@ class _WindChimeSettingsPageState extends ConsumerState<WindChimeSettingsPage> {
   }
 
   // -------------------------------------------------------------------------
-  // Page 3.3: Audio Diagnostics & Advanced Output Backend Fallback (D3 / D8 / D11)
+  // Page 3.3: Audio Output Interface (AAudio default / OpenSL ES)
   // -------------------------------------------------------------------------
 
   Widget _buildAudioDiagnosticsPage(
@@ -902,8 +880,17 @@ class _WindChimeSettingsPageState extends ConsumerState<WindChimeSettingsPage> {
     WindChimeL10n l10n,
     double bottomPad,
   ) {
-    final prefs = ref.watch(uiPrefsProvider);
-    final diag = _audioDiag ?? ref.watch(engineBootstrapProvider).diagnostics;
+    final activePref = ref.watch(
+      uiPrefsProvider.select((s) => s.audioBackendPref),
+    );
+    final selected = activePref == AudioBackendPreferenceDto.openSlEs
+        ? AudioBackendPreferenceDto.openSlEs
+        : AudioBackendPreferenceDto.aAudio;
+
+    const options = <AudioBackendPreferenceDto>[
+      AudioBackendPreferenceDto.aAudio,
+      AudioBackendPreferenceDto.openSlEs,
+    ];
 
     return Column(
       key: const ValueKey<SettingsSubPage>(SettingsSubPage.audioDiagnostics),
@@ -924,76 +911,16 @@ class _WindChimeSettingsPageState extends ConsumerState<WindChimeSettingsPage> {
                     Row(
                       children: [
                         WindChimeIcon(
-                          WindChimeIconData.windChimeBell,
+                          WindChimeIconData.audioWave,
                           size: 20,
                           color: glass.accentColor,
                         ),
                         const SizedBox(width: 8),
                         Expanded(
                           child: Text(
-                            l10n.engineLiveStatusTitle,
-                            style: TextStyle(
-                              fontSize: 14.5,
-                              fontWeight: FontWeight.w700,
-                              color: glass.foregroundStrongColor,
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 10),
-                    _diagLine(
-                      l10n.activeOutputBackend,
-                      diag?.activeBackend.name ?? l10n.notInitialized,
-                      glass,
-                    ),
-                    _diagLine(
-                      l10n.sourceSampleRate,
-                      diag?.sourceSampleRateHz != null
-                          ? '${diag!.sourceSampleRateHz} Hz'
-                          : '--',
-                      glass,
-                    ),
-                    _diagLine(
-                      l10n.actualOutputSampleRate,
-                      diag?.actualOutputSampleRateHz != null
-                          ? '${diag!.actualOutputSampleRateHz} Hz'
-                          : '--',
-                      glass,
-                    ),
-                    _diagLine(
-                      l10n.xrunCount,
-                      '${diag?.xrunCount ?? BigInt.zero}',
-                      glass,
-                    ),
-                    _diagLine(
-                      l10n.notifRebuildCount,
-                      '$_notifRebuildCount',
-                      glass,
-                    ),
-                  ],
-                ),
-              ),
-              const SizedBox(height: 14),
-              WindChimeGlassContainer(
-                borderRadius: BorderRadius.circular(22),
-                padding: const EdgeInsets.all(16),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      children: [
-                        WindChimeIcon(
-                          WindChimeIconData.audioWave,
-                          size: 19,
-                          color: glass.foregroundColor,
-                        ),
-                        const SizedBox(width: 8),
-                        Expanded(
-                          child: Text(
                             l10n.backendFallbackTitle,
                             style: TextStyle(
-                              fontSize: 14.5,
+                              fontSize: 15,
                               fontWeight: FontWeight.w700,
                               color: glass.foregroundStrongColor,
                             ),
@@ -1001,43 +928,97 @@ class _WindChimeSettingsPageState extends ConsumerState<WindChimeSettingsPage> {
                         ),
                       ],
                     ),
-                    const SizedBox(height: 4),
+                    const SizedBox(height: 6),
                     Text(
                       l10n.backendFallbackHint,
                       style: TextStyle(
-                        fontSize: 12,
+                        fontSize: 12.2,
+                        height: 1.45,
                         color: glass.foregroundMutedColor,
                       ),
                     ),
-                    const SizedBox(height: 12),
-                    Wrap(
-                      spacing: 8,
-                      runSpacing: 8,
-                      children: [
-                        for (final opt in AudioBackendPreferenceDto.values)
-                          WindChimeTactileButton(
+                    const SizedBox(height: 14),
+                    for (int i = 0; i < options.length; i++) ...[
+                      if (i > 0) const SizedBox(height: 10),
+                      Builder(
+                        builder: (context) {
+                          final opt = options[i];
+                          final isSelected = selected == opt;
+                          return WindChimeTactileButton(
                             useGlassContainer: true,
-                            height: 38,
-                            minTouchSize: 38,
-                            padding: const EdgeInsets.symmetric(horizontal: 14),
-                            borderRadius: BorderRadius.circular(19),
-                            isActive: prefs.audioBackendPref == opt,
-                            onTap: () => unawaited(
+                            width: double.infinity,
+                            height: 62,
+                            borderRadius: BorderRadius.circular(20),
+                            padding: const EdgeInsets.symmetric(horizontal: 16),
+                            pressedScale: WindChimeMotion.scaleContainerPress,
+                            isActive: isSelected,
+                            onTap: () {
+                              if (isSelected) return;
+                              HapticFeedback.selectionClick();
+                              unawaited(
+                                ref
+                                    .read(uiPrefsProvider.notifier)
+                                    .setAudioBackendPreference(opt),
+                              );
                               ref
-                                  .read(uiPrefsProvider.notifier)
-                                  .setAudioBackendPreference(opt),
+                                  .read(toastProvider.notifier)
+                                  .show(l10n.backendSwitchedToast(opt));
+                            },
+                            builder: (_, fg, _) => Row(
+                              children: [
+                                WindChimeIcon(
+                                  opt == AudioBackendPreferenceDto.aAudio
+                                      ? WindChimeIconData.audioWave
+                                      : WindChimeIconData.windChimeBell,
+                                  size: 20,
+                                  color: isSelected
+                                      ? glass.accentColor
+                                      : glass.foregroundColor,
+                                ),
+                                const SizedBox(width: 12),
+                                Expanded(
+                                  child: Column(
+                                    mainAxisAlignment: MainAxisAlignment.center,
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        l10n.backendOptionLabel(opt),
+                                        style: TextStyle(
+                                          fontSize: 14.5,
+                                          fontWeight: FontWeight.w700,
+                                          color: isSelected
+                                              ? glass.accentColor
+                                              : glass.foregroundStrongColor,
+                                        ),
+                                      ),
+                                      Text(
+                                        l10n.backendOptionDesc(opt),
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: TextStyle(
+                                          fontSize: 11.5,
+                                          color: glass.foregroundMutedColor,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                                AnimatedOpacity(
+                                  opacity: isSelected ? 1.0 : 0.0,
+                                  duration: WindChimeMotion.fast,
+                                  child: Icon(
+                                    Icons.check_circle_rounded,
+                                    size: 20,
+                                    color: glass.accentColor,
+                                  ),
+                                ),
+                              ],
                             ),
-                            builder: (_, fg, _) => Text(
-                              l10n.backendOptionLabel(opt),
-                              style: TextStyle(
-                                fontSize: 12.5,
-                                fontWeight: FontWeight.w700,
-                                color: fg,
-                              ),
-                            ),
-                          ),
-                      ],
-                    ),
+                          );
+                        },
+                      ),
+                    ],
                   ],
                 ),
               ),
@@ -1614,35 +1595,6 @@ class _WindChimeSettingsPageState extends ConsumerState<WindChimeSettingsPage> {
                 size: 20,
                 color: glass.foregroundMutedColor,
               ),
-        ],
-      ),
-    );
-  }
-
-  Widget _diagLine(String label, String value, WindChimeGlassTheme glass) {
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 7),
-      child: Row(
-        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-        children: [
-          Flexible(
-            child: Text(
-              label,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(fontSize: 12.5, color: glass.foregroundMutedColor),
-            ),
-          ),
-          const SizedBox(width: 10),
-          Text(
-            value,
-            style: TextStyle(
-              fontSize: 12.5,
-              fontWeight: FontWeight.w700,
-              color: glass.foregroundStrongColor,
-              fontFeatures: const [FontFeature.tabularFigures()],
-            ),
-          ),
         ],
       ),
     );

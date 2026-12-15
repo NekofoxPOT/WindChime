@@ -129,7 +129,7 @@ impl EngineRuntime {
             pending_resume_position_ms: AtomicU64::new(0),
             queue_dirty: AtomicBool::new(false),
             state_dirty: AtomicBool::new(false),
-            backend_pref: Mutex::new(AudioBackendPreferenceDto::Auto),
+            backend_pref: Mutex::new(AudioBackendPreferenceDto::AAudio),
             playback_sink: Mutex::new(None),
             now_playing_sink: Mutex::new(None),
             position_sink: Mutex::new(None),
@@ -142,7 +142,12 @@ impl EngineRuntime {
 
     fn ensure_audio_engine(&'static self) -> &'static AudioEngine {
         let engine = self.audio_engine.get_or_init(|| {
-            AudioEngine::spawn_platform(|event| {
+            let preferred = self
+                .backend_pref
+                .lock()
+                .map(|g| map_pref_to_backend_kind(*g))
+                .unwrap_or(AudioBackendKind::AAudio);
+            AudioEngine::spawn_platform_with_backend(preferred, |event| {
                 runtime().handle_audio_engine_event(event);
             })
         });
@@ -274,6 +279,18 @@ impl EngineRuntime {
             .map_err(|e| ApiError::storage(e.to_string()))?
             .as_deref()
             == Some("1");
+        let saved_backend = library::get_kv(&conn, "audio.backend_preference")
+            .map_err(|e| ApiError::storage(e.to_string()))?;
+        let parsed_backend = match saved_backend.as_deref() {
+            Some("opensles") => AudioBackendPreferenceDto::OpenSlEs,
+            _ => AudioBackendPreferenceDto::AAudio,
+        };
+        if let Ok(mut pref) = self.backend_pref.lock() {
+            *pref = parsed_backend;
+        }
+        if let Some(engine) = self.audio_engine.get() {
+            engine.switch_backend(map_pref_to_backend_kind(parsed_backend));
+        }
 
         let mut guard = self
             .db
@@ -487,7 +504,10 @@ impl EngineRuntime {
             q.navigator.set_queue(0, None);
         }
         if let Ok(mut pref) = self.backend_pref.lock() {
-            *pref = AudioBackendPreferenceDto::Auto;
+            *pref = AudioBackendPreferenceDto::AAudio;
+        }
+        if let Some(engine) = self.audio_engine.get() {
+            engine.switch_backend(AudioBackendKind::AAudio);
         }
         let pb_ev = PlaybackStateEvent {
             status: PlaybackStatusDto::Stopped,
@@ -1580,10 +1600,17 @@ impl EngineRuntime {
         &self,
         pref: AudioBackendPreferenceDto,
     ) -> Result<(), ApiError> {
+        let normalized = match pref {
+            AudioBackendPreferenceDto::OpenSlEs => AudioBackendPreferenceDto::OpenSlEs,
+            _ => AudioBackendPreferenceDto::AAudio,
+        };
         *self
             .backend_pref
             .lock()
-            .map_err(|_| ApiError::internal("backend_pref mutex poisoned"))? = pref;
+            .map_err(|_| ApiError::internal("backend_pref mutex poisoned"))? = normalized;
+        if let Some(engine) = self.audio_engine.get() {
+            engine.switch_backend(map_pref_to_backend_kind(normalized));
+        }
         Ok(())
     }
 
@@ -1746,6 +1773,13 @@ fn map_mini_preview(row: MiniTrackPreviewRow) -> MiniTrackPreviewDto {
         file_name: row.file_name,
         title: row.title,
         thumb_cover_path: row.thumb_cover_path,
+    }
+}
+
+fn map_pref_to_backend_kind(pref: AudioBackendPreferenceDto) -> AudioBackendKind {
+    match pref {
+        AudioBackendPreferenceDto::OpenSlEs => AudioBackendKind::OpenSlEs,
+        _ => AudioBackendKind::AAudio,
     }
 }
 

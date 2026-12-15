@@ -156,7 +156,7 @@ class WindChimeL10n {
   // Settings Hub & Subpages
   String get settingsTitle => isEn ? 'Settings' : '设置';
   String get uiAppearanceTitle => isEn ? 'UI Appearance' : 'UI 外观设置';
-  String get audioDiagnosticsTitle => isEn ? 'Audio & Diagnostics' : '音频与诊断';
+  String get audioDiagnosticsTitle => isEn ? 'Audio' : '音频';
   String get folderManagerTitle => isEn ? 'Library Folders' : '曲库文件夹管理';
   String get folderManagerSubtitle =>
       isEn ? 'Manage local music folders & scan library' : '管理本地音乐目录与曲库扫描';
@@ -228,29 +228,61 @@ class WindChimeL10n {
   String get resetDefaultColor => isEn ? 'Reset Default' : '恢复默认';
   String get applyAccentColor => isEn ? 'Apply Color' : '应用主题色';
 
-  // Audio Diagnostics
-  String get engineLiveStatusTitle =>
-      isEn ? 'WindChime Rust Audio Engine Status' : '铃音 Rust 音频引擎实时状态';
-  String get activeOutputBackend => isEn ? 'Active Output Backend' : '当前输出后端';
-  String get notInitialized => isEn ? 'Uninitialized' : '未初始化';
-  String get sourceSampleRate => isEn ? 'Source Sample Rate' : '源文件采样率';
-  String get actualOutputSampleRate =>
-      isEn ? 'Actual Output Sample Rate (D8)' : '设备真实输出采样率 (D8)';
-  String get xrunCount => isEn ? 'Realtime Underruns (xrun)' : '实时回调欠载 (xrun)';
-  String get notifRebuildCount =>
-      isEn ? 'Notification Rebuilds' : '前台通知重建次数 (节流检验)';
-  String get backendFallbackTitle => isEn ? 'Output Backend Fallback' : '高级输出后端回退';
+  // Audio Output Interface (AAudio default / OpenSL ES)
+  String get backendFallbackTitle => isEn ? 'Audio Output Interface' : '音频输出接口';
   String get backendFallbackHint => isEn
-      ? 'AAudio low-latency is preferred by default; switch if older devices have compatibility issues.'
-      : '默认自动优先使用 AAudio 低延迟通道，如遇老机型蓝牙兼容性问题可手动回退。';
-  String backendOptionLabel(AudioBackendPreferenceDto opt) {
+      ? 'AAudio low-latency output is used by default. Switch to OpenSL ES if your device encounters compatibility issues.'
+      : '默认使用 AAudio 低延迟输出通道，如遇部分机型兼容性问题可切换为 OpenSL ES。';
+  String backendOptionDesc(AudioBackendPreferenceDto opt) {
     return switch (opt) {
-      AudioBackendPreferenceDto.auto => isEn ? 'Auto' : '自动推荐',
-      AudioBackendPreferenceDto.aAudio => 'AAudio',
-      AudioBackendPreferenceDto.openSlEs => 'OpenSL ES',
-      AudioBackendPreferenceDto.audioTrack => 'AudioTrack',
+      AudioBackendPreferenceDto.openSlEs =>
+        isEn ? 'Classic high-compatibility native output' : '经典高兼容性原生音频输出',
+      _ => isEn ? 'Recommended · Low-latency native output' : '默认推荐 · 低延迟原生音频输出',
     };
   }
+  String backendSwitchedToast(AudioBackendPreferenceDto opt) => isEn
+      ? 'Audio output switched to ${backendOptionLabel(opt)}'
+      : '音频输出接口已切换为 ${backendOptionLabel(opt)}';
+  String backendOptionLabel(AudioBackendPreferenceDto opt) {
+    return switch (opt) {
+      AudioBackendPreferenceDto.openSlEs => 'OpenSL ES',
+      _ => 'AAudio',
+    };
+  }
+
+  // 4-Step Welcome Onboarding
+  String get onboardingWelcomeBtn => isEn ? 'Welcome' : '欢迎';
+  String get onboardingTagline => isEn
+      ? 'Pure local lossless & DSD liquid-glass player\nZero cloud · Zero ads · Zero clutter'
+      : '纯净本地无损 / DSD 液态玻璃随身音乐机\n零云端 · 零广告 · 零推荐流';
+  String get onboardingStepPermTitle =>
+      isEn ? 'Storage & Music Library' : '储存权限与音乐目录';
+  String get onboardingStepPermSubtitle => isEn
+      ? 'Grant local storage access and pick your music folders, or set them up later in Settings.'
+      : '授予本地储存权限并选择音乐目录，也可以稍后再在设置中添加。';
+  String get onboardingPermGranted => isEn ? 'Storage Access Granted' : '储存权限已授予';
+  String get onboardingPermNeeded => isEn ? 'Storage Permission Required' : '尚未授予储存权限';
+  String get onboardingGrantPermBtn => isEn ? 'Grant Permission' : '获取储存权限';
+  String get onboardingAddFolderBtn => isEn ? 'Choose Music Folder' : '选择音乐路径';
+  String get onboardingChooseLater => isEn ? 'Choose Later' : '稍后选择';
+  String get onboardingNextStep => isEn ? 'Next' : '下一步';
+  String get onboardingPrevStep => isEn ? 'Back' : '上一步';
+  String get onboardingStepAudioThemeTitle =>
+      isEn ? 'Audio & Theme Color' : '输出接口与主题色';
+  String get onboardingStepAudioThemeSubtitle => isEn
+      ? 'Choose your preferred audio output interface and personal accent color.'
+      : '选择音频输出接口，并挑一个属于你的主题强调色。';
+  String get onboardingEncoderSection => isEn ? 'Audio Output Interface' : '选择音频输出接口';
+  String get onboardingThemeSection => isEn ? 'Theme Accent Color' : '选择主题色';
+  String get onboardingCustomHue => isEn ? 'Custom Hue' : '自定义色相';
+  String get onboardingReadyTitle => isEn ? 'Welcome to WindChime' : '欢迎使用';
+  String get onboardingReadySubtitle => isEn
+      ? 'Everything is ready. Enjoy pure lossless music.'
+      : '一切准备就绪，开始你的纯净听歌之旅吧。';
+  String get onboardingStartBtn => isEn ? 'Start Listening' : '开始使用';
+  String onboardingFoldersSummary(int count) => count > 0
+      ? (isEn ? '$count folder(s) added' : '已添加 $count 个音乐目录')
+      : (isEn ? 'Folders can be added anytime' : '稍后在设置中添加曲库');
 
   // Folder Manager & Integrated Scan
   String get quickScan => isEn ? 'Quick Scan' : '快速扫描';

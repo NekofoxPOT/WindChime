@@ -472,17 +472,21 @@ void main() {
       },
     );
 
-    test('HardwareVolumeSnapshot maps standard 15/30-step and 150-step OEM volume scales accurately', () {
+    test('HardwareVolumeSnapshot maps standard 15/30-step and normalized 10x OEM volume scales accurately', () {
       const std15 = HardwareVolumeSnapshot(current: 7, max: 15);
       expect(std15.span, 15);
+      expect(std15.stepUnit, 1);
       expect(std15.ratio, closeTo(7 / 15, 0.001));
 
-      const hyperOs150 = HardwareVolumeSnapshot(current: 75, max: 150);
-      expect(hyperOs150.span, 150);
-      expect(hyperOs150.ratio, closeTo(0.5, 0.001));
-
-      const hyperOsFull = HardwareVolumeSnapshot(current: 150, max: 150);
-      expect(hyperOsFull.ratio, closeTo(1.0, 0.001));
+      // Xiaomi MIUI/HyperOS 0..150 (+10/notch) normalized to 15 discrete hardware levels
+      const hyperOs15x10 = HardwareVolumeSnapshot(
+        current: 8,
+        max: 15,
+        stepUnit: 10,
+      );
+      expect(hyperOs15x10.span, 15);
+      expect(hyperOs15x10.stepUnit, 10);
+      expect(hyperOs15x10.ratio, closeTo(8 / 15, 0.001));
 
       const offsetMin = HardwareVolumeSnapshot(min: 1, current: 8, max: 15);
       expect(offsetMin.span, 14);

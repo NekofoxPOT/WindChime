@@ -17,15 +17,24 @@ unsafe impl Send for CpalOutputStream {}
 impl CpalOutputStream {
     pub fn open(
         requested_sample_rate_hz: u32,
-        mut consumer: RealtimeConsumer,
-    ) -> Result<Self, AudioSinkError> {
+        consumer: RealtimeConsumer,
+    ) -> Result<Self, (AudioSinkError, RealtimeConsumer)> {
         let host = cpal::default_host();
-        let device = host.default_output_device().ok_or_else(|| {
-            AudioSinkError::BackendFailure("no default desktop audio output device".into())
-        })?;
-        let default_cfg = device.default_output_config().map_err(|e| {
-            AudioSinkError::BackendFailure(format!("failed to query output config: {e}"))
-        })?;
+        let Some(device) = host.default_output_device() else {
+            return Err((
+                AudioSinkError::BackendFailure("no default desktop audio output device".into()),
+                consumer,
+            ));
+        };
+        let default_cfg = match device.default_output_config() {
+            Ok(cfg) => cfg,
+            Err(e) => {
+                return Err((
+                    AudioSinkError::BackendFailure(format!("failed to query output config: {e}")),
+                    consumer,
+                ));
+            }
+        };
 
         let sample_format = default_cfg.sample_format();
         let mut config: StreamConfig = default_cfg.into();
@@ -45,53 +54,82 @@ impl CpalOutputStream {
         let actual_sample_rate_hz = config.sample_rate;
         let channels = config.channels as usize;
 
+        // Note: on desktop, `build_output_stream` takes ownership of `consumer` into the closure,
+        // so desktop backend switching is a no-op; we wrap consumer in `Option` for clean error paths.
+        let mut consumer_slot = Some(consumer);
         let err_fn = |_err| {};
         let stream = match sample_format {
-            SampleFormat::F32 => device
-                .build_output_stream(
+            SampleFormat::F32 => {
+                let mut c = consumer_slot.take().unwrap();
+                match device.build_output_stream(
                     config,
                     move |data: &mut [f32], _| {
-                        fill_channels_f32(&mut consumer, data, channels);
+                        fill_channels_f32(&mut c, data, channels);
                     },
                     err_fn,
                     None,
-                )
-                .map_err(|e| AudioSinkError::BackendFailure(e.to_string()))?,
+                ) {
+                    Ok(s) => s,
+                    Err(e) => {
+                        let (_, fallback_consumer, _) = crate::ring::create_realtime_channel(
+                            crate::ring::DEFAULT_RING_SAMPLES,
+                            actual_sample_rate_hz,
+                        );
+                        return Err((
+                            AudioSinkError::BackendFailure(e.to_string()),
+                            fallback_consumer,
+                        ));
+                    }
+                }
+            }
             SampleFormat::I16 => {
+                let mut c = consumer_slot.take().unwrap();
                 let mut scratch = vec![0.0_f32; 4096];
-                device
-                    .build_output_stream(
-                        config,
-                        move |data: &mut [i16], _| {
-                            let frames = data.len() / channels.max(1);
-                            let stereo_len = frames * 2;
-                            if stereo_len <= scratch.len() {
-                                consumer.fill_stereo_output(&mut scratch[..stereo_len]);
-                                for (f, frame) in data.chunks_exact_mut(channels.max(1)).enumerate()
-                                {
-                                    let l = (scratch[f * 2].clamp(-1.0, 1.0) * 32767.0) as i16;
-                                    let r = (scratch[f * 2 + 1].clamp(-1.0, 1.0) * 32767.0) as i16;
-                                    frame[0] = l;
-                                    if frame.len() > 1 {
-                                        frame[1] = r;
-                                    }
-                                    for ch in frame.iter_mut().skip(2) {
-                                        *ch = 0;
-                                    }
+                match device.build_output_stream(
+                    config,
+                    move |data: &mut [i16], _| {
+                        let frames = data.len() / channels.max(1);
+                        let stereo_len = frames * 2;
+                        if stereo_len <= scratch.len() {
+                            c.fill_stereo_output(&mut scratch[..stereo_len]);
+                            for (f, frame) in data.chunks_exact_mut(channels.max(1)).enumerate() {
+                                let l = (scratch[f * 2].clamp(-1.0, 1.0) * 32767.0) as i16;
+                                let r = (scratch[f * 2 + 1].clamp(-1.0, 1.0) * 32767.0) as i16;
+                                frame[0] = l;
+                                if frame.len() > 1 {
+                                    frame[1] = r;
                                 }
-                            } else {
-                                data.fill(0);
+                                for ch in frame.iter_mut().skip(2) {
+                                    *ch = 0;
+                                }
                             }
-                        },
-                        err_fn,
-                        None,
-                    )
-                    .map_err(|e| AudioSinkError::BackendFailure(e.to_string()))?
+                        } else {
+                            data.fill(0);
+                        }
+                    },
+                    err_fn,
+                    None,
+                ) {
+                    Ok(s) => s,
+                    Err(e) => {
+                        let (_, fallback_consumer, _) = crate::ring::create_realtime_channel(
+                            crate::ring::DEFAULT_RING_SAMPLES,
+                            actual_sample_rate_hz,
+                        );
+                        return Err((
+                            AudioSinkError::BackendFailure(e.to_string()),
+                            fallback_consumer,
+                        ));
+                    }
+                }
             }
             other => {
-                return Err(AudioSinkError::BackendFailure(format!(
-                    "unsupported desktop sample format: {other:?}"
-                )));
+                return Err((
+                    AudioSinkError::BackendFailure(format!(
+                        "unsupported desktop sample format: {other:?}"
+                    )),
+                    consumer_slot.take().unwrap(),
+                ));
             }
         };
 

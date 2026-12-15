@@ -249,47 +249,62 @@ void main() {
     });
   });
 
-  group('G4 3-Step Interactive Gesture Onboarding', () {
-    testWidgets('Completes 3-step onboarding with zero dual-kernel choices and live gesture cards', (tester) async {
-      bool finished = false;
-      await tester.pumpWidget(
-        ProviderScope(
-          child: MaterialApp(
-            theme: buildWindChimeThemeData(WindChimeGlassTheme.fromState()),
-            home: Scaffold(
-              body: Stack(
-                children: [
-                  WindChimeOnboardingOverlay(
-                    onFinished: () => finished = true,
-                  ),
-                ],
+  group('4-Step Liquid Glass Welcome Onboarding', () {
+    testWidgets(
+      'Walks through Welcome -> Storage/Folders (Choose Later) -> Output Interface & Theme Color -> Ready',
+      (tester) async {
+        tester.view.physicalSize = const Size(412, 915);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.reset);
+
+        bool finished = false;
+        await tester.pumpWidget(
+          ProviderScope(
+            child: MaterialApp(
+              theme: buildWindChimeThemeData(WindChimeGlassTheme.fromState()),
+              home: Scaffold(
+                body: Stack(
+                  children: [
+                    WindChimeOnboardingOverlay(
+                      onFinished: () => finished = true,
+                    ),
+                  ],
+                ),
               ),
             ),
           ),
-        ),
-      );
-      await tester.pumpAndSettle();
+        );
+        await tester.pumpAndSettle();
 
-      // Step 1: Welcome
-      expect(find.text('欢迎'), findsOneWidget);
-      await tester.tap(find.text('欢迎'));
-      await tester.pumpAndSettle();
+        // Step 1: 欢迎
+        expect(find.text('铃音'), findsOneWidget);
+        expect(find.text('欢迎'), findsOneWidget);
+        await tester.tap(find.text('欢迎'));
+        await tester.pumpAndSettle();
 
-      // Step 2: Folder auth (D3 check: zero dual-kernel wording!)
-      expect(find.text('选择你的本地音乐目录'), findsOneWidget);
-      expect(find.textContaining('双内核'), findsNothing);
-      await tester.tap(find.text('稍后在设置里添加'));
-      await tester.pumpAndSettle();
+        // Step 2: 获取储存权限、选择路径（或稍后选择）
+        expect(find.text('储存权限与音乐目录'), findsOneWidget);
+        expect(find.text('选择音乐路径'), findsOneWidget);
+        expect(find.text('稍后选择'), findsOneWidget);
+        await tester.tap(find.text('稍后选择'));
+        await tester.pumpAndSettle();
 
-      // Step 3: 3 live interactive gesture cards
-      expect(find.text('手势交互小课堂'), findsOneWidget);
-      await tester.drag(find.text('← 按住我左右滑过 50px →'), const Offset(-70, 0));
-      await tester.pumpAndSettle();
-      expect(find.text('切歌成功！✓'), findsOneWidget);
+        // Step 3: 选择音频输出接口（AAudio 默认 / OpenSL ES）& 主题色
+        expect(find.text('输出接口与主题色'), findsOneWidget);
+        expect(find.text('AAudio'), findsOneWidget);
+        expect(find.text('OpenSL ES'), findsOneWidget);
+        await tester.tap(find.text('OpenSL ES'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('下一步'));
+        await tester.pumpAndSettle();
 
-      await tester.tap(find.text('开始使用'));
-      await tester.pumpAndSettle();
-      expect(finished, isTrue);
-    });
+        // Step 4: 欢迎使用
+        expect(find.text('欢迎使用'), findsOneWidget);
+        expect(find.text('OpenSL ES'), findsOneWidget);
+        await tester.tap(find.text('开始使用'));
+        await tester.pumpAndSettle();
+        expect(finished, isTrue);
+      },
+    );
   });
 }

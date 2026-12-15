@@ -16,6 +16,7 @@ import android.os.Bundle
 import android.os.Environment
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.provider.DocumentsContract
 import android.provider.Settings
 import android.view.KeyEvent
@@ -42,6 +43,8 @@ class MainActivity : FlutterActivity() {
     private var volumeObservationEnabled = false
     private var volumeObserver: ContentObserver? = null
     private var volumeBroadcastReceiver: BroadcastReceiver? = null
+    private var lastAppVolumeSetMs: Long = 0L
+    private var lastEmittedVolumeKey: Triple<Int, Int, Int>? = null
 
     private var pendingPermissionResult: MethodChannel.Result? = null
     private var pendingDirectoryResult: MethodChannel.Result? = null
@@ -157,12 +160,22 @@ class MainActivity : FlutterActivity() {
             }
             "setSystemVolume" -> {
                 val level = call.argument<Int>("level") ?: 0
-                val min = streamMinVolume()
-                val max = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(min + 1)
-                val clamped = level.coerceIn(min, max)
+                val rawMin = streamMinVolume()
+                val rawMax = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(rawMin + 1)
+                val stepUnit = detectVolumeStepUnit(rawMin, rawMax)
+                val rawTarget = (level * stepUnit).coerceIn(rawMin, rawMax)
+                // Record timestamp BEFORE mutating OS stream so ContentObserver / BroadcastReceiver
+                // self-echoes are suppressed and NEVER fight active finger dragging.
+                lastAppVolumeSetMs = SystemClock.uptimeMillis()
                 // flags = 0 suppresses system HUD popup while glass capsule is visible
-                audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, clamped, 0)
-                result.success(readHardwareVolumeMap())
+                audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, rawTarget, 0)
+                val snap = readHardwareVolumeMap()
+                lastEmittedVolumeKey = Triple(
+                    snap["min"] ?: 0,
+                    snap["current"] ?: 0,
+                    snap["max"] ?: 15,
+                )
+                result.success(snap)
             }
             "checkPermissions" -> {
                 result.success(readPermissionsMap())
@@ -229,30 +242,71 @@ class MainActivity : FlutterActivity() {
         }
     }
 
+    /**
+     * Normalizes OEM fine-grained volume tables (e.g. Xiaomi MIUI/HyperOS `0..150` where each
+     * hardware volume key press steps by `+10` across 15 discrete levels, or `0..250`/`0..300`)
+     * into authentic discrete hardware volume steps so UI matches physical keys 1:1 without jitter.
+     */
+    private fun detectVolumeStepUnit(rawMin: Int, rawMax: Int): Int {
+        val rawSpan = (rawMax - rawMin).coerceAtLeast(1)
+        return if (rawSpan >= 100 && rawSpan % 10 == 0) 10 else 1
+    }
+
     private fun readHardwareVolumeMap(): Map<String, Int> {
-        val min = streamMinVolume()
-        val max = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(min + 1)
-        val current = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC).coerceIn(min, max)
-        return mapOf("min" to min, "current" to current, "max" to max)
+        val rawMin = streamMinVolume()
+        val rawMax = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(rawMin + 1)
+        val stepUnit = detectVolumeStepUnit(rawMin, rawMax)
+        val min = rawMin / stepUnit
+        val max = (rawMax / stepUnit).coerceAtLeast(min + 1)
+        val rawCurrent = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC).coerceIn(rawMin, rawMax)
+        val current = ((rawCurrent + stepUnit / 2) / stepUnit).coerceIn(min, max)
+        return mapOf(
+            "min" to min,
+            "current" to current,
+            "max" to max,
+            "stepUnit" to stepUnit,
+        )
+    }
+
+    private fun emitHardwareVolumeIfChanged(force: Boolean = false) {
+        if (!volumeObservationEnabled) return
+        if (!force && (SystemClock.uptimeMillis() - lastAppVolumeSetMs) < 350L) {
+            // Suppress asynchronous OS echo from our own setSystemVolume / adjustHardwareVolume calls.
+            return
+        }
+        val snap = readHardwareVolumeMap()
+        val key = Triple(snap["min"] ?: 0, snap["current"] ?: 0, snap["max"] ?: 15)
+        if (!force && key == lastEmittedVolumeKey) return
+        lastEmittedVolumeKey = key
+        platformChannel?.invokeMethod("onHardwareVolumeChanged", snap)
     }
 
     private fun adjustHardwareVolume(delta: Int) {
         // Use Android's native ADJUST_RAISE/LOWER with flags=0 so devices with 15, 30, or 150
-        // fine steps (HyperOS/MIUI/Samsung) advance by their authentic native hardware increment!
+        // (15x10) steps advance by their exact authentic native hardware notch!
+        lastAppVolumeSetMs = SystemClock.uptimeMillis()
         val dir = if (delta >= 0) AudioManager.ADJUST_RAISE else AudioManager.ADJUST_LOWER
         audioManager.adjustStreamVolume(AudioManager.STREAM_MUSIC, dir, 0)
-        platformChannel?.invokeMethod("onHardwareVolumeChanged", readHardwareVolumeMap())
+        emitHardwareVolumeIfChanged(force = true)
     }
 
     private fun setVolumeObservation(enabled: Boolean) {
         volumeObservationEnabled = enabled
+        if (enabled) {
+            val snap = readHardwareVolumeMap()
+            lastEmittedVolumeKey = Triple(
+                snap["min"] ?: 0,
+                snap["current"] ?: 0,
+                snap["max"] ?: 15,
+            )
+        } else {
+            lastEmittedVolumeKey = null
+        }
         if (enabled && volumeObserver == null) {
             val observer = object : ContentObserver(mainHandler) {
                 override fun onChange(selfChange: Boolean) {
                     super.onChange(selfChange)
-                    if (volumeObservationEnabled) {
-                        platformChannel?.invokeMethod("onHardwareVolumeChanged", readHardwareVolumeMap())
-                    }
+                    emitHardwareVolumeIfChanged(force = false)
                 }
             }
             contentResolver.registerContentObserver(
@@ -272,7 +326,7 @@ class MainActivity : FlutterActivity() {
                     if (!volumeObservationEnabled) return
                     val stream = intent?.getIntExtra("android.media.EXTRA_VOLUME_STREAM_TYPE", -1) ?: -1
                     if (stream == AudioManager.STREAM_MUSIC || stream == -1) {
-                        platformChannel?.invokeMethod("onHardwareVolumeChanged", readHardwareVolumeMap())
+                        emitHardwareVolumeIfChanged(force = false)
                     }
                 }
             }

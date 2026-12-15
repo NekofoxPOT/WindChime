@@ -385,7 +385,7 @@ class UiPrefsState {
     this.blurIntensity = 50.0,
     this.buttonHighlightEnabled = true,
     this.tabs = defaultTabs,
-    this.audioBackendPref = AudioBackendPreferenceDto.auto,
+    this.audioBackendPref = AudioBackendPreferenceDto.aAudio,
     this.onboardingDone = true,
     this.language = WindChimeLanguage.zh,
   });
@@ -1002,6 +1002,7 @@ class UiPrefsNotifier extends Notifier<UiPrefsState> {
           final parsed = _parseTabsConfig(entry.value);
           if (parsed != null) tabs = parsed;
           break;
+        case 'audio.backend_preference':
         case 'audio.backend_pref':
           backend = _parseBackendPref(entry.value);
           break;
@@ -1031,9 +1032,9 @@ class UiPrefsNotifier extends Notifier<UiPrefsState> {
     await _persistSetting('ui.language', language.code);
   }
 
-  /// Resets all UI preferences back to fresh-install defaults (Sakura Pink, 50px blur, zh).
-  void resetToDefaults() {
-    state = const UiPrefsState();
+  /// Resets all UI preferences back to fresh-install defaults (Sakura Pink, 50px blur, zh, AAudio).
+  void resetToDefaults({bool showOnboarding = false}) {
+    state = UiPrefsState(onboardingDone: !showOnboarding);
   }
 
   Future<void> markOnboardingDone() async {
@@ -1092,9 +1093,12 @@ class UiPrefsNotifier extends Notifier<UiPrefsState> {
   }
 
   Future<void> setAudioBackendPreference(AudioBackendPreferenceDto pref) async {
-    state = state.copyWith(audioBackendPref: pref);
+    final normalized = pref == AudioBackendPreferenceDto.openSlEs
+        ? AudioBackendPreferenceDto.openSlEs
+        : AudioBackendPreferenceDto.aAudio;
+    state = state.copyWith(audioBackendPref: normalized);
     try {
-      await rust_set.setAudioBackendPreference(backend: pref);
+      await rust_set.setAudioBackendPreference(backend: normalized);
     } catch (_) {
       // Ignore if engine not booted yet
     }
@@ -1153,10 +1157,8 @@ class UiPrefsNotifier extends Notifier<UiPrefsState> {
 
   AudioBackendPreferenceDto _parseBackendPref(String raw) {
     return switch (raw.trim().toLowerCase()) {
-      'aaudio' => AudioBackendPreferenceDto.aAudio,
       'opensles' => AudioBackendPreferenceDto.openSlEs,
-      'audiotrack' => AudioBackendPreferenceDto.audioTrack,
-      _ => AudioBackendPreferenceDto.auto,
+      _ => AudioBackendPreferenceDto.aAudio,
     };
   }
 }
@@ -1225,6 +1227,11 @@ class WindChimeEngineController {
 
       _subscribeStreams();
       _ref.read(engineBootstrapProvider.notifier).setReady(report, diag);
+      if (!_ref.read(uiPrefsProvider).onboardingDone) {
+        _ref
+            .read(shellNavigationProvider.notifier)
+            .openModal(ActiveModalKind.onboarding);
+      }
     } catch (err) {
       _ref.read(engineBootstrapProvider.notifier).setError(err.toString());
     }
@@ -1335,8 +1342,11 @@ class WindChimeEngineController {
     await rust_app.resetAppData();
     PaintingBinding.instance.imageCache.clear();
     PaintingBinding.instance.imageCache.clearLiveImages();
-    _ref.read(uiPrefsProvider.notifier).resetToDefaults();
+    _ref.read(uiPrefsProvider.notifier).resetToDefaults(showOnboarding: true);
     _ref.read(shellNavigationProvider.notifier).resetToInitial();
+    _ref
+        .read(shellNavigationProvider.notifier)
+        .openModal(ActiveModalKind.onboarding);
     await _syncAndroidNotification(reason: 'stop');
   }
 
