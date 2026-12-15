@@ -69,3 +69,8 @@ app.*.map.json
 *.apk
 *.aab
 *.hap
+
+# 正式发布签名密钥与密码（严禁进入版本库）
+*.jks
+*.keystore
+**/key.properties
