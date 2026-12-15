@@ -968,8 +968,8 @@ class _WindChimeSettingsPageState extends ConsumerState<WindChimeSettingsPage> {
                               children: [
                                 WindChimeIcon(
                                   opt == AudioBackendPreferenceDto.aAudio
-                                      ? WindChimeIconData.audioWave
-                                      : WindChimeIconData.windChimeBell,
+                                      ? WindChimeIconData.windChimeBell
+                                      : WindChimeIconData.audioWave,
                                   size: 20,
                                   color: isSelected
                                       ? glass.accentColor

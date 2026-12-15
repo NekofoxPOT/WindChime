@@ -252,9 +252,8 @@ class WindChimeL10n {
 
   // 4-Step Welcome Onboarding
   String get onboardingWelcomeBtn => isEn ? 'Welcome' : '欢迎';
-  String get onboardingTagline => isEn
-      ? 'Pure local lossless & DSD liquid-glass player\nZero cloud · Zero ads · Zero clutter'
-      : '纯净本地无损 / DSD 液态玻璃随身音乐机\n零云端 · 零广告 · 零推荐流';
+  String get onboardingTagline =>
+      isEn ? 'Just an ordinary music player' : '一个普普通通的播放器';
   String get onboardingStepPermTitle =>
       isEn ? 'Storage & Music Library' : '储存权限与音乐目录';
   String get onboardingStepPermSubtitle => isEn

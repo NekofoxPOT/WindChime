@@ -1337,17 +1337,16 @@ class WindChimeEngineController {
     await _syncAndroidNotification(reason: 'favorite');
   }
 
-  /// Wipes all cached files, SQLite tables, playback state, and UI prefs to fresh-install defaults.
+  /// Wipes all cached files, SQLite tables, playback state, and UI prefs to fresh-install defaults,
+  /// then exits cleanly so the next launch enters the fresh-install Welcome flow.
   Future<void> resetAppData() async {
     await rust_app.resetAppData();
     PaintingBinding.instance.imageCache.clear();
     PaintingBinding.instance.imageCache.clearLiveImages();
     _ref.read(uiPrefsProvider.notifier).resetToDefaults(showOnboarding: true);
     _ref.read(shellNavigationProvider.notifier).resetToInitial();
-    _ref
-        .read(shellNavigationProvider.notifier)
-        .openModal(ActiveModalKind.onboarding);
     await _syncAndroidNotification(reason: 'stop');
+    await WindChimePlatformBridge.instance.exitApp();
   }
 
   Future<void> _syncAndroidNotification({required String reason}) async {

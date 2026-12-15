@@ -329,6 +329,16 @@ class WindChimePlatformBridge {
     }
   }
 
+  /// Cleanly exits the application process (used immediately after Reset App).
+  Future<void> exitApp() async {
+    if (!isAndroidHost) return;
+    try {
+      await _channel.invokeMethod<void>('exitApp');
+    } on MissingPluginException {
+      // Safe no-op in headless/test environments
+    }
+  }
+
   /// Opens an external URL or Android deep link (e.g. QQ group / GitHub repo) with optional web fallback.
   Future<bool> openExternalUrl(String url, {String? fallbackUrl}) async {
     if (!isAndroidHost) return false;

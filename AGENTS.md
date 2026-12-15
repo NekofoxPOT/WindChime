@@ -4,7 +4,7 @@ description: WindChime（铃音）Rust + 纯原生 Flutter 重构项目持久记
 
 # AGENTS.md — WindChime（铃音）项目记忆点与工作台
 
-> **最后更新**：2026-12-15（已完成 **W25**：全密度 Android 自适应图标 + `@color/ic_launcher_background` + `versionCode=82` 彻底修复小米控制中心缓存默认绿机器人图标、Android 音量阶数自动归一化（K20 Pro 150 阶 +10/格自动映射为 15 级）+ 350ms 自回波抑制与单槽合并写入根治拖拽 UI 抽风、纯原生 NDK `libOpenSLES.so` 后端 + `AAudio ↔ OpenSL ES` 实时热切换与设置「音频 → 音频输出接口」重构、以及 4 步液态玻璃欢迎引导界面「欢迎 → 储存权限与选路径/稍后选择 → 输出接口与主题色 → 欢迎使用」）
+> **最后更新**：2026-12-15（已完成 **W25**：全密度 Android 自适应图标 + `@color/ic_launcher_background` + `versionCode=82`、Android 音量阶数归一化 + 350ms 自回波抑制与单槽合并写入根治拖拽 UI 抽风、原生 NDK `libOpenSLES.so` 后端 + `AAudio ↔ OpenSL ES` 实时热切换与设置「音频 → 音频输出接口」重构、4 步纯净液态玻璃欢迎引导界面与重置软件后自动退出重启引导；最终锁定包名 `com.nekofox.windchime` / 版本 `Version 0.8.1`）
 > **冲突裁决规则**：一切设计规格冲突以 [`doc/08_Rust与Flutter重构实施规划书.md`](doc/08_Rust与Flutter重构实施规划书.md) §9 决策日志（D1–D10）及下方新增拍板决策（D9 修订、D11、D12、D13）为准；视觉、布局与动效细节以 `[Archive] LinMusic/Build_with_Android/app/build/intermediates/assets/debug/mergeDebugAssets/ui/web_ui/glass_ui/` 实码为 1:1 基准。
 
 ---

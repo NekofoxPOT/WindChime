@@ -5,7 +5,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:windchime/app/platform/platform_bridge.dart';
 import 'package:windchime/app/state/windchime_state.dart';
-import 'package:windchime/app/theme/windchime_copywriting.dart';
 import 'package:windchime/app/theme/windchime_glass_theme.dart';
 import 'package:windchime/app/theme/windchime_l10n.dart';
 import 'package:windchime/app/theme/windchime_motion.dart';
@@ -309,7 +308,6 @@ class _WindChimeOnboardingOverlayState
                             _ => _buildStep4Ready(
                               welcomeGlass,
                               l10n,
-                              prefs,
                               accent,
                             ),
                           },
@@ -375,18 +373,23 @@ class _WindChimeOnboardingOverlayState
       mainAxisAlignment: MainAxisAlignment.center,
       children: [
         const Spacer(flex: 2),
-        WindChimeGlassContainer(
-          width: 152,
-          height: 152,
-          borderRadius: BorderRadius.circular(42),
-          alignment: Alignment.center,
-          padding: const EdgeInsets.all(14),
+        Container(
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(32),
+            boxShadow: [
+              BoxShadow(
+                color: accent.withValues(alpha: 0.28),
+                blurRadius: 24,
+                offset: const Offset(0, 10),
+              ),
+            ],
+          ),
           child: ClipRRect(
-            borderRadius: BorderRadius.circular(30),
+            borderRadius: BorderRadius.circular(32),
             child: Image.asset(
               'assets/images/icon_round.png',
-              width: 124,
-              height: 124,
+              width: 132,
+              height: 132,
               fit: BoxFit.cover,
             ),
           ),
@@ -406,8 +409,8 @@ class _WindChimeOnboardingOverlayState
           l10n.onboardingTagline,
           textAlign: TextAlign.center,
           style: TextStyle(
-            fontSize: 13.5,
-            height: 1.6,
+            fontSize: 14,
+            height: 1.5,
             color: glass.foregroundMutedColor,
           ),
         ),
@@ -729,7 +732,7 @@ class _WindChimeOnboardingOverlayState
                               selected:
                                   selectedBackend ==
                                   AudioBackendPreferenceDto.aAudio,
-                              icon: WindChimeIconData.audioWave,
+                              icon: WindChimeIconData.windChimeBell,
                               glass: glass,
                               l10n: l10n,
                               accent: accent,
@@ -742,7 +745,7 @@ class _WindChimeOnboardingOverlayState
                               selected:
                                   selectedBackend ==
                                   AudioBackendPreferenceDto.openSlEs,
-                              icon: WindChimeIconData.windChimeBell,
+                              icon: WindChimeIconData.audioWave,
                               glass: glass,
                               l10n: l10n,
                               accent: accent,
@@ -983,119 +986,48 @@ class _WindChimeOnboardingOverlayState
   Widget _buildStep4Ready(
     WindChimeGlassTheme glass,
     WindChimeL10n l10n,
-    UiPrefsState prefs,
     Color accent,
   ) {
-    final selectedBackend =
-        prefs.audioBackendPref == AudioBackendPreferenceDto.openSlEs
-        ? AudioBackendPreferenceDto.openSlEs
-        : AudioBackendPreferenceDto.aAudio;
-
     return Column(
       key: const ValueKey<int>(3),
       mainAxisAlignment: MainAxisAlignment.center,
       children: [
         const Spacer(flex: 2),
-        WindChimeGlassContainer(
-          width: 112,
-          height: 112,
-          borderRadius: BorderRadius.circular(32),
-          alignment: Alignment.center,
-          padding: const EdgeInsets.all(10),
+        Container(
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(32),
+            boxShadow: [
+              BoxShadow(
+                color: accent.withValues(alpha: 0.28),
+                blurRadius: 24,
+                offset: const Offset(0, 10),
+              ),
+            ],
+          ),
           child: ClipRRect(
-            borderRadius: BorderRadius.circular(24),
+            borderRadius: BorderRadius.circular(32),
             child: Image.asset(
               'assets/images/icon_round.png',
-              width: 92,
-              height: 92,
+              width: 128,
+              height: 128,
               fit: BoxFit.cover,
             ),
           ),
         ),
-        const SizedBox(height: 18),
-        Text(
-          WindChimeCopy.asciiCat,
-          textAlign: TextAlign.left,
-          style: TextStyle(
-            fontFamily: 'monospace',
-            fontSize: 15,
-            height: 1.32,
-            fontWeight: FontWeight.w700,
-            color: accent,
-          ),
-        ),
-        const SizedBox(height: 16),
+        const SizedBox(height: 28),
         Text(
           l10n.onboardingReadyTitle,
           style: TextStyle(
-            fontSize: 28,
+            fontSize: 30,
             fontWeight: FontWeight.w700,
             color: glass.foregroundStrongColor,
           ),
         ),
-        const SizedBox(height: 8),
+        const SizedBox(height: 10),
         Text(
           l10n.onboardingReadySubtitle,
           textAlign: TextAlign.center,
           style: TextStyle(fontSize: 13.5, color: glass.foregroundMutedColor),
-        ),
-        const SizedBox(height: 22),
-
-        // Compact Configuration Summary Card
-        WindChimeGlassContainer(
-          borderRadius: BorderRadius.circular(20),
-          padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 14),
-          child: Column(
-            children: [
-              _summaryLine(
-                l10n.backendFallbackTitle,
-                l10n.backendOptionLabel(selectedBackend),
-                glass,
-              ),
-              const SizedBox(height: 8),
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  Text(
-                    l10n.accentColorTitle,
-                    style: TextStyle(
-                      fontSize: 12.5,
-                      color: glass.foregroundMutedColor,
-                    ),
-                  ),
-                  Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Container(
-                        width: 12,
-                        height: 12,
-                        decoration: BoxDecoration(
-                          color: accent,
-                          shape: BoxShape.circle,
-                        ),
-                      ),
-                      const SizedBox(width: 6),
-                      Text(
-                        _formatHex(accent),
-                        style: TextStyle(
-                          fontSize: 12.5,
-                          fontWeight: FontWeight.w700,
-                          color: glass.foregroundStrongColor,
-                          fontFeatures: const [FontFeature.tabularFigures()],
-                        ),
-                      ),
-                    ],
-                  ),
-                ],
-              ),
-              const SizedBox(height: 8),
-              _summaryLine(
-                l10n.folderManagerTitle,
-                l10n.onboardingFoldersSummary(_roots.length),
-                glass,
-              ),
-            ],
-          ),
         ),
         const Spacer(flex: 3),
 
@@ -1121,30 +1053,6 @@ class _WindChimeOnboardingOverlayState
           ],
         ),
         const SizedBox(height: 8),
-      ],
-    );
-  }
-
-  Widget _summaryLine(
-    String label,
-    String value,
-    WindChimeGlassTheme glass,
-  ) {
-    return Row(
-      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-      children: [
-        Text(
-          label,
-          style: TextStyle(fontSize: 12.5, color: glass.foregroundMutedColor),
-        ),
-        Text(
-          value,
-          style: TextStyle(
-            fontSize: 12.5,
-            fontWeight: FontWeight.w700,
-            color: glass.foregroundStrongColor,
-          ),
-        ),
       ],
     );
   }

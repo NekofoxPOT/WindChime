@@ -278,6 +278,7 @@ void main() {
 
         // Step 1: 欢迎
         expect(find.text('铃音'), findsOneWidget);
+        expect(find.text('一个普普通通的播放器'), findsOneWidget);
         expect(find.text('欢迎'), findsOneWidget);
         await tester.tap(find.text('欢迎'));
         await tester.pumpAndSettle();
@@ -298,9 +299,9 @@ void main() {
         await tester.tap(find.text('下一步'));
         await tester.pumpAndSettle();
 
-        // Step 4: 欢迎使用
+        // Step 4: 欢迎使用（无颜文字、无玻璃背板、无参数栏）
         expect(find.text('欢迎使用'), findsOneWidget);
-        expect(find.text('OpenSL ES'), findsOneWidget);
+        expect(find.text('OpenSL ES'), findsNothing);
         await tester.tap(find.text('开始使用'));
         await tester.pumpAndSettle();
         expect(finished, isTrue);

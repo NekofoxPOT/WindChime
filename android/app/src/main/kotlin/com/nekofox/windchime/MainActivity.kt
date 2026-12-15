@@ -197,6 +197,20 @@ class MainActivity : FlutterActivity() {
                 moveTaskToBack(true)
                 result.success(null)
             }
+            "exitApp" -> {
+                // Used after Reset App: tear down playback service, remove task, and exit cleanly
+                // so the next launch performs a pristine cold start into Welcome onboarding.
+                try {
+                    stopService(Intent(this, WindChimePlaybackService::class.java))
+                } catch (_: Throwable) {
+                    // Safe ignore
+                }
+                result.success(null)
+                mainHandler.postDelayed({
+                    finishAndRemoveTask()
+                    kotlin.system.exitProcess(0)
+                }, 80L)
+            }
             "openExternalUrl" -> {
                 val url = call.argument<String>("url") ?: ""
                 val fallbackUrl = call.argument<String>("fallbackUrl")
