@@ -52,8 +52,6 @@ dev_dependencies:
   # package. See that file for information about deactivating specific lint
   # rules and activating additional ones.
   flutter_lints: ^6.0.0
-  integration_test:
-    sdk: flutter
   freezed: ^4.0.3
   build_runner: ^2.17.1
 
@@ -66,7 +64,6 @@ flutter:
   assets:
     - assets/images/CD.png
     - assets/images/icon_round.png
-    - assets/images/icon_white.png
     - assets/images/save.jpg
   shaders:
     - shaders/liquid_lens.frag
