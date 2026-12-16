@@ -2,7 +2,6 @@
 
 pub mod commands;
 pub mod dto;
-pub mod g0_spike;
 pub mod simple;
 pub mod streams;
 

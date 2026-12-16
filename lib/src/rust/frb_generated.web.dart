@@ -12,8 +12,6 @@ import 'api/commands/migrate.dart';
 import 'api/commands/playback.dart';
 import 'api/commands/settings.dart';
 import 'api/dto.dart';
-import 'api/g0_spike.dart';
-import 'api/simple.dart';
 import 'api/streams.dart';
 
 import 'dart:async';
@@ -33,11 +31,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   AnyhowException dco_decode_AnyhowException(dynamic raw);
-
-  @protected
-  RustStreamSink<HeartbeatTick> dco_decode_StreamSink_heartbeat_tick_Sse(
-    dynamic raw,
-  );
 
   @protected
   RustStreamSink<LibraryEvent> dco_decode_StreamSink_library_event_Sse(
@@ -146,9 +139,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   GroupSummaryDto dco_decode_group_summary_dto(dynamic raw);
 
   @protected
-  HeartbeatTick dco_decode_heartbeat_tick(dynamic raw);
-
-  @protected
   int dco_decode_i_32(dynamic raw);
 
   @protected
@@ -198,9 +188,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<SettingEntryDto> dco_decode_list_setting_entry_dto(dynamic raw);
-
-  @protected
-  List<SqliteProbeRow> dco_decode_list_sqlite_probe_row(dynamic raw);
 
   @protected
   List<TrackSummaryDto> dco_decode_list_track_summary_dto(dynamic raw);
@@ -274,12 +261,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   SleepTimerEvent dco_decode_sleep_timer_event(dynamic raw);
 
   @protected
-  SqliteProbeReport dco_decode_sqlite_probe_report(dynamic raw);
-
-  @protected
-  SqliteProbeRow dco_decode_sqlite_probe_row(dynamic raw);
-
-  @protected
   ToastCodeDto dco_decode_toast_code_dto(dynamic raw);
 
   @protected
@@ -317,11 +298,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   AnyhowException sse_decode_AnyhowException(SseDeserializer deserializer);
-
-  @protected
-  RustStreamSink<HeartbeatTick> sse_decode_StreamSink_heartbeat_tick_Sse(
-    SseDeserializer deserializer,
-  );
 
   @protected
   RustStreamSink<LibraryEvent> sse_decode_StreamSink_library_event_Sse(
@@ -450,9 +426,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   GroupSummaryDto sse_decode_group_summary_dto(SseDeserializer deserializer);
 
   @protected
-  HeartbeatTick sse_decode_heartbeat_tick(SseDeserializer deserializer);
-
-  @protected
   int sse_decode_i_32(SseDeserializer deserializer);
 
   @protected
@@ -516,11 +489,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<SettingEntryDto> sse_decode_list_setting_entry_dto(
-    SseDeserializer deserializer,
-  );
-
-  @protected
-  List<SqliteProbeRow> sse_decode_list_sqlite_probe_row(
     SseDeserializer deserializer,
   );
 
@@ -614,14 +582,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   SleepTimerEvent sse_decode_sleep_timer_event(SseDeserializer deserializer);
 
   @protected
-  SqliteProbeReport sse_decode_sqlite_probe_report(
-    SseDeserializer deserializer,
-  );
-
-  @protected
-  SqliteProbeRow sse_decode_sqlite_probe_row(SseDeserializer deserializer);
-
-  @protected
   ToastCodeDto sse_decode_toast_code_dto(SseDeserializer deserializer);
 
   @protected
@@ -662,12 +622,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_AnyhowException(
     AnyhowException self,
-    SseSerializer serializer,
-  );
-
-  @protected
-  void sse_encode_StreamSink_heartbeat_tick_Sse(
-    RustStreamSink<HeartbeatTick> self,
     SseSerializer serializer,
   );
 
@@ -831,9 +785,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
-  void sse_encode_heartbeat_tick(HeartbeatTick self, SseSerializer serializer);
-
-  @protected
   void sse_encode_i_32(int self, SseSerializer serializer);
 
   @protected
@@ -920,12 +871,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_list_setting_entry_dto(
     List<SettingEntryDto> self,
-    SseSerializer serializer,
-  );
-
-  @protected
-  void sse_encode_list_sqlite_probe_row(
-    List<SqliteProbeRow> self,
     SseSerializer serializer,
   );
 
@@ -1040,18 +985,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_sleep_timer_event(
     SleepTimerEvent self,
-    SseSerializer serializer,
-  );
-
-  @protected
-  void sse_encode_sqlite_probe_report(
-    SqliteProbeReport self,
-    SseSerializer serializer,
-  );
-
-  @protected
-  void sse_encode_sqlite_probe_row(
-    SqliteProbeRow self,
     SseSerializer serializer,
   );
 

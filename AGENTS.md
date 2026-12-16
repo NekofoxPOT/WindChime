@@ -4,7 +4,7 @@ description: WindChime（铃音）Rust + 纯原生 Flutter 重构项目持久记
 
 # AGENTS.md — WindChime（铃音）项目记忆点与工作台
 
-> **最后更新**：2026-12-15（已完成 **W27**：实现视口对齐预模糊毛玻璃层 `WindChimeFrostedBackdropHost` / `WindChimeViewportBlurredFill` 令 `ShaderMask` 内部组件在 `blur <= 10` 同时拥有真二级毛玻璃与上下 25px 渐变羽化且 `blur > 10` 自动释放零模糊、对齐原版 `slide.css` 修正播放列表视口上缘（`top: 25` 收入顶栏中线）与下缘（收入底部导航栏内）、定制文件浏览「我的喜欢 / 播放列表 / Hi-Res / DSD / 空子分组」空态文案并移除多余的「前往添加音乐文件夹」按钮、重排 Android 通知栏 5 个控制图标为与播放页一致的「播放模式 - 上一首 - 播放/暂停 - 下一首 - 喜欢」；包名 `com.nekofox.windchime` / 版本 `Version 0.8.1`）
+> **最后更新**：2026-12-16（已完成 **W28**：项目结构整理与冗余清理——移除未支持平台空壳 `ios/` `macos/` `linux/` `web/`、失效 `integration_test/` `test_driver/`、死代码 `liquid_lens_shader.dart` 与 `shaders/liquid_lens.frag`、未使用资源 `icon_white.png`、未使用依赖 `cupertino_icons` 及早期 G0 探针 `g0_spike.rs` / `simple.rs::greet()`，重跑 FRB codegen 达零漂移，并完成正式开源版 [`README.md`](README.md) 撰写；正式发布签名配置通过被忽略的 `android/key.properties` 接入，包名 `com.nekofox.windchime` / 版本 `Version 0.8.1`）
 > **冲突裁决规则**：一切设计规格冲突以 [`doc/08_Rust与Flutter重构实施规划书.md`](doc/08_Rust与Flutter重构实施规划书.md) §9 决策日志（D1–D10）及下方新增拍板决策（D9 修订、D11、D12、D13）为准；视觉、布局与动效细节以 `[Archive] LinMusic/Build_with_Android/app/build/intermediates/assets/debug/mergeDebugAssets/ui/web_ui/glass_ui/` 实码为 1:1 基准。
 
 ---
