@@ -2,11 +2,10 @@
   <img src="assets/images/icon_round.png" width="96" height="96" alt="WindChime 铃音图标" />
 </p>
 
-<h1 align="center">铃音 · WindChime</h1>
+<h1 align="center">铃音</h1>
 
 <p align="center">
-  <strong>一个普普通通的播放器</strong><br />
-  基于 <strong>Rust 无锁音频内核 + 100% 纯原生 Flutter 液态玻璃 UI</strong> 打造的本地无损 / DSD 随身音乐机
+  <strong>一个普普通通的播放器</strong>
 </p>
 
 <p align="center">
@@ -20,16 +19,16 @@
 
 ---
 
-## ✨ 产品定位
+## 产品概念
 
-**铃音（英文界面显示为 `WindChime`）** 是一台献给本地无损 / DSD 发烧友与手感控的**液态玻璃随身音乐机**：
+**铃音** 是一个简洁的播放器（我想不出来怎么写了）
 
-- **纯粹本地**：零云端、零广告、零推荐流，只安静播好你硬盘里的每一首歌。
+- **纯粹**：只安静播好你储存里的每一首歌。
 - **留魂换骨**：彻底告别旧版 WebView + 多 iframe 套壳与割裂音频管线，以 **Rust 7-Crate 音频与媒体库内核** + **100% 纯原生 Flutter 渲染管线** 从零重构，完整保真液态玻璃光学美学、果冻弹性物理手感与猫狐人文温度。
 
 ---
 
-## 🎯 核心特性
+## 核心特性
 
 ### 1. 纯原生液态玻璃 UI 与 120fps 光学渲染
 - **全屏专辑封面氛围画布**：`0–50px` 实时平滑调节模糊度（`TileMode.clamp` 恒定 `1.0x` 无边缘缩放跳变），基于封面 BT.601 亮度自动切换深/浅色前景与状态栏反色。
@@ -201,13 +200,6 @@ flutter build windows --debug
 
 ## 🐾 制作与交流
 
-- **共同制作**：笙尘 × 洛铃（Build with "Nekofox POT" and "Nekofox LIN"）
+- **共同制作**：笙尘 × 洛铃
 - **加入唠嗑组织**：QQ 群 `1080024537`
 - **开源协议**：本项目基于 [MIT License](LICENSE) 开源
-
-```text
-╱|、
-(˚ˎ 。7
-  |、˜〵
-  じしˍ,)ノ
-```
