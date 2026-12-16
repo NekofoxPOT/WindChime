@@ -1,0 +1,9 @@
+{
+  "modelVersion": "5.1.0",
+  "name": "rust_lib_windchime",
+  "version": "1.0.0",
+  "description": "Rust core engine FFI plugin for WindChime (libohaudio / OHAudio output).",
+  "author": "",
+  "license": "MIT",
+  "dependencies": {}
+}

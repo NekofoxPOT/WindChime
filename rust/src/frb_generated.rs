@@ -1914,7 +1914,8 @@ impl SseDecode for crate::api::dto::AudioBackendKindDto {
             1 => crate::api::dto::AudioBackendKindDto::OpenSlEs,
             2 => crate::api::dto::AudioBackendKindDto::AudioTrack,
             3 => crate::api::dto::AudioBackendKindDto::CpalDesktop,
-            4 => crate::api::dto::AudioBackendKindDto::Null,
+            4 => crate::api::dto::AudioBackendKindDto::OhAudio,
+            5 => crate::api::dto::AudioBackendKindDto::Null,
             _ => unreachable!("Invalid variant for AudioBackendKindDto: {}", inner),
         };
     }
@@ -3318,7 +3319,8 @@ impl flutter_rust_bridge::IntoDart for crate::api::dto::AudioBackendKindDto {
             Self::OpenSlEs => 1.into_dart(),
             Self::AudioTrack => 2.into_dart(),
             Self::CpalDesktop => 3.into_dart(),
-            Self::Null => 4.into_dart(),
+            Self::OhAudio => 4.into_dart(),
+            Self::Null => 5.into_dart(),
             _ => unreachable!(),
         }
     }
@@ -4464,7 +4466,8 @@ impl SseEncode for crate::api::dto::AudioBackendKindDto {
                 crate::api::dto::AudioBackendKindDto::OpenSlEs => 1,
                 crate::api::dto::AudioBackendKindDto::AudioTrack => 2,
                 crate::api::dto::AudioBackendKindDto::CpalDesktop => 3,
-                crate::api::dto::AudioBackendKindDto::Null => 4,
+                crate::api::dto::AudioBackendKindDto::OhAudio => 4,
+                crate::api::dto::AudioBackendKindDto::Null => 5,
                 _ => {
                     unimplemented!("");
                 }

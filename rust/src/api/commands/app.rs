@@ -32,6 +32,7 @@ pub fn get_workspace_diagnostics() -> WorkspaceDiagnosticsDto {
             AudioBackendKind::OpenSlEs => AudioBackendKindDto::OpenSlEs,
             AudioBackendKind::AudioTrack => AudioBackendKindDto::AudioTrack,
             AudioBackendKind::CpalDesktop => AudioBackendKindDto::CpalDesktop,
+            AudioBackendKind::OhAudio => AudioBackendKindDto::OhAudio,
             AudioBackendKind::Null => AudioBackendKindDto::Null,
         },
         dsd_sample_badge: match diag.dsd_sample_badge {

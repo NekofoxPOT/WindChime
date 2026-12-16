@@ -4,7 +4,6 @@
 // ignore_for_file: invalid_use_of_internal_member, unused_import, unnecessary_import
 
 import '../frb_generated.dart';
-
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 import 'package:freezed_annotation/freezed_annotation.dart' hide protected;
 part 'dto.freezed.dart';
@@ -49,7 +48,14 @@ enum ApiErrorCode {
 }
 
 /// Audio output backend kind reported for diagnostics / advanced fallback (D3 / D11).
-enum AudioBackendKindDto { aAudio, openSlEs, audioTrack, cpalDesktop, null_ }
+enum AudioBackendKindDto {
+  aAudio,
+  openSlEs,
+  audioTrack,
+  cpalDesktop,
+  ohAudio,
+  null_,
+}
 
 /// User preference for advanced audio output fallback (D3 / D11).
 enum AudioBackendPreferenceDto { auto, aAudio, openSlEs, audioTrack }

@@ -1,6 +1,6 @@
 // GENERATED CODE - DO NOT MODIFY BY HAND
 // coverage:ignore-file
-// ignore_for_file: type=lint, type=warning, deprecated_member_use, deprecated_member_use_from_same_package
+// ignore_for_file: type=lint
 // ignore_for_file: unused_element, deprecated_member_use, deprecated_member_use_from_same_package, use_function_type_syntax_for_parameters, unnecessary_const, avoid_init_to_null, invalid_override_different_default_values_named, prefer_expression_function_bodies, annotate_overrides, invalid_annotation_target, unnecessary_question_mark
 
 part of 'dto.dart';
@@ -9,7 +9,6 @@ part of 'dto.dart';
 // FreezedGenerator
 // **************************************************************************
 
-// GENERATED CODE - DO NOT MODIFY BY HAND
 // dart format off
 T _$identity<T>(T value) => value;
 /// @nodoc
@@ -21,7 +20,7 @@ mixin _$LibraryEvent {
 
 @override
 bool operator ==(Object other) {
-    return identical(this, other) || (other.runtimeType == runtimeType&&other is LibraryEvent);
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is LibraryEvent);
 }
 
 
@@ -30,7 +29,7 @@ int get hashCode => runtimeType.hashCode;
 
 @override
 String toString() {
-    return 'LibraryEvent()';
+  return 'LibraryEvent()';
 }
 
 
@@ -210,18 +209,16 @@ $LibraryEvent_ScanStartedCopyWith<LibraryEvent_ScanStarted> get copyWith => _$Li
 
 @override
 bool operator ==(Object other) {
-    return identical(this, other) || (other.runtimeType == runtimeType&&other is LibraryEvent_ScanStarted&&(identical(other.jobId, jobId) || other.jobId == jobId)&&(identical(other.fullRescan, fullRescan) || other.fullRescan == fullRescan));
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is LibraryEvent_ScanStarted&&(identical(other.jobId, jobId) || other.jobId == jobId)&&(identical(other.fullRescan, fullRescan) || other.fullRescan == fullRescan));
 }
 
 
 @override
-int get hashCode {
-    return Object.hash(runtimeType,jobId,fullRescan);
-}
+int get hashCode => Object.hash(runtimeType,jobId,fullRescan);
 
 @override
 String toString() {
-    return 'LibraryEvent.scanStarted(jobId: $jobId, fullRescan: $fullRescan)';
+  return 'LibraryEvent.scanStarted(jobId: $jobId, fullRescan: $fullRescan)';
 }
 
 
@@ -282,18 +279,16 @@ $LibraryEvent_ScanProgressCopyWith<LibraryEvent_ScanProgress> get copyWith => _$
 
 @override
 bool operator ==(Object other) {
-    return identical(this, other) || (other.runtimeType == runtimeType&&other is LibraryEvent_ScanProgress&&(identical(other.jobId, jobId) || other.jobId == jobId)&&(identical(other.scanned, scanned) || other.scanned == scanned)&&(identical(other.total, total) || other.total == total)&&(identical(other.currentFile, currentFile) || other.currentFile == currentFile));
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is LibraryEvent_ScanProgress&&(identical(other.jobId, jobId) || other.jobId == jobId)&&(identical(other.scanned, scanned) || other.scanned == scanned)&&(identical(other.total, total) || other.total == total)&&(identical(other.currentFile, currentFile) || other.currentFile == currentFile));
 }
 
 
 @override
-int get hashCode {
-    return Object.hash(runtimeType,jobId,scanned,total,currentFile);
-}
+int get hashCode => Object.hash(runtimeType,jobId,scanned,total,currentFile);
 
 @override
 String toString() {
-    return 'LibraryEvent.scanProgress(jobId: $jobId, scanned: $scanned, total: $total, currentFile: $currentFile)';
+  return 'LibraryEvent.scanProgress(jobId: $jobId, scanned: $scanned, total: $total, currentFile: $currentFile)';
 }
 
 
@@ -358,18 +353,16 @@ $LibraryEvent_ScanCompletedCopyWith<LibraryEvent_ScanCompleted> get copyWith => 
 
 @override
 bool operator ==(Object other) {
-    return identical(this, other) || (other.runtimeType == runtimeType&&other is LibraryEvent_ScanCompleted&&(identical(other.jobId, jobId) || other.jobId == jobId)&&(identical(other.added, added) || other.added == added)&&(identical(other.updated, updated) || other.updated == updated)&&(identical(other.removed, removed) || other.removed == removed)&&(identical(other.skipped, skipped) || other.skipped == skipped)&&(identical(other.durationMs, durationMs) || other.durationMs == durationMs));
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is LibraryEvent_ScanCompleted&&(identical(other.jobId, jobId) || other.jobId == jobId)&&(identical(other.added, added) || other.added == added)&&(identical(other.updated, updated) || other.updated == updated)&&(identical(other.removed, removed) || other.removed == removed)&&(identical(other.skipped, skipped) || other.skipped == skipped)&&(identical(other.durationMs, durationMs) || other.durationMs == durationMs));
 }
 
 
 @override
-int get hashCode {
-    return Object.hash(runtimeType,jobId,added,updated,removed,skipped,durationMs);
-}
+int get hashCode => Object.hash(runtimeType,jobId,added,updated,removed,skipped,durationMs);
 
 @override
 String toString() {
-    return 'LibraryEvent.scanCompleted(jobId: $jobId, added: $added, updated: $updated, removed: $removed, skipped: $skipped, durationMs: $durationMs)';
+  return 'LibraryEvent.scanCompleted(jobId: $jobId, added: $added, updated: $updated, removed: $removed, skipped: $skipped, durationMs: $durationMs)';
 }
 
 
@@ -431,18 +424,16 @@ $LibraryEvent_ScanCancelledCopyWith<LibraryEvent_ScanCancelled> get copyWith => 
 
 @override
 bool operator ==(Object other) {
-    return identical(this, other) || (other.runtimeType == runtimeType&&other is LibraryEvent_ScanCancelled&&(identical(other.jobId, jobId) || other.jobId == jobId));
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is LibraryEvent_ScanCancelled&&(identical(other.jobId, jobId) || other.jobId == jobId));
 }
 
 
 @override
-int get hashCode {
-    return Object.hash(runtimeType,jobId);
-}
+int get hashCode => Object.hash(runtimeType,jobId);
 
 @override
 String toString() {
-    return 'LibraryEvent.scanCancelled(jobId: $jobId)';
+  return 'LibraryEvent.scanCancelled(jobId: $jobId)';
 }
 
 
@@ -484,7 +475,7 @@ as BigInt,
 
 
 class LibraryEvent_LibraryUpdated extends LibraryEvent {
-  const LibraryEvent_LibraryUpdated({required  List<LibraryScopeDto> changedScopes}): _changedScopes = changedScopes,super._();
+  const LibraryEvent_LibraryUpdated({required final  List<LibraryScopeDto> changedScopes}): _changedScopes = changedScopes,super._();
   
 
  final  List<LibraryScopeDto> _changedScopes;
@@ -505,18 +496,16 @@ $LibraryEvent_LibraryUpdatedCopyWith<LibraryEvent_LibraryUpdated> get copyWith =
 
 @override
 bool operator ==(Object other) {
-    return identical(this, other) || (other.runtimeType == runtimeType&&other is LibraryEvent_LibraryUpdated&&const DeepCollectionEquality().equals(other.changedScopes, _changedScopes));
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is LibraryEvent_LibraryUpdated&&const DeepCollectionEquality().equals(other._changedScopes, _changedScopes));
 }
 
 
 @override
-int get hashCode {
-    return Object.hash(runtimeType,const DeepCollectionEquality().hash(_changedScopes));
-}
+int get hashCode => Object.hash(runtimeType,const DeepCollectionEquality().hash(_changedScopes));
 
 @override
 String toString() {
-    return 'LibraryEvent.libraryUpdated(changedScopes: $changedScopes)';
+  return 'LibraryEvent.libraryUpdated(changedScopes: $changedScopes)';
 }
 
 
@@ -568,21 +557,16 @@ $QueueEventCopyWith<QueueEvent> get copyWith => _$QueueEventCopyWithImpl<QueueEv
 
 @override
 bool operator ==(Object other) {
-  final _this = this as QueueEvent;
-  return identical(this, other) || (other.runtimeType == runtimeType&&other is QueueEvent&&(identical(other.generationId, _this.generationId) || other.generationId == _this.generationId));
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is QueueEvent&&(identical(other.generationId, generationId) || other.generationId == generationId));
 }
 
 
 @override
-int get hashCode {
-  final _this = this as QueueEvent;
-  return Object.hash(runtimeType,_this.generationId);
-}
+int get hashCode => Object.hash(runtimeType,generationId);
 
 @override
 String toString() {
-  final _this = this as QueueEvent;
-  return 'QueueEvent(generationId: ${_this.generationId})';
+  return 'QueueEvent(generationId: $generationId)';
 }
 
 
@@ -766,7 +750,7 @@ return cleared(_that.generationId);case _:
 
 
 class QueueEvent_Snapshot extends QueueEvent {
-  const QueueEvent_Snapshot({required  List<QueueItemDto> items, required this.totalCount, this.currentIndex, required this.generationId}): _items = items,super._();
+  const QueueEvent_Snapshot({required final  List<QueueItemDto> items, required this.totalCount, this.currentIndex, required this.generationId}): _items = items,super._();
   
 
 /// Full item list when queue size <= inline threshold; empty when virtualized via `query_queue_page`.
@@ -793,18 +777,16 @@ $QueueEvent_SnapshotCopyWith<QueueEvent_Snapshot> get copyWith => _$QueueEvent_S
 
 @override
 bool operator ==(Object other) {
-    return identical(this, other) || (other.runtimeType == runtimeType&&other is QueueEvent_Snapshot&&const DeepCollectionEquality().equals(other.items, _items)&&(identical(other.totalCount, totalCount) || other.totalCount == totalCount)&&(identical(other.currentIndex, currentIndex) || other.currentIndex == currentIndex)&&(identical(other.generationId, generationId) || other.generationId == generationId));
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is QueueEvent_Snapshot&&const DeepCollectionEquality().equals(other._items, _items)&&(identical(other.totalCount, totalCount) || other.totalCount == totalCount)&&(identical(other.currentIndex, currentIndex) || other.currentIndex == currentIndex)&&(identical(other.generationId, generationId) || other.generationId == generationId));
 }
 
 
 @override
-int get hashCode {
-    return Object.hash(runtimeType,const DeepCollectionEquality().hash(_items),totalCount,currentIndex,generationId);
-}
+int get hashCode => Object.hash(runtimeType,const DeepCollectionEquality().hash(_items),totalCount,currentIndex,generationId);
 
 @override
 String toString() {
-    return 'QueueEvent.snapshot(items: $items, totalCount: $totalCount, currentIndex: $currentIndex, generationId: $generationId)';
+  return 'QueueEvent.snapshot(items: $items, totalCount: $totalCount, currentIndex: $currentIndex, generationId: $generationId)';
 }
 
 
@@ -867,18 +849,16 @@ $QueueEvent_ReorderedCopyWith<QueueEvent_Reordered> get copyWith => _$QueueEvent
 
 @override
 bool operator ==(Object other) {
-    return identical(this, other) || (other.runtimeType == runtimeType&&other is QueueEvent_Reordered&&(identical(other.fromIndex, fromIndex) || other.fromIndex == fromIndex)&&(identical(other.toIndex, toIndex) || other.toIndex == toIndex)&&(identical(other.currentIndex, currentIndex) || other.currentIndex == currentIndex)&&(identical(other.generationId, generationId) || other.generationId == generationId));
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is QueueEvent_Reordered&&(identical(other.fromIndex, fromIndex) || other.fromIndex == fromIndex)&&(identical(other.toIndex, toIndex) || other.toIndex == toIndex)&&(identical(other.currentIndex, currentIndex) || other.currentIndex == currentIndex)&&(identical(other.generationId, generationId) || other.generationId == generationId));
 }
 
 
 @override
-int get hashCode {
-    return Object.hash(runtimeType,fromIndex,toIndex,currentIndex,generationId);
-}
+int get hashCode => Object.hash(runtimeType,fromIndex,toIndex,currentIndex,generationId);
 
 @override
 String toString() {
-    return 'QueueEvent.reordered(fromIndex: $fromIndex, toIndex: $toIndex, currentIndex: $currentIndex, generationId: $generationId)';
+  return 'QueueEvent.reordered(fromIndex: $fromIndex, toIndex: $toIndex, currentIndex: $currentIndex, generationId: $generationId)';
 }
 
 
@@ -940,18 +920,16 @@ $QueueEvent_RemovedCopyWith<QueueEvent_Removed> get copyWith => _$QueueEvent_Rem
 
 @override
 bool operator ==(Object other) {
-    return identical(this, other) || (other.runtimeType == runtimeType&&other is QueueEvent_Removed&&(identical(other.index, index) || other.index == index)&&(identical(other.currentIndex, currentIndex) || other.currentIndex == currentIndex)&&(identical(other.generationId, generationId) || other.generationId == generationId));
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is QueueEvent_Removed&&(identical(other.index, index) || other.index == index)&&(identical(other.currentIndex, currentIndex) || other.currentIndex == currentIndex)&&(identical(other.generationId, generationId) || other.generationId == generationId));
 }
 
 
 @override
-int get hashCode {
-    return Object.hash(runtimeType,index,currentIndex,generationId);
-}
+int get hashCode => Object.hash(runtimeType,index,currentIndex,generationId);
 
 @override
 String toString() {
-    return 'QueueEvent.removed(index: $index, currentIndex: $currentIndex, generationId: $generationId)';
+  return 'QueueEvent.removed(index: $index, currentIndex: $currentIndex, generationId: $generationId)';
 }
 
 
@@ -1010,18 +988,16 @@ $QueueEvent_ClearedCopyWith<QueueEvent_Cleared> get copyWith => _$QueueEvent_Cle
 
 @override
 bool operator ==(Object other) {
-    return identical(this, other) || (other.runtimeType == runtimeType&&other is QueueEvent_Cleared&&(identical(other.generationId, generationId) || other.generationId == generationId));
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is QueueEvent_Cleared&&(identical(other.generationId, generationId) || other.generationId == generationId));
 }
 
 
 @override
-int get hashCode {
-    return Object.hash(runtimeType,generationId);
-}
+int get hashCode => Object.hash(runtimeType,generationId);
 
 @override
 String toString() {
-    return 'QueueEvent.cleared(generationId: $generationId)';
+  return 'QueueEvent.cleared(generationId: $generationId)';
 }
 
 
@@ -1068,7 +1044,7 @@ mixin _$TrackFilterDto {
 
 @override
 bool operator ==(Object other) {
-    return identical(this, other) || (other.runtimeType == runtimeType&&other is TrackFilterDto);
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is TrackFilterDto);
 }
 
 
@@ -1077,7 +1053,7 @@ int get hashCode => runtimeType.hashCode;
 
 @override
 String toString() {
-    return 'TrackFilterDto()';
+  return 'TrackFilterDto()';
 }
 
 
@@ -1287,7 +1263,7 @@ class TrackFilterDto_All extends TrackFilterDto {
 
 @override
 bool operator ==(Object other) {
-    return identical(this, other) || (other.runtimeType == runtimeType&&other is TrackFilterDto_All);
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is TrackFilterDto_All);
 }
 
 
@@ -1296,7 +1272,7 @@ int get hashCode => runtimeType.hashCode;
 
 @override
 String toString() {
-    return 'TrackFilterDto.all()';
+  return 'TrackFilterDto.all()';
 }
 
 
@@ -1319,7 +1295,7 @@ class TrackFilterDto_Favorites extends TrackFilterDto {
 
 @override
 bool operator ==(Object other) {
-    return identical(this, other) || (other.runtimeType == runtimeType&&other is TrackFilterDto_Favorites);
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is TrackFilterDto_Favorites);
 }
 
 
@@ -1328,7 +1304,7 @@ int get hashCode => runtimeType.hashCode;
 
 @override
 String toString() {
-    return 'TrackFilterDto.favorites()';
+  return 'TrackFilterDto.favorites()';
 }
 
 
@@ -1351,7 +1327,7 @@ class TrackFilterDto_HiRes extends TrackFilterDto {
 
 @override
 bool operator ==(Object other) {
-    return identical(this, other) || (other.runtimeType == runtimeType&&other is TrackFilterDto_HiRes);
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is TrackFilterDto_HiRes);
 }
 
 
@@ -1360,7 +1336,7 @@ int get hashCode => runtimeType.hashCode;
 
 @override
 String toString() {
-    return 'TrackFilterDto.hiRes()';
+  return 'TrackFilterDto.hiRes()';
 }
 
 
@@ -1383,7 +1359,7 @@ class TrackFilterDto_Dsd extends TrackFilterDto {
 
 @override
 bool operator ==(Object other) {
-    return identical(this, other) || (other.runtimeType == runtimeType&&other is TrackFilterDto_Dsd);
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is TrackFilterDto_Dsd);
 }
 
 
@@ -1392,7 +1368,7 @@ int get hashCode => runtimeType.hashCode;
 
 @override
 String toString() {
-    return 'TrackFilterDto.dsd()';
+  return 'TrackFilterDto.dsd()';
 }
 
 
@@ -1415,7 +1391,7 @@ class TrackFilterDto_External extends TrackFilterDto {
 
 @override
 bool operator ==(Object other) {
-    return identical(this, other) || (other.runtimeType == runtimeType&&other is TrackFilterDto_External);
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is TrackFilterDto_External);
 }
 
 
@@ -1424,7 +1400,7 @@ int get hashCode => runtimeType.hashCode;
 
 @override
 String toString() {
-    return 'TrackFilterDto.external_()';
+  return 'TrackFilterDto.external_()';
 }
 
 
@@ -1452,18 +1428,16 @@ $TrackFilterDto_ByArtistCopyWith<TrackFilterDto_ByArtist> get copyWith => _$Trac
 
 @override
 bool operator ==(Object other) {
-    return identical(this, other) || (other.runtimeType == runtimeType&&other is TrackFilterDto_ByArtist&&(identical(other.artistId, artistId) || other.artistId == artistId));
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is TrackFilterDto_ByArtist&&(identical(other.artistId, artistId) || other.artistId == artistId));
 }
 
 
 @override
-int get hashCode {
-    return Object.hash(runtimeType,artistId);
-}
+int get hashCode => Object.hash(runtimeType,artistId);
 
 @override
 String toString() {
-    return 'TrackFilterDto.byArtist(artistId: $artistId)';
+  return 'TrackFilterDto.byArtist(artistId: $artistId)';
 }
 
 
@@ -1520,18 +1494,16 @@ $TrackFilterDto_ByAlbumCopyWith<TrackFilterDto_ByAlbum> get copyWith => _$TrackF
 
 @override
 bool operator ==(Object other) {
-    return identical(this, other) || (other.runtimeType == runtimeType&&other is TrackFilterDto_ByAlbum&&(identical(other.albumName, albumName) || other.albumName == albumName));
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is TrackFilterDto_ByAlbum&&(identical(other.albumName, albumName) || other.albumName == albumName));
 }
 
 
 @override
-int get hashCode {
-    return Object.hash(runtimeType,albumName);
-}
+int get hashCode => Object.hash(runtimeType,albumName);
 
 @override
 String toString() {
-    return 'TrackFilterDto.byAlbum(albumName: $albumName)';
+  return 'TrackFilterDto.byAlbum(albumName: $albumName)';
 }
 
 
@@ -1588,18 +1560,16 @@ $TrackFilterDto_ByAlbumArtistCopyWith<TrackFilterDto_ByAlbumArtist> get copyWith
 
 @override
 bool operator ==(Object other) {
-    return identical(this, other) || (other.runtimeType == runtimeType&&other is TrackFilterDto_ByAlbumArtist&&(identical(other.albumArtist, albumArtist) || other.albumArtist == albumArtist));
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is TrackFilterDto_ByAlbumArtist&&(identical(other.albumArtist, albumArtist) || other.albumArtist == albumArtist));
 }
 
 
 @override
-int get hashCode {
-    return Object.hash(runtimeType,albumArtist);
-}
+int get hashCode => Object.hash(runtimeType,albumArtist);
 
 @override
 String toString() {
-    return 'TrackFilterDto.byAlbumArtist(albumArtist: $albumArtist)';
+  return 'TrackFilterDto.byAlbumArtist(albumArtist: $albumArtist)';
 }
 
 
@@ -1656,18 +1626,16 @@ $TrackFilterDto_ByGenreCopyWith<TrackFilterDto_ByGenre> get copyWith => _$TrackF
 
 @override
 bool operator ==(Object other) {
-    return identical(this, other) || (other.runtimeType == runtimeType&&other is TrackFilterDto_ByGenre&&(identical(other.genre, genre) || other.genre == genre));
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is TrackFilterDto_ByGenre&&(identical(other.genre, genre) || other.genre == genre));
 }
 
 
 @override
-int get hashCode {
-    return Object.hash(runtimeType,genre);
-}
+int get hashCode => Object.hash(runtimeType,genre);
 
 @override
 String toString() {
-    return 'TrackFilterDto.byGenre(genre: $genre)';
+  return 'TrackFilterDto.byGenre(genre: $genre)';
 }
 
 
@@ -1724,18 +1692,16 @@ $TrackFilterDto_ByPlaylistCopyWith<TrackFilterDto_ByPlaylist> get copyWith => _$
 
 @override
 bool operator ==(Object other) {
-    return identical(this, other) || (other.runtimeType == runtimeType&&other is TrackFilterDto_ByPlaylist&&(identical(other.playlistId, playlistId) || other.playlistId == playlistId));
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is TrackFilterDto_ByPlaylist&&(identical(other.playlistId, playlistId) || other.playlistId == playlistId));
 }
 
 
 @override
-int get hashCode {
-    return Object.hash(runtimeType,playlistId);
-}
+int get hashCode => Object.hash(runtimeType,playlistId);
 
 @override
 String toString() {
-    return 'TrackFilterDto.byPlaylist(playlistId: $playlistId)';
+  return 'TrackFilterDto.byPlaylist(playlistId: $playlistId)';
 }
 
 
@@ -1792,18 +1758,16 @@ $TrackFilterDto_ByFolderCopyWith<TrackFilterDto_ByFolder> get copyWith => _$Trac
 
 @override
 bool operator ==(Object other) {
-    return identical(this, other) || (other.runtimeType == runtimeType&&other is TrackFilterDto_ByFolder&&(identical(other.dirPath, dirPath) || other.dirPath == dirPath));
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is TrackFilterDto_ByFolder&&(identical(other.dirPath, dirPath) || other.dirPath == dirPath));
 }
 
 
 @override
-int get hashCode {
-    return Object.hash(runtimeType,dirPath);
-}
+int get hashCode => Object.hash(runtimeType,dirPath);
 
 @override
 String toString() {
-    return 'TrackFilterDto.byFolder(dirPath: $dirPath)';
+  return 'TrackFilterDto.byFolder(dirPath: $dirPath)';
 }
 
 

@@ -9,5 +9,5 @@ rtrb.workspace = true
 symphonia.workspace = true
 windchime_dsp.workspace = true
 
-[target.'cfg(not(target_os = "android"))'.dependencies]
+[target.'cfg(all(not(target_os = "android"), not(target_env = "ohos")))'.dependencies]
 cpal.workspace = true

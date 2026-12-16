@@ -74,3 +74,12 @@ app.*.map.json
 *.jks
 *.keystore
 **/key.properties
+
+# HarmonyOS (ohos) build outputs & generated plugin artifacts
+rust_builder/ohos/build/
+rust_builder/ohos/oh_modules/
+rust_builder/ohos/oh-package-lock.json5
+rust_builder/ohos/BuildProfile.ets
+ohos/oh_modules/
+ohos/entry/oh_modules/
+

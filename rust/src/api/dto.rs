@@ -91,6 +91,7 @@ pub enum AudioBackendKindDto {
     OpenSlEs,
     AudioTrack,
     CpalDesktop,
+    OhAudio,
     Null,
 }
 

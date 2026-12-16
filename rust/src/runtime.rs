@@ -159,7 +159,7 @@ impl EngineRuntime {
                 .backend_pref
                 .lock()
                 .map(|g| map_pref_to_backend_kind(*g))
-                .unwrap_or(AudioBackendKind::AAudio);
+                .unwrap_or(windchime_bridge::audio::sink::DEFAULT_BACKEND);
             AudioEngine::spawn_platform_with_backend(preferred, |event| {
                 runtime().handle_audio_engine_event(event);
             })
@@ -1751,7 +1751,9 @@ impl EngineRuntime {
                 AudioBackendKindDto::AAudio
             }
         };
-        #[cfg(not(target_os = "android"))]
+        #[cfg(target_env = "ohos")]
+        let active_backend = AudioBackendKindDto::OhAudio;
+        #[cfg(all(not(target_os = "android"), not(target_env = "ohos")))]
         let active_backend = AudioBackendKindDto::CpalDesktop;
 
         Ok(AudioDiagnosticsDto {
@@ -1917,6 +1919,12 @@ fn map_mini_preview(row: MiniTrackPreviewRow) -> MiniTrackPreviewDto {
 }
 
 fn map_pref_to_backend_kind(pref: AudioBackendPreferenceDto) -> AudioBackendKind {
+    #[cfg(target_env = "ohos")]
+    {
+        let _ = pref;
+        AudioBackendKind::OhAudio
+    }
+    #[cfg(not(target_env = "ohos"))]
     match pref {
         AudioBackendPreferenceDto::OpenSlEs => AudioBackendKind::OpenSlEs,
         _ => AudioBackendKind::AAudio,
@@ -1929,6 +1937,7 @@ fn map_backend_kind(kind: AudioBackendKind) -> AudioBackendKindDto {
         AudioBackendKind::OpenSlEs => AudioBackendKindDto::OpenSlEs,
         AudioBackendKind::AudioTrack => AudioBackendKindDto::AudioTrack,
         AudioBackendKind::CpalDesktop => AudioBackendKindDto::CpalDesktop,
+        AudioBackendKind::OhAudio => AudioBackendKindDto::OhAudio,
         AudioBackendKind::Null => AudioBackendKindDto::Null,
     }
 }

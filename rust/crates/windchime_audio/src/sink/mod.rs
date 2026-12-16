@@ -2,7 +2,9 @@
 
 #[cfg(target_os = "android")]
 pub mod aaudio;
-#[cfg(not(target_os = "android"))]
+#[cfg(target_env = "ohos")]
+pub mod ohaudio;
+#[cfg(all(not(target_os = "android"), not(target_env = "ohos")))]
 pub mod cpal_sink;
 #[cfg(target_os = "android")]
 pub mod opensles;
@@ -22,6 +24,8 @@ pub enum AudioBackendKind {
     AudioTrack,
     /// Desktop development target (Windows WASAPI via cpal).
     CpalDesktop,
+    /// HarmonyOS / OpenHarmony native low-latency renderer via `libohaudio.so`.
+    OhAudio,
     /// Headless sink for automated unit tests and offline verification.
     Null,
 }
@@ -33,6 +37,7 @@ impl AudioBackendKind {
             Self::OpenSlEs => 1,
             Self::AudioTrack => 2,
             Self::CpalDesktop => 3,
+            Self::OhAudio => 5,
             Self::Null => 4,
         }
     }
@@ -43,6 +48,7 @@ impl AudioBackendKind {
             1 => Self::OpenSlEs,
             2 => Self::AudioTrack,
             3 => Self::CpalDesktop,
+            5 => Self::OhAudio,
             _ => Self::Null,
         }
     }
@@ -166,7 +172,15 @@ pub fn open_platform_stream_with_backend(
             }
         }
     }
-    #[cfg(not(target_os = "android"))]
+    #[cfg(target_env = "ohos")]
+    {
+        let _ = preferred;
+        match ohaudio::OHOSAudioOutputStream::open_or_return(requested_sample_rate_hz, consumer) {
+            Ok(stream) => Ok(Box::new(stream)),
+            Err((err, returned_consumer)) => Err((err, returned_consumer)),
+        }
+    }
+    #[cfg(all(not(target_os = "android"), not(target_env = "ohos")))]
     {
         let _ = preferred;
         match cpal_sink::CpalOutputStream::open(requested_sample_rate_hz, consumer) {
@@ -176,13 +190,20 @@ pub fn open_platform_stream_with_backend(
     }
 }
 
+/// Platform-preferred default output backend (OHAudio on HarmonyOS, AAudio on Android,
+/// cpal on desktop development targets).
+#[cfg(target_env = "ohos")]
+pub const DEFAULT_BACKEND: AudioBackendKind = AudioBackendKind::OhAudio;
+#[cfg(not(target_env = "ohos"))]
+pub const DEFAULT_BACKEND: AudioBackendKind = AudioBackendKind::AAudio;
+
 /// Opens the native hardware output stream for the current platform, binding `consumer`
-/// directly to the real-time callback (defaults to AAudio on Android).
+/// directly to the real-time callback (defaults to AAudio on Android / OHAudio on HarmonyOS).
 pub fn open_platform_stream(
     requested_sample_rate_hz: u32,
     consumer: RealtimeConsumer,
 ) -> Result<Box<dyn RealtimeOutputStream>, AudioSinkError> {
-    open_platform_stream_with_backend(AudioBackendKind::AAudio, requested_sample_rate_hz, consumer)
+    open_platform_stream_with_backend(DEFAULT_BACKEND, requested_sample_rate_hz, consumer)
         .map_err(|(e, _)| e)
 }
 

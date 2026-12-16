@@ -21,7 +21,9 @@ use crate::decoder::{open_decoder, AudioDecoder, DecodeOutcome};
 use crate::ring::{
     create_realtime_channel, RealtimeConsumer, RealtimeSharedState, DEFAULT_RING_SAMPLES,
 };
-use crate::sink::{open_platform_stream_with_backend, AudioBackendKind, RealtimeOutputStream};
+use crate::sink::{
+    open_platform_stream_with_backend, AudioBackendKind, RealtimeOutputStream, DEFAULT_BACKEND,
+};
 
 /// Remaining-duration threshold triggering Gapless next-track pre-open (< 3s, doc/04 §2.3).
 pub const GAPLESS_PRELOAD_THRESHOLD_MS: u64 = 3_000;
@@ -99,12 +101,13 @@ pub struct AudioEngine {
 }
 
 impl AudioEngine {
-    /// Spawns a live platform audio engine using the default backend (`AAudio` on Android, `cpal` on desktop).
+    /// Spawns a live platform audio engine using the default backend (`AAudio` on Android,
+    /// `OHAudio` on HarmonyOS, `cpal` on desktop).
     pub fn spawn_platform<F>(on_event: F) -> Self
     where
         F: Fn(AudioEngineEvent) + Send + 'static,
     {
-        Self::spawn_platform_with_backend(AudioBackendKind::AAudio, on_event)
+        Self::spawn_platform_with_backend(DEFAULT_BACKEND, on_event)
     }
 
     /// Spawns a live platform audio engine with the requested output backend (`AAudio` or `OpenSL ES` on Android).

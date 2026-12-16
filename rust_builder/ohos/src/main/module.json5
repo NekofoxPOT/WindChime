@@ -1,0 +1,10 @@
+{
+  "module": {
+    "name": "rust_lib_windchime",
+    "type": "har",
+    "deviceTypes": [
+      "default",
+      "tablet"
+    ]
+  }
+}
