@@ -7,6 +7,7 @@ import MethodCall from '@ohos/flutter_ohos/src/main/ets/plugin/common/MethodCall
 import picker from '@ohos.file.picker';
 import { fileIo as fs, fileUri } from '@kit.CoreFileKit';
 import promptAction from '@ohos.promptAction';
+import { audio } from '@kit.AudioKit';
 
 const PLATFORM_CHANNEL = 'com.nekofox.windchime/platform';
 
@@ -216,15 +217,75 @@ export default class EntryAbility extends FlutterAbility {
     }
   }
 
-  private getSystemVolume(result: MethodResult): void {
-    result.success({ min: 0, current: 12, max: 15, stepUnit: 1 });
+  private async readVolume(type: audio.AudioVolumeType): Promise<number[]> {
+    const manager = audio.getAudioManager().getVolumeManager();
+    const group = await manager.getVolumeGroupManager(audio.DEFAULT_VOLUME_GROUP_ID);
+    const current = await group.getVolume(type);
+    const max = await group.getMaxVolume(type);
+    const min = await group.getMinVolume(type);
+    return [min, current, max];
   }
 
-  private setSystemVolume(call: MethodCall, result: MethodResult): void {
-    result.success({ min: 0, current: 12, max: 15, stepUnit: 1 });
+  private async getSystemVolume(result: MethodResult): Promise<void> {
+    try {
+      const values = await this.readVolume(audio.AudioVolumeType.MEDIA);
+      result.success({ min: values[0], current: values[1], max: values[2], stepUnit: 1 });
+    } catch (error) {
+      result.error('VOLUME_FAILED', `${error}`, null);
+    }
   }
 
-  private setHardwareVolumeObservation(call: MethodCall, result: MethodResult): void {
-    result.success({ min: 0, current: 12, max: 15, stepUnit: 1 });
+  private async setSystemVolume(call: MethodCall, result: MethodResult): Promise<void> {
+    try {
+      const rawLevel = `${call.argument('level')}`;
+      const level = Number(rawLevel);
+      const manager = audio.getAudioManager().getVolumeManager();
+      const group = await manager.getVolumeGroupManager(audio.DEFAULT_VOLUME_GROUP_ID);
+      if (!Number.isNaN(level)) {
+        await audio.getAudioManager().setVolume(
+          audio.AudioVolumeType.MEDIA,
+          Math.round(level)
+        );
+      }
+      const values = await this.readVolume(audio.AudioVolumeType.MEDIA);
+      result.success({ min: values[0], current: values[1], max: values[2], stepUnit: 1 });
+    } catch (error) {
+      result.error('VOLUME_FAILED', `${error}`, null);
+    }
+  }
+
+  private volumeListener: ((event: audio.VolumeEvent) => void) | null = null;
+
+  private async setHardwareVolumeObservation(call: MethodCall, result: MethodResult): Promise<void> {
+    try {
+      const rawEnabled = `${call.argument('enabled')}`;
+      const enabled = rawEnabled === 'true';
+      const manager = audio.getAudioManager().getVolumeManager();
+      if (enabled) {
+        if (this.volumeListener === null) {
+          this.volumeListener = (event: audio.VolumeEvent) => {
+            if (event.volumeType !== audio.AudioVolumeType.MEDIA) {
+              return;
+            }
+            this.readVolume(audio.AudioVolumeType.MEDIA).then((values) => {
+              this.platformChannel?.invokeMethod('onHardwareVolumeChanged', {
+                min: values[0],
+                current: values[1],
+                max: values[2],
+                stepUnit: 1
+              });
+            }).catch(() => {});
+          };
+          manager.on('volumeChange', this.volumeListener);
+        }
+      } else if (this.volumeListener !== null) {
+        manager.off('volumeChange', this.volumeListener);
+        this.volumeListener = null;
+      }
+      const values = await this.readVolume(audio.AudioVolumeType.MEDIA);
+      result.success({ min: values[0], current: values[1], max: values[2], stepUnit: 1 });
+    } catch (error) {
+      result.error('VOLUME_FAILED', `${error}`, null);
+    }
   }
 }
