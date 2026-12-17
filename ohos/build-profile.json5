@@ -1,28 +1,13 @@
 {
   "app": {
-    "signingConfigs": [
-      {
-        "name": "default",
-        "type": "OpenHarmony",
-        "material": {
-          "storePassword": "windchime_ohos_debug_signing_pass_2026",
-          "certpath": "D:/Project/WindChime/ohos/signing/OpenHarmonyApplication.pem",
-          "keyAlias": "openharmony application release",
-          "keyPassword": "windchime_ohos_debug_signing_pass_2026",
-          "profile": "C:/HarmonyOS/sdk/default/openharmony/toolchains/lib/OpenHarmonyProfileDebug.pem",
-          "signAlg": "SHA256withECDSA",
-          "storeFile": "D:/Project/WindChime/ohos/signing/windchime.p12"
-        }
-      }
-    ],
+    "signingConfigs": [],
     "products": [
       {
         "name": "default",
         "signingConfig": "default",
-        "compileSdkVersion": "26.0.1",
-        "compatibleSdkVersion": "5.0.5(17)",
+        "compatibleSdkVersion": "6.1.1(24)",
         "targetSdkVersion": "26.0.1",
-        "runtimeOS": "OpenHarmony",
+        "runtimeOS": "HarmonyOS",
       }
     ],
     "buildModeSet": [
