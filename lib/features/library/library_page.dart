@@ -150,13 +150,13 @@ class _WindChimeLibraryPageState extends ConsumerState<WindChimeLibraryPage> {
     }
   }
 
-  Future<void> _importSongs(String target) async {
+  Future<void> _importExternalSongs() async {
     ref.read(shellNavigationProvider.notifier).closeModal();
     final l10n = ref.read(windChimeL10nProvider);
     HapticFeedback.lightImpact();
     try {
       final count = await WindChimePlatformBridge.instance.importSongs(
-        target: target,
+        target: 'external',
       );
       if (count > 0) {
         await rust_lib.startScan(fullRescan: false);
@@ -169,7 +169,8 @@ class _WindChimeLibraryPageState extends ConsumerState<WindChimeLibraryPage> {
     }
   }
 
-  Future<void> _triggerQuickScan() async {    ref.read(shellNavigationProvider.notifier).closeModal();
+  Future<void> _triggerQuickScan() async {
+    ref.read(shellNavigationProvider.notifier).closeModal();
     final sync = ref.read(librarySyncProvider);
     if (sync.scanning) return;
     final l10n = ref.read(windChimeL10nProvider);
@@ -593,9 +594,9 @@ class _WindChimeLibraryPageState extends ConsumerState<WindChimeLibraryPage> {
                                     _buildDetailMenuOption(
                                       glass: glass,
                                       materialIcon: Icons.add_rounded,
-                                      label: l10n.importSongs,
+                                      label: l10n.importExternalSongs,
                                       onTap: () =>
-                                          unawaited(_importSongs('download')),
+                                          unawaited(_importExternalSongs()),
                                     ),
                                   ],
                                 ),

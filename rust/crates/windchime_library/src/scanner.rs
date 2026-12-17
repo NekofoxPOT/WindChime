@@ -427,6 +427,114 @@ fn cancelled_report(started: Instant) -> ScanReport {
     }
 }
 
+/// Imports externally picked files **by reference** (no copy) and indexes them as
+/// `source_type = 'external'` tracks. Used by HarmonyOS `AudioViewPicker` imports.
+pub fn import_external_files(
+    conn: &mut Connection,
+    cover_cache_dir: &Path,
+    paths: &[String],
+) -> Result<u32, LibraryError> {
+    let now_ms = std::time::SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or(0);
+    let mut inserted_covers = load_existing_cover_hashes(conn)?;
+    let tx = conn.transaction()?;
+    let mut added: u32 = 0;
+
+    for raw in paths {
+        let abs = PathBuf::from(raw);
+        let meta = match std::fs::metadata(&abs) {
+            Ok(m) => m,
+            Err(_) => continue,
+        };
+        let file_size = meta.len() as i64;
+        let mtime_ms = meta
+            .modified()
+            .ok()
+            .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+            .map(|d| d.as_millis() as i64)
+            .unwrap_or(0);
+        let extracted = match extract_audio_metadata(&abs) {
+            Ok(e) => e,
+            Err(_) => continue,
+        };
+
+        let (cover_hash, processed_cover) = if let Some(raw_cover) = &extracted.cover_bytes {
+            let hash = hash_cover_bytes(raw_cover);
+            if inserted_covers.contains(&hash) {
+                (Some(hash), None)
+            } else if let Ok(processed) = process_and_cache_cover(raw_cover, cover_cache_dir) {
+                (Some(processed.cover_hash.clone()), Some(processed))
+            } else {
+                (None, None)
+            }
+        } else {
+            (None, None)
+        };
+
+        if let Some(processed) = processed_cover {
+            if inserted_covers.insert(processed.cover_hash.clone()) {
+                let record = CoverRecord {
+                    cover_hash: processed.cover_hash,
+                    thumb_path: normalize_file_path(&processed.thumb_path.to_string_lossy()),
+                    medium_path: normalize_file_path(&processed.medium_path.to_string_lossy()),
+                    avg_light: processed.palette.avg_luma,
+                    is_light: processed.palette.is_light,
+                    primary_color_argb: processed.palette.primary_color.to_argb_u32(0xFF),
+                    dominant_colors_argb: [
+                        processed.palette.dominant_colors[0].to_argb_u32(0xFF),
+                        processed.palette.dominant_colors[1].to_argb_u32(0xFF),
+                        processed.palette.dominant_colors[2].to_argb_u32(0xFF),
+                    ],
+                };
+                upsert_cover(&tx, &record)?;
+            }
+        }
+
+        let parent_dir = abs
+            .parent()
+            .map(|p| normalize_dir_path(&p.to_string_lossy()))
+            .unwrap_or_default();
+        let input = UpsertTrackInput {
+            path: normalize_file_path(raw),
+            source_type: "external".to_string(),
+            root_dir: parent_dir.clone(),
+            parent_dir,
+            file_name: extracted.file_name,
+            file_size,
+            mtime_ms,
+            inode: None,
+            content_fingerprint: extracted.fingerprint.to_hex(),
+            format: extracted.format,
+            codec: extracted.codec,
+            channels: extracted.channels,
+            sample_rate_hz: extracted.sample_rate_hz,
+            bit_depth: extracted.bit_depth,
+            bitrate_bps: extracted.bitrate_bps,
+            duration_ms: extracted.duration_ms,
+            title: extracted.title,
+            artist_display: extracted.artist_display,
+            explicit_artists: extracted.artists,
+            album_name: extracted.album_name,
+            album_artist: extracted.album_artist,
+            genre: extracted.genre,
+            track_number: extracted.track_number,
+            disc_number: extracted.disc_number,
+            year: extracted.year,
+            cover_hash,
+            has_embedded_lyrics: extracted.has_embedded_lyrics,
+            last_seen_gen: 0,
+            added_at_ms: now_ms,
+        };
+        upsert_track(&tx, &input)?;
+        added += 1;
+    }
+
+    tx.commit()?;
+    Ok(added)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

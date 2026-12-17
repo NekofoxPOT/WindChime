@@ -92,7 +92,13 @@ class _WindChimePlayerPageState extends ConsumerState<WindChimePlayerPage> {
       while (_queuedVolumeWrite != null) {
         final target = _queuedVolumeWrite!;
         _queuedVolumeWrite = null;
-        await WindChimePlatformBridge.instance.setSystemVolume(target);
+        if (WindChimePlatformBridge.instance.isOhosHost) {
+          final span = _hwVolume.span;
+          final ratio = span <= 0 ? 1.0 : (target - _hwVolume.min) / span;
+          await rust_pb.setVolume(volume: ratio.clamp(0.0, 1.0));
+        } else {
+          await WindChimePlatformBridge.instance.setSystemVolume(target);
+        }
       }
     } finally {
       _volumeWriteInFlight = false;

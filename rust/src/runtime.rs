@@ -619,6 +619,17 @@ impl EngineRuntime {
         Ok((handle.path.clone(), handle.cover_cache_dir.clone()))
     }
 
+    pub(crate) fn import_external_files(&self, paths: Vec<String>) -> Result<u32, ApiError> {
+        if paths.is_empty() {
+            return Ok(0);
+        }
+        let (_, cover_cache_dir) = self.db_paths()?;
+        self.with_db_mut(|conn| {
+            library::import_external_files(conn, &cover_cache_dir, &paths)
+                .map_err(|e| ApiError::storage(e.to_string()))
+        })
+    }
+
     pub(crate) fn start_background_scan(&self, full_rescan: bool) -> Result<u64, ApiError> {
         let (db_path, cover_cache_dir) = self.db_paths()?;
         let job_id = self.next_scan_job_id();

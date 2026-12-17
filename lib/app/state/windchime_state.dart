@@ -1283,30 +1283,57 @@ class WindChimeEngineController {
   /// library through the system audio picker instead of a folder picker.
   Future<void> _ensureOhosLibraryRoots(String supportDir) async {
     if (Platform.operatingSystem != 'ohos') return;
-    final internalDir = Directory('$supportDir/download');
-    final externalDir = Directory('$supportDir/external');
-    await internalDir.create(recursive: true);
-    await externalDir.create(recursive: true);
+
+    final rawDownload =
+        await WindChimePlatformBridge.instance.ensureDownloadDir();
+    final resolved = rawDownload != null && !rawDownload.startsWith('ERR:')
+        ? rawDownload
+        : null;
+    try {
+      await File(
+        '$supportDir/ohos-download.txt',
+      ).writeAsString(rawDownload ?? 'null', flush: true);
+    } catch (_) {
+      // Debug aid only.
+    }
+
+    final sandboxDownload = Directory('$supportDir/download');
+    final sandboxExternal = Directory('$supportDir/external');
+    await sandboxDownload.create(recursive: true);
+    await sandboxExternal.create(recursive: true);
+    final downloadPath = resolved ?? sandboxDownload.path;
 
     final roots = await rust_lib.listLibraryRoots();
-    final paths = roots.map((root) => root.path).toSet();
-    if (!paths.contains(internalDir.path)) {
+    for (final root in roots) {
+      if (root.path == sandboxDownload.path &&
+          downloadPath != sandboxDownload.path) {
+        try {
+          await rust_lib.removeLibraryRoot(rootId: root.id);
+        } catch (_) {
+          // Ignore stale sandbox root.
+        }
+      }
+    }
+
+    final refreshed = await rust_lib.listLibraryRoots();
+    final paths = refreshed.map((root) => root.path).toSet();
+    if (!paths.contains(downloadPath)) {
       await rust_lib.addLibraryRoot(
-        path: internalDir.path,
+        path: downloadPath,
         displayName: '内部存储',
-        kind: LibraryRootKindDto.userFolder,
+        kind: LibraryRootKindDto.legacyDownloadDir,
       );
     }
-    if (!paths.contains(externalDir.path)) {
+    if (!paths.contains(sandboxExternal.path)) {
       await rust_lib.addLibraryRoot(
-        path: externalDir.path,
+        path: sandboxExternal.path,
         displayName: '外部歌曲',
         kind: LibraryRootKindDto.importedSandbox,
       );
     }
+
     await rust_lib.startScan(fullRescan: false);
   }
-
   /// Debug-only HarmonyOS smoke harness (`--dart-define=OHOS_SMOKE=true`).
   ///
   /// Copies the bundled sine WAV into the internal `download` folder, scans it,

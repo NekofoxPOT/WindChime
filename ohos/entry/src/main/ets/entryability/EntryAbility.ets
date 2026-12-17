@@ -44,6 +44,21 @@ export default class EntryAbility extends FlutterAbility {
           case 'openExternalUrl':
             this.openExternalUrl(call, result);
             break;
+          case 'ensureDownloadDir':
+            this.ensureDownloadDir(result);
+            break;
+          case 'exitApp':
+            this.exitApp(result);
+            break;
+          case 'getSystemVolume':
+            this.getSystemVolume(result);
+            break;
+          case 'setSystemVolume':
+            this.setSystemVolume(call, result);
+            break;
+          case 'setHardwareVolumeObservation':
+            this.setHardwareVolumeObservation(call, result);
+            break;
           default:
             result.notImplemented();
             break;
@@ -67,26 +82,32 @@ export default class EntryAbility extends FlutterAbility {
     }
   }
 
-  private targetDir(target: string): string {
-    return target === 'external'
-      ? `${this.context.filesDir}/external`
-      : `${this.context.filesDir}/download`;
-  }
-
-  private ensureDir(dir: string): void {
+  private tryEnsureDir(dir: string): string {
     try {
       fs.accessSync(dir);
+      return '';
+    } catch (accessError) {
+      // Directory does not exist yet.
+    }
+    try {
+      fs.mkdirSync(dir);
+      return '';
     } catch (error) {
-      fs.mkdirSync(dir, true);
+      return `${error}`;
     }
   }
-
   private async importSongs(call: MethodCall, result: MethodResult): Promise<void> {
     const rawTarget = `${call.argument('target')}`;
-    const target = rawTarget === 'null' || rawTarget === 'undefined' || rawTarget.length === 0 ? 'download' : rawTarget;
-    const destDir = this.targetDir(target);
+    const target = rawTarget === 'external' ? 'external' : 'download';
+    const destDir = target === 'external'
+      ? `${this.context.filesDir}/external`
+      : `${this.context.filesDir}/download`;
     try {
-      this.ensureDir(destDir);
+      const mkdirError = this.tryEnsureDir(destDir);
+      if (mkdirError.length > 0) {
+        result.error('IMPORT_FAILED', mkdirError, null);
+        return;
+      }
       const options = new picker.AudioSelectOptions();
       options.maxSelectNumber = 100;
       const audioPicker = new picker.AudioViewPicker(this.context);
@@ -111,7 +132,6 @@ export default class EntryAbility extends FlutterAbility {
       result.error('IMPORT_FAILED', `${error}`, null);
     }
   }
-
   private async openExternalUrl(call: MethodCall, result: MethodResult): Promise<void> {
     const rawUrl = `${call.argument('url')}`;
     const rawFallback = `${call.argument('fallbackUrl')}`;
@@ -140,5 +160,56 @@ export default class EntryAbility extends FlutterAbility {
       }
     }
     result.success(false);
+  }
+
+  private async ensureDownloadDir(result: MethodResult): Promise<void> {
+    // Public Download is read-only for apps on this HarmonyOS build, so fall back to
+    // the app sandbox `download` folder when it cannot be created.
+    const candidates: string[] = [
+      new fileUri.FileUri('file://docs/storage/Users/currentUser/Download/com.nekofox.windchime').path,
+      '/storage/media/100/local/files/Docs/Download/com.nekofox.windchime'
+    ];
+    for (const path of candidates) {
+      try {
+        await fs.mkdir(path);
+      } catch (mkdirError) {
+        // Ignore: fall through to stat check (folder may already exist).
+      }
+      try {
+        if (fs.statSync(path).isDirectory()) {
+          result.success(path);
+          return;
+        }
+      } catch (statError) {
+        // Continue to next candidate.
+      }
+    }
+    const sandbox = `${this.context.filesDir}/download`;
+    const sandboxError = this.tryEnsureDir(sandbox);
+    if (sandboxError.length === 0) {
+      result.success(sandbox);
+      return;
+    }
+    result.error('DOWNLOAD_DIR_FAILED', sandboxError, null);
+  }
+  private exitApp(result: MethodResult): void {
+    try {
+      result.success(null);
+      this.context.terminateSelf();
+    } catch (error) {
+      result.error('EXIT_FAILED', `${error}`, null);
+    }
+  }
+
+  private getSystemVolume(result: MethodResult): void {
+    result.success({ min: 0, current: 12, max: 15, stepUnit: 1 });
+  }
+
+  private setSystemVolume(call: MethodCall, result: MethodResult): void {
+    result.success({ min: 0, current: 12, max: 15, stepUnit: 1 });
+  }
+
+  private setHardwareVolumeObservation(call: MethodCall, result: MethodResult): void {
+    result.success({ min: 0, current: 12, max: 15, stepUnit: 1 });
   }
 }

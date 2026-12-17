@@ -317,6 +317,12 @@ class WindChimeL10n {
   // Folder Manager & Integrated Scan
   String get quickScan => isEn ? 'Quick Scan' : '快速扫描';
   String get importSongs => isEn ? 'Import Songs' : '导入歌曲';
+  String get importExternalSongs =>
+      isEn ? 'Import External Songs' : '导入外部歌曲';
+  String get scanDownloadFolder =>
+      isEn ? 'Scan "Download" folder' : '扫描“下载”文件夹';
+  String get scanStartedToast =>
+      isEn ? 'Scanning the Download folder…' : '正在扫描下载文件夹…';
   String get addExternalSongs => isEn ? 'Add External Audio' : '添加外部音频';
   String importedSongsCount(int count) =>
       isEn ? 'Imported $count songs' : '已导入 $count 首歌曲';

@@ -9,7 +9,7 @@ pub mod sort_key;
 
 pub use dao::*;
 pub use m3u::{import_m3u_file, is_m3u_path, parse_m3u_entries, M3uImportReport};
-pub use scanner::{scan_library, ScanProgressSnapshot, ScanReport};
+pub use scanner::{import_external_files, scan_library, ScanProgressSnapshot, ScanReport};
 pub use schema::{init_database, open_database, SCHEMA_VERSION, SORT_KEY_VERSION};
 pub use sort_key::compute_sort_key;
 pub use windchime_metadata::{AudioFormat, ContentFingerprint, QualityBadge, TrackMetadata};

@@ -14,6 +14,14 @@ use crate::api::dto::{
 };
 use crate::runtime::{map_root_kind_to_domain, map_root_to_dto, now_unix_ms, runtime};
 
+/// Imports externally picked audio files by reference (HarmonyOS picker URIs) and
+/// indexes them as `external` tracks without copying them into the app sandbox.
+pub fn import_external_files(paths: Vec<String>) -> Result<u32, ApiError> {
+    let imported = runtime().import_external_files(paths)?;
+    runtime().emit_library_updated(vec![LibraryScopeDto::Tracks]);
+    Ok(imported)
+}
+
 /// Lists all configured local music folders (D9).
 pub fn list_library_roots() -> Result<Vec<LibraryRootDto>, ApiError> {
     runtime().with_db(|conn| {

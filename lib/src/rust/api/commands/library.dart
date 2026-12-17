@@ -9,6 +9,13 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
 // These functions are ignored because they are not marked as `pub`: `map_badge`, `map_cover_palette`, `map_filter`, `map_folder_listing`, `map_format`, `map_group_summary`, `map_track_detail`, `map_track_summary`
 
+/// Imports externally picked audio files by reference (HarmonyOS picker URIs) and
+/// indexes them as `external` tracks without copying them into the app sandbox.
+Future<int> importExternalFiles({required List<String> paths}) => RustLib
+    .instance
+    .api
+    .crateApiCommandsLibraryImportExternalFiles(paths: paths);
+
 /// Lists all configured local music folders (D9).
 Future<List<LibraryRootDto>> listLibraryRoots() =>
     RustLib.instance.api.crateApiCommandsLibraryListLibraryRoots();

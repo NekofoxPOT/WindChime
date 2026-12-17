@@ -205,7 +205,7 @@ class WindChimePlatformBridge {
   Future<HardwareVolumeSnapshot> setHardwareVolumeObservation(
     bool enabled,
   ) async {
-    if (!isAndroidHost) {
+    if (!isAndroidHost && !isOhosHost) {
       return const HardwareVolumeSnapshot(current: 12, max: 15);
     }
     try {
@@ -225,7 +225,7 @@ class WindChimePlatformBridge {
   }
 
   Future<HardwareVolumeSnapshot> getSystemVolume() async {
-    if (!isAndroidHost) {
+    if (!isAndroidHost && !isOhosHost) {
       return const HardwareVolumeSnapshot(current: 12, max: 15);
     }
     try {
@@ -244,7 +244,7 @@ class WindChimePlatformBridge {
   }
 
   Future<HardwareVolumeSnapshot> setSystemVolume(int level) async {
-    if (!isAndroidHost) {
+    if (!isAndroidHost && !isOhosHost) {
       return HardwareVolumeSnapshot(current: level.clamp(0, 15), max: 15);
     }
     try {
@@ -338,8 +338,20 @@ class WindChimePlatformBridge {
     }
   }
 
-  /// HarmonyOS audio picker import. Copies the selected tracks into the app's
-  /// sandbox `download` (internal library) or `external` (imported sandbox) folder.
+  /// Ensures the public `Download/com.nekofox.windchime` folder exists and returns
+  /// its real filesystem path (LinMusic-style readable internal library root).
+  Future<String?> ensureDownloadDir() async {
+    if (!isOhosHost) return null;
+    try {
+      return await _channel.invokeMethod<String>('ensureDownloadDir');
+    } on MissingPluginException {
+      return null;
+    } on PlatformException catch (e) {
+      return 'ERR:${e.message}';
+    }
+  }
+  /// HarmonyOS audio picker import: copies selected tracks into the app's
+  /// sandbox `download` (internal library) or `external` (external songs) folder.
   Future<int> importSongs({String target = 'download'}) async {
     if (!isOhosHost) return 0;
     try {
@@ -365,7 +377,7 @@ class WindChimePlatformBridge {
 
   /// Cleanly exits the application process (used immediately after Reset App).
   Future<void> exitApp() async {
-    if (!isAndroidHost) return;
+    if (!isAndroidHost && !isOhosHost) return;
     try {
       await _channel.invokeMethod<void>('exitApp');
     } on MissingPluginException {

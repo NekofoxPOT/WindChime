@@ -43,26 +43,61 @@ class _WindChimeOnboardingOverlayState
 
   int _step = 0;
   int _importedCount = 0;
+  List<TrackSummaryDto> _externalTracks = const [];
 
-  Future<void> _importSongsInto(String target, WindChimeL10n l10n) async {
-    HapticFeedback.selectionClick();
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_loadExternalTracks());
+  }
+
+  Future<void> _loadExternalTracks() async {
     try {
-      final count = await WindChimePlatformBridge.instance.importSongs(
-        target: target,
+      final page = await rust_lib.queryTracks(
+        filter: const TrackFilterDto.external_(),
+        page: const PageRequestDto(offset: 0, limit: 50),
       );
       if (!mounted) return;
-      if (count > 0) {
-        await rust_lib.startScan(fullRescan: false);
-        setState(() => _importedCount += count);
-        ref.read(toastProvider.notifier).show(l10n.importedSongsCount(count));
-      } else {
-        ref.read(toastProvider.notifier).show(l10n.noSongsImported);
-      }
+      setState(() => _externalTracks = page.items);
+    } catch (_) {
+      // Safe no-op in headless tests.
+    }
+  }
+
+  Future<void> _scanDownload(WindChimeL10n l10n) async {
+    HapticFeedback.selectionClick();
+    try {
+      await rust_lib.startScan(fullRescan: false);
+      if (!mounted) return;
+      ref.read(toastProvider.notifier).show(l10n.scanStartedToast);
     } catch (e) {
       if (!mounted) return;
       ref.read(toastProvider.notifier).show(l10n.importFailed('$e'));
     }
   }
+
+  Future<void> _importExternalSongs(WindChimeL10n l10n) async {
+    HapticFeedback.selectionClick();
+    try {
+      final count = await WindChimePlatformBridge.instance.importSongs(
+        target: 'external',
+      );
+      if (!mounted) return;
+      if (count <= 0) {
+        ref.read(toastProvider.notifier).show(l10n.noSongsImported);
+        return;
+      }
+      await rust_lib.startScan(fullRescan: false);
+      if (!mounted) return;
+      setState(() => _importedCount += count);
+      ref.read(toastProvider.notifier).show(l10n.importedSongsCount(count));
+      await _loadExternalTracks();
+    } catch (e) {
+      if (!mounted) return;
+      ref.read(toastProvider.notifier).show(l10n.importFailed('$e'));
+    }
+  }
+
   Future<void> _finishAndMaybeScan() async {
     HapticFeedback.lightImpact();
     await ref.read(uiPrefsProvider.notifier).markOnboardingDone();
@@ -433,15 +468,14 @@ class _WindChimeOnboardingOverlayState
                         height: 48,
                         borderRadius: BorderRadius.circular(20),
                         isActive: true,
-                        onTap: () =>
-                            unawaited(_importSongsInto('download', l10n)),
+                        onTap: () => unawaited(_scanDownload(l10n)),
                         builder: (_, fg, _) => Row(
                           mainAxisAlignment: MainAxisAlignment.center,
                           children: [
-                            Icon(Icons.add_rounded, size: 19, color: fg),
+                            Icon(Icons.folder_open_rounded, size: 19, color: fg),
                             const SizedBox(width: 8),
                             Text(
-                              l10n.importSongs,
+                              l10n.scanDownloadFolder,
                               style: TextStyle(
                                 fontSize: 14,
                                 fontWeight: FontWeight.w700,
@@ -457,8 +491,7 @@ class _WindChimeOnboardingOverlayState
                         width: double.infinity,
                         height: 44,
                         borderRadius: BorderRadius.circular(18),
-                        onTap: () =>
-                            unawaited(_importSongsInto('external', l10n)),
+                        onTap: () => unawaited(_importExternalSongs(l10n)),
                         builder: (_, fg, _) => Row(
                           mainAxisAlignment: MainAxisAlignment.center,
                           children: [
@@ -469,7 +502,7 @@ class _WindChimeOnboardingOverlayState
                             ),
                             const SizedBox(width: 8),
                             Text(
-                              l10n.addExternalSongs,
+                              l10n.importExternalSongs,
                               style: TextStyle(
                                 fontSize: 13,
                                 fontWeight: FontWeight.w600,
@@ -491,7 +524,61 @@ class _WindChimeOnboardingOverlayState
                           color: glass.foregroundMutedColor,
                         ),
                       ),
-                    ],
+                      if (_externalTracks.isNotEmpty) ...[
+                  const SizedBox(height: 18),
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: Text(
+                      l10n.importExternalSongs,
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w700,
+                        color: glass.foregroundColor,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  for (final track in _externalTracks.take(6))
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 6),
+                      child: WindChimeGlassContainer(
+                        borderRadius: BorderRadius.circular(16),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 14,
+                          vertical: 10,
+                        ),
+                        child: Row(
+                          children: [
+                            Expanded(
+                              child: Text(
+                                track.title,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w600,
+                                  color: glass.foregroundStrongColor,
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 10),
+                            Flexible(
+                              child: Text(
+                                track.artistDisplay,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 11.5,
+                                  color: glass.foregroundMutedColor,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                ],
+              ],
                   ),
                 ),
               ],
