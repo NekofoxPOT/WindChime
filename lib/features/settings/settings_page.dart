@@ -165,14 +165,12 @@ class _WindChimeSettingsPageState extends ConsumerState<WindChimeSettingsPage> {
     final l10n = ref.read(windChimeL10nProvider);
     HapticFeedback.selectionClick();
     try {
-      final count = await WindChimePlatformBridge.instance.importSongs(
-        target: 'external',
-      );
-      if (count <= 0) {
+      final paths = await WindChimePlatformBridge.instance.pickExternalSongs();
+      if (paths.isEmpty) {
         ref.read(toastProvider.notifier).show(l10n.noSongsImported);
         return;
       }
-      await _startScan(fullRescan: false);
+      final count = await rust_lib.importExternalFiles(paths: paths);
       await _refreshFoldersData();
       ref.read(toastProvider.notifier).show(l10n.importedSongsCount(count));
     } catch (e) {

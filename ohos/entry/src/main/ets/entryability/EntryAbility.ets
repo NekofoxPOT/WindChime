@@ -97,37 +97,20 @@ export default class EntryAbility extends FlutterAbility {
     }
   }
   private async importSongs(call: MethodCall, result: MethodResult): Promise<void> {
-    const rawTarget = `${call.argument('target')}`;
-    const target = rawTarget === 'external' ? 'external' : 'download';
-    const destDir = target === 'external'
-      ? `${this.context.filesDir}/external`
-      : `${this.context.filesDir}/download`;
     try {
-      const mkdirError = this.tryEnsureDir(destDir);
-      if (mkdirError.length > 0) {
-        result.error('IMPORT_FAILED', mkdirError, null);
-        return;
-      }
       const options = new picker.AudioSelectOptions();
       options.maxSelectNumber = 100;
       const audioPicker = new picker.AudioViewPicker(this.context);
       const uris = await audioPicker.select(options);
-      let success = 0;
+      const paths: string[] = [];
       for (const uri of uris) {
         try {
-          const srcPath = new fileUri.FileUri(uri).path;
-          const slash = srcPath.lastIndexOf('/');
-          const name = slash >= 0 ? srcPath.substring(slash + 1) : srcPath;
-          if (name.length === 0) {
-            continue;
-          }
-          await fs.copyFile(srcPath, `${destDir}/${name}`);
-          success++;
+          paths.push(new fileUri.FileUri(uri).path);
         } catch (error) {
-          console.error(`[WindChime] import failed: ${error}`);
+          console.error(`[WindChime] resolve uri failed: ${error}`);
         }
       }
-      result.success(success);
+      result.success(paths);
     } catch (error) {
       result.error('IMPORT_FAILED', `${error}`, null);
     }
@@ -162,28 +145,60 @@ export default class EntryAbility extends FlutterAbility {
     result.success(false);
   }
 
+  private downloadPickerTried = false;
+
   private async ensureDownloadDir(result: MethodResult): Promise<void> {
-    // Public Download is read-only for apps on this HarmonyOS build, so fall back to
-    // the app sandbox `download` folder when it cannot be created.
     const candidates: string[] = [
-      new fileUri.FileUri('file://docs/storage/Users/currentUser/Download/com.nekofox.windchime').path,
-      '/storage/media/100/local/files/Docs/Download/com.nekofox.windchime'
+      '/storage/media/100/local/files/Docs/Download/com.nekofox.windchime',
+      new fileUri.FileUri('file://docs/storage/Users/currentUser/Download/com.nekofox.windchime').path
     ];
-    for (const path of candidates) {
-      try {
-        await fs.mkdir(path);
-      } catch (mkdirError) {
-        // Ignore: fall through to stat check (folder may already exist).
-      }
-      try {
-        if (fs.statSync(path).isDirectory()) {
-          result.success(path);
-          return;
+
+    const tryResolve = (): string => {
+      for (const path of candidates) {
+        try {
+          if (fs.statSync(path).isDirectory()) {
+            return path;
+          }
+        } catch (statError) {
+          // Try to create below.
         }
-      } catch (statError) {
-        // Continue to next candidate.
+        try {
+          fs.mkdirSync(path);
+          if (fs.statSync(path).isDirectory()) {
+            return path;
+          }
+        } catch (mkdirError) {
+          // Continue to next candidate.
+        }
+      }
+      return '';
+    };
+
+    const existing = tryResolve();
+    if (existing.length > 0) {
+      result.success(existing);
+      return;
+    }
+
+    // LinMusic mechanism: `DocumentViewPicker.save({ pickerMode: DOWNLOAD })` lets the
+    // system create/grant access to the public Download folder once per install.
+    if (!this.downloadPickerTried) {
+      this.downloadPickerTried = true;
+      try {
+        const saveOptions = new picker.DocumentSaveOptions();
+        saveOptions.pickerMode = picker.DocumentPickerMode.DOWNLOAD;
+        const docPicker = new picker.DocumentViewPicker(this.context);
+        await docPicker.save(saveOptions);
+      } catch (pickerError) {
+        console.error(`[WindChime] download picker failed: ${pickerError}`);
+      }
+      const granted = tryResolve();
+      if (granted.length > 0) {
+        result.success(granted);
+        return;
       }
     }
+
     const sandbox = `${this.context.filesDir}/download`;
     const sandboxError = this.tryEnsureDir(sandbox);
     if (sandboxError.length === 0) {

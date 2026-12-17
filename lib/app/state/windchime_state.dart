@@ -1289,18 +1289,10 @@ class WindChimeEngineController {
     final resolved = rawDownload != null && !rawDownload.startsWith('ERR:')
         ? rawDownload
         : null;
-    try {
-      await File(
-        '$supportDir/ohos-download.txt',
-      ).writeAsString(rawDownload ?? 'null', flush: true);
-    } catch (_) {
-      // Debug aid only.
-    }
+
 
     final sandboxDownload = Directory('$supportDir/download');
-    final sandboxExternal = Directory('$supportDir/external');
     await sandboxDownload.create(recursive: true);
-    await sandboxExternal.create(recursive: true);
     final downloadPath = resolved ?? sandboxDownload.path;
 
     final roots = await rust_lib.listLibraryRoots();
@@ -1320,15 +1312,8 @@ class WindChimeEngineController {
     if (!paths.contains(downloadPath)) {
       await rust_lib.addLibraryRoot(
         path: downloadPath,
-        displayName: '内部存储',
+        displayName: 'Download',
         kind: LibraryRootKindDto.legacyDownloadDir,
-      );
-    }
-    if (!paths.contains(sandboxExternal.path)) {
-      await rust_lib.addLibraryRoot(
-        path: sandboxExternal.path,
-        displayName: '外部歌曲',
-        kind: LibraryRootKindDto.importedSandbox,
       );
     }
 

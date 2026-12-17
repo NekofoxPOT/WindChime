@@ -79,15 +79,13 @@ class _WindChimeOnboardingOverlayState
   Future<void> _importExternalSongs(WindChimeL10n l10n) async {
     HapticFeedback.selectionClick();
     try {
-      final count = await WindChimePlatformBridge.instance.importSongs(
-        target: 'external',
-      );
+      final paths = await WindChimePlatformBridge.instance.pickExternalSongs();
       if (!mounted) return;
-      if (count <= 0) {
+      if (paths.isEmpty) {
         ref.read(toastProvider.notifier).show(l10n.noSongsImported);
         return;
       }
-      await rust_lib.startScan(fullRescan: false);
+      final count = await rust_lib.importExternalFiles(paths: paths);
       if (!mounted) return;
       setState(() => _importedCount += count);
       ref.read(toastProvider.notifier).show(l10n.importedSongsCount(count));

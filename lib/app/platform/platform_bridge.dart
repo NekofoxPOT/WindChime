@@ -350,18 +350,15 @@ class WindChimePlatformBridge {
       return 'ERR:${e.message}';
     }
   }
-  /// HarmonyOS audio picker import: copies selected tracks into the app's
-  /// sandbox `download` (internal library) or `external` (external songs) folder.
-  Future<int> importSongs({String target = 'download'}) async {
-    if (!isOhosHost) return 0;
+  /// HarmonyOS audio picker: returns resolved file paths **by reference** (no copy).
+  Future<List<String>> pickExternalSongs() async {
+    if (!isOhosHost) return const [];
     try {
-      final count = await _channel.invokeMethod<int>(
-        'importSongs',
-        {'target': target},
-      );
-      return count ?? 0;
+      final raw = await _channel.invokeListMethod<dynamic>('importSongs');
+      if (raw == null) return const [];
+      return raw.whereType<String>().toList(growable: false);
     } on MissingPluginException {
-      return 0;
+      return const [];
     }
   }
 
