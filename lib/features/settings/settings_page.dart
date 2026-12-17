@@ -141,6 +141,26 @@ class _WindChimeSettingsPageState extends ConsumerState<WindChimeSettingsPage> {
     await _addFolder(picked, name, LibraryRootKindDto.userFolder);
   }
 
+  /// HarmonyOS import entry (no arbitrary folder filtering on HarmonyOS).
+  Future<void> _importSongsOnOhos(String target) async {
+    final l10n = ref.read(windChimeL10nProvider);
+    HapticFeedback.selectionClick();
+    try {
+      final count = await WindChimePlatformBridge.instance.importSongs(
+        target: target,
+      );
+      if (count > 0) {
+        await _refreshFoldersData();
+        unawaited(_startScan(fullRescan: false));
+        ref.read(toastProvider.notifier).show(l10n.importedSongsCount(count));
+      } else {
+        ref.read(toastProvider.notifier).show(l10n.noSongsImported);
+      }
+    } catch (e) {
+      ref.read(toastProvider.notifier).show(l10n.importFailed('$e'));
+    }
+  }
+
   String _formatHex(Color c) {
     return '#${c.toARGB32().toRadixString(16).padLeft(8, '0').substring(2).toUpperCase()}';
   }
@@ -475,8 +495,14 @@ class _WindChimeSettingsPageState extends ConsumerState<WindChimeSettingsPage> {
           _settingsRow(
             glass: glass,
             icon: Icons.folder_copy_outlined,
-            title: l10n.folderManagerTitle,
-            subtitle: l10n.folderManagerSubtitle,
+            title: WindChimePlatformBridge.instance.isOhosHost
+                ? (l10n.isEn ? 'Import Songs' : '导入歌曲')
+                : l10n.folderManagerTitle,
+            subtitle: WindChimePlatformBridge.instance.isOhosHost
+                ? (l10n.isEn
+                      ? 'Import songs with the system picker & scan library'
+                      : '通过系统选择器导入歌曲并扫描曲库')
+                : l10n.folderManagerSubtitle,
             onTap: () {
               unawaited(_refreshFoldersData());
               ref
@@ -1043,7 +1069,13 @@ class _WindChimeSettingsPageState extends ConsumerState<WindChimeSettingsPage> {
     return Column(
       key: const ValueKey<SettingsSubPage>(SettingsSubPage.folderManager),
       children: [
-        _subPageHeader(l10n.folderManagerTitle, glass, l10n),
+        _subPageHeader(
+          WindChimePlatformBridge.instance.isOhosHost
+              ? (l10n.isEn ? 'Import Songs' : '导入歌曲')
+              : l10n.folderManagerTitle,
+          glass,
+          l10n,
+        ),
         const SizedBox(height: 12),
         Expanded(
           child: ListView(
@@ -1188,6 +1220,54 @@ class _WindChimeSettingsPageState extends ConsumerState<WindChimeSettingsPage> {
                 const SizedBox(height: 10),
               ],
 
+              if (WindChimePlatformBridge.instance.isOhosHost) ...[
+                WindChimeTactileButton(
+                  useGlassContainer: true,
+                  width: double.infinity,
+                  height: 44,
+                  borderRadius: BorderRadius.circular(22),
+                  onTap: () => unawaited(_importSongsOnOhos('download')),
+                  builder: (_, fg, _) => Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      Icon(Icons.add_rounded, size: 18, color: fg),
+                      const SizedBox(width: 6),
+                      Text(
+                        l10n.importSongs,
+                        style: TextStyle(
+                          fontSize: 13.5,
+                          fontWeight: FontWeight.w700,
+                          color: fg,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 10),
+                WindChimeTactileButton(
+                  useGlassContainer: true,
+                  width: double.infinity,
+                  height: 44,
+                  borderRadius: BorderRadius.circular(22),
+                  onTap: () => unawaited(_importSongsOnOhos('external')),
+                  builder: (_, fg, _) => Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      Icon(Icons.library_music_outlined, size: 18, color: fg),
+                      const SizedBox(width: 6),
+                      Text(
+                        l10n.addExternalSongs,
+                        style: TextStyle(
+                          fontSize: 13.5,
+                          fontWeight: FontWeight.w600,
+                          color: fg,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 14),
+              ] else ...[
               // Manual Folder Path Input (strictly validated in Rust for existence & readability!)
               WindChimeGlassContainer(
                 height: 46,
@@ -1245,6 +1325,7 @@ class _WindChimeSettingsPageState extends ConsumerState<WindChimeSettingsPage> {
                 ),
               ),
 
+              ],
               const SizedBox(height: 16),
               Text(
                 l10n.configuredFoldersHeader(_roots.length),

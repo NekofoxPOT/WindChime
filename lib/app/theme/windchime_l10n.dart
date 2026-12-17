@@ -290,6 +290,13 @@ class WindChimeL10n {
   String get onboardingChooseLater => isEn ? 'Choose Later' : '稍后选择';
   String get onboardingNextStep => isEn ? 'Next' : '下一步';
   String get onboardingPrevStep => isEn ? 'Back' : '上一步';
+  String get onboardingStepImportTitle =>
+      isEn ? 'Import Songs' : '导入歌曲';
+  String get onboardingStepImportSubtitle => isEn
+      ? 'HarmonyOS does not allow custom folder filtering. Import songs through the system picker, or add them later from the Library page.'
+      : 'HarmonyOS 不支持自定义文件夹筛选，请通过系统选择器导入歌曲，也可以稍后在文件浏览页导入。';
+  String get onboardingImportHint =>
+      isEn ? 'Imported songs are stored in the app sandbox.' : '导入的歌曲会保存到应用沙箱目录。';
   String get onboardingStepAudioThemeTitle =>
       isEn ? 'Audio & Theme Color' : '输出接口与主题色';
   String get onboardingStepAudioThemeSubtitle => isEn
@@ -309,6 +316,13 @@ class WindChimeL10n {
 
   // Folder Manager & Integrated Scan
   String get quickScan => isEn ? 'Quick Scan' : '快速扫描';
+  String get importSongs => isEn ? 'Import Songs' : '导入歌曲';
+  String get addExternalSongs => isEn ? 'Add External Audio' : '添加外部音频';
+  String importedSongsCount(int count) =>
+      isEn ? 'Imported $count songs' : '已导入 $count 首歌曲';
+  String get noSongsImported => isEn ? 'No songs imported' : '未导入歌曲';
+  String importFailed(String error) =>
+      isEn ? 'Import failed: $error' : '导入失败：$error';
   String get fullRescan => isEn ? 'Full Rescan' : '完整扫描';
   String scanningCount(int scanned, int total) =>
       isEn ? 'Scanning $scanned/$total...' : '扫描中 $scanned/$total...';

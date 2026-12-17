@@ -9,7 +9,23 @@ pub mod cpal_sink;
 #[cfg(target_os = "android")]
 pub mod opensles;
 
+use std::sync::Mutex;
+
 use windchime_dsp::AudioSpec;
+
+static LAST_OPEN_ERROR: Mutex<Option<String>> = Mutex::new(None);
+
+/// Records the most recent platform output-stream open failure for diagnostics.
+pub fn record_open_error(message: String) {
+    if let Ok(mut slot) = LAST_OPEN_ERROR.lock() {
+        *slot = Some(message);
+    }
+}
+
+/// Returns the most recent platform output-stream open failure, if any.
+pub fn last_open_error() -> Option<String> {
+    LAST_OPEN_ERROR.lock().ok().and_then(|slot| slot.clone())
+}
 
 use crate::ring::RealtimeConsumer;
 

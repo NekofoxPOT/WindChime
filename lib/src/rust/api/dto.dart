@@ -67,6 +67,7 @@ class AudioDiagnosticsDto {
   final int? sourceSampleRateHz;
   final int? actualOutputSampleRateHz;
   final BigInt xrunCount;
+  final String? lastError;
 
   const AudioDiagnosticsDto({
     required this.activeBackend,
@@ -74,6 +75,7 @@ class AudioDiagnosticsDto {
     this.sourceSampleRateHz,
     this.actualOutputSampleRateHz,
     required this.xrunCount,
+    this.lastError,
   });
 
   @override
@@ -82,7 +84,8 @@ class AudioDiagnosticsDto {
       preferredBackend.hashCode ^
       sourceSampleRateHz.hashCode ^
       actualOutputSampleRateHz.hashCode ^
-      xrunCount.hashCode;
+      xrunCount.hashCode ^
+      lastError.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -93,7 +96,8 @@ class AudioDiagnosticsDto {
           preferredBackend == other.preferredBackend &&
           sourceSampleRateHz == other.sourceSampleRateHz &&
           actualOutputSampleRateHz == other.actualOutputSampleRateHz &&
-          xrunCount == other.xrunCount;
+          xrunCount == other.xrunCount &&
+          lastError == other.lastError;
 }
 
 /// Audio container / codec format.

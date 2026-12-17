@@ -125,7 +125,10 @@ impl AudioEngine {
                     let _ = stream.start();
                     (kind, Some(stream), sr)
                 }
-                Err(_) => (AudioBackendKind::Null, None, 48_000),
+                Err((err, _consumer)) => {
+                    crate::sink::record_open_error(err.to_string());
+                    (AudioBackendKind::Null, None, 48_000)
+                }
             };
         shared.set_output_sample_rate_hz(actual_sr);
         Self::spawn_with_producer(producer, shared, backend_kind, output_stream, on_event)

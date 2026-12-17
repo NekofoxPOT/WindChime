@@ -1917,14 +1917,15 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   AudioDiagnosticsDto dco_decode_audio_diagnostics_dto(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 5)
-      throw Exception('unexpected arr length: expect 5 but see ${arr.length}');
+    if (arr.length != 6)
+      throw Exception('unexpected arr length: expect 6 but see ${arr.length}');
     return AudioDiagnosticsDto(
       activeBackend: dco_decode_audio_backend_kind_dto(arr[0]),
       preferredBackend: dco_decode_audio_backend_preference_dto(arr[1]),
       sourceSampleRateHz: dco_decode_opt_box_autoadd_u_32(arr[2]),
       actualOutputSampleRateHz: dco_decode_opt_box_autoadd_u_32(arr[3]),
       xrunCount: dco_decode_u_64(arr[4]),
+      lastError: dco_decode_opt_String(arr[5]),
     );
   }
 
@@ -2797,12 +2798,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       deserializer,
     );
     var var_xrunCount = sse_decode_u_64(deserializer);
+    var var_lastError = sse_decode_opt_String(deserializer);
     return AudioDiagnosticsDto(
       activeBackend: var_activeBackend,
       preferredBackend: var_preferredBackend,
       sourceSampleRateHz: var_sourceSampleRateHz,
       actualOutputSampleRateHz: var_actualOutputSampleRateHz,
       xrunCount: var_xrunCount,
+      lastError: var_lastError,
     );
   }
 
@@ -3978,6 +3981,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_opt_box_autoadd_u_32(self.sourceSampleRateHz, serializer);
     sse_encode_opt_box_autoadd_u_32(self.actualOutputSampleRateHz, serializer);
     sse_encode_u_64(self.xrunCount, serializer);
+    sse_encode_opt_String(self.lastError, serializer);
   }
 
   @protected

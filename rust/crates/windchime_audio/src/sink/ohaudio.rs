@@ -40,13 +40,15 @@ type OH_AudioRenderer_OnWriteDataCallback = extern "C" fn(
 const OH_AUDIO_STREAM_OK: OH_AudioStream_Result = 0;
 
 // OH_AudioStream_Type
-const OH_AUDIO_STREAM_TYPE_RENDER: i32 = 0;
+const OH_AUDIO_STREAM_TYPE_RENDER: i32 = 1;
 // OH_AudioStream_SampleFormat
 const OH_AUDIO_STREAM_SAMPLE_FORMAT_F32LE: i32 = 4;
 // OH_AudioStream_EncodingType
 const OH_AUDIO_STREAM_ENCODING_TYPE_RAW: i32 = 0;
 // OH_AudioStream_Usage
 const OH_AUDIO_STREAM_USAGE_MEDIA: i32 = 1;
+// OH_AudioChannelLayout
+const OH_AUDIO_CHANNEL_LAYOUT_STEREO: i32 = 3;
 // OH_AudioStream_LatencyMode
 const OH_AUDIO_STREAM_LATENCY_MODE_NORMAL: i32 = 0;
 // OH_AudioData_Callback_Result
@@ -61,6 +63,10 @@ extern "C" {
     fn OH_AudioStreamBuilder_SetSamplingRate(
         builder: *mut OH_AudioStreamBuilder,
         sampling_rate: i32,
+    ) -> OH_AudioStream_Result;
+    fn OH_AudioStreamBuilder_SetChannelLayout(
+        builder: *mut OH_AudioStreamBuilder,
+        channel_layout: i32,
     ) -> OH_AudioStream_Result;
     fn OH_AudioStreamBuilder_SetChannelCount(
         builder: *mut OH_AudioStreamBuilder,
@@ -183,6 +189,7 @@ impl OHOSAudioOutputStream {
         let sample_rate = requested_sample_rate_hz.max(8_000) as i32;
         unsafe {
             OH_AudioStreamBuilder_SetSamplingRate(builder, sample_rate);
+            OH_AudioStreamBuilder_SetChannelLayout(builder, OH_AUDIO_CHANNEL_LAYOUT_STEREO);
             OH_AudioStreamBuilder_SetChannelCount(builder, 2);
             OH_AudioStreamBuilder_SetSampleFormat(
                 builder,

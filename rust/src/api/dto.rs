@@ -381,6 +381,7 @@ pub struct AudioDiagnosticsDto {
     pub source_sample_rate_hz: Option<u32>,
     pub actual_output_sample_rate_hz: Option<u32>,
     pub xrun_count: u64,
+    pub last_error: Option<String>,
 }
 
 /// Result of importing a `.m3u` / `.m3u8` playlist file.

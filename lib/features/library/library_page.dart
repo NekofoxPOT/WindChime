@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge.dart' show Int64List;
 import 'package:material_ui/material_ui.dart';
 import 'package:windchime/app/shell/navigation_state.dart';
+import 'package:windchime/app/platform/platform_bridge.dart';
 import 'package:windchime/app/state/windchime_state.dart';
 import 'package:windchime/app/theme/windchime_glass_theme.dart';
 import 'package:windchime/app/theme/windchime_l10n.dart';
@@ -149,8 +150,26 @@ class _WindChimeLibraryPageState extends ConsumerState<WindChimeLibraryPage> {
     }
   }
 
-  Future<void> _triggerQuickScan() async {
+  Future<void> _importSongs(String target) async {
     ref.read(shellNavigationProvider.notifier).closeModal();
+    final l10n = ref.read(windChimeL10nProvider);
+    HapticFeedback.lightImpact();
+    try {
+      final count = await WindChimePlatformBridge.instance.importSongs(
+        target: target,
+      );
+      if (count > 0) {
+        await rust_lib.startScan(fullRescan: false);
+        ref.read(toastProvider.notifier).show(l10n.importedSongsCount(count));
+      } else {
+        ref.read(toastProvider.notifier).show(l10n.noSongsImported);
+      }
+    } catch (e) {
+      ref.read(toastProvider.notifier).show(l10n.importFailed('$e'));
+    }
+  }
+
+  Future<void> _triggerQuickScan() async {    ref.read(shellNavigationProvider.notifier).closeModal();
     final sync = ref.read(librarySyncProvider);
     if (sync.scanning) return;
     final l10n = ref.read(windChimeL10nProvider);
@@ -233,7 +252,7 @@ class _WindChimeLibraryPageState extends ConsumerState<WindChimeLibraryPage> {
     _syncMenuStagger(isMenuStage1, isMenuStage2);
 
     // Exact `#files_detail` 3-stage morph geometry
-    final double stage1Width = (screenW * 0.68).clamp(220.0, 290.0);
+    final double stage1Width = (screenW * 0.78).clamp(260.0, 330.0);
     final double morphRight = isMenuStage2
         ? sideMargin
         : (isMenuStage1 ? (screenW - stage1Width) * 0.5 : sideMargin);
@@ -571,6 +590,13 @@ class _WindChimeLibraryPageState extends ConsumerState<WindChimeLibraryPage> {
                                       onTap: () =>
                                           unawaited(_triggerQuickScan()),
                                     ),
+                                    _buildDetailMenuOption(
+                                      glass: glass,
+                                      materialIcon: Icons.add_rounded,
+                                      label: l10n.importSongs,
+                                      onTap: () =>
+                                          unawaited(_importSongs('download')),
+                                    ),
                                   ],
                                 ),
                               ),
@@ -839,6 +865,7 @@ class _LibraryTabCardState extends ConsumerState<_LibraryTabCard>
       };
     }
     return switch (tab) {
+      LibraryTabId.externalTracks => const TrackFilterDto.external_(),
       LibraryTabId.favorites => const TrackFilterDto.favorites(),
       LibraryTabId.hiRes => const TrackFilterDto.hiRes(),
       LibraryTabId.dsd => const TrackFilterDto.dsd(),

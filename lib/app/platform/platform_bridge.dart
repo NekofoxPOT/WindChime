@@ -100,6 +100,15 @@ class WindChimePlatformBridge {
     }
   }
 
+  /// True when running inside the HarmonyOS (ohos) Flutter shell.
+  bool get isOhosHost {
+    try {
+      return Platform.operatingSystem == 'ohos';
+    } catch (_) {
+      return false;
+    }
+  }
+
   Stream<MediaHostCommand> get mediaCommands => _mediaCommandController.stream;
 
   Stream<HardwareVolumeSnapshot> get hardwareVolumeChanges =>
@@ -329,6 +338,31 @@ class WindChimePlatformBridge {
     }
   }
 
+  /// HarmonyOS audio picker import. Copies the selected tracks into the app's
+  /// sandbox `download` (internal library) or `external` (imported sandbox) folder.
+  Future<int> importSongs({String target = 'download'}) async {
+    if (!isOhosHost) return 0;
+    try {
+      final count = await _channel.invokeMethod<int>(
+        'importSongs',
+        {'target': target},
+      );
+      return count ?? 0;
+    } on MissingPluginException {
+      return 0;
+    }
+  }
+
+  /// Uses the HarmonyOS native `promptAction.showToast` instead of the Flutter overlay.
+  Future<void> showNativeToast(String message) async {
+    if (!isOhosHost) return;
+    try {
+      await _channel.invokeMethod<void>('showToast', {'message': message});
+    } on MissingPluginException {
+      // Safe no-op
+    }
+  }
+
   /// Cleanly exits the application process (used immediately after Reset App).
   Future<void> exitApp() async {
     if (!isAndroidHost) return;
@@ -341,7 +375,7 @@ class WindChimePlatformBridge {
 
   /// Opens an external URL or Android deep link (e.g. QQ group / GitHub repo) with optional web fallback.
   Future<bool> openExternalUrl(String url, {String? fallbackUrl}) async {
-    if (!isAndroidHost) return false;
+    if (!isAndroidHost && !isOhosHost) return false;
     try {
       final opened = await _channel.invokeMethod<bool>('openExternalUrl', {
         'url': url,

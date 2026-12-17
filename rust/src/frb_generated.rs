@@ -1945,12 +1945,14 @@ impl SseDecode for crate::api::dto::AudioDiagnosticsDto {
         let mut var_sourceSampleRateHz = <Option<u32>>::sse_decode(deserializer);
         let mut var_actualOutputSampleRateHz = <Option<u32>>::sse_decode(deserializer);
         let mut var_xrunCount = <u64>::sse_decode(deserializer);
+        let mut var_lastError = <Option<String>>::sse_decode(deserializer);
         return crate::api::dto::AudioDiagnosticsDto {
             active_backend: var_activeBackend,
             preferred_backend: var_preferredBackend,
             source_sample_rate_hz: var_sourceSampleRateHz,
             actual_output_sample_rate_hz: var_actualOutputSampleRateHz,
             xrun_count: var_xrunCount,
+            last_error: var_lastError,
         };
     }
 }
@@ -3370,6 +3372,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::dto::AudioDiagnosticsDto {
                 .into_into_dart()
                 .into_dart(),
             self.xrun_count.into_into_dart().into_dart(),
+            self.last_error.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -4506,6 +4509,7 @@ impl SseEncode for crate::api::dto::AudioDiagnosticsDto {
         <Option<u32>>::sse_encode(self.source_sample_rate_hz, serializer);
         <Option<u32>>::sse_encode(self.actual_output_sample_rate_hz, serializer);
         <u64>::sse_encode(self.xrun_count, serializer);
+        <Option<String>>::sse_encode(self.last_error, serializer);
     }
 }
 

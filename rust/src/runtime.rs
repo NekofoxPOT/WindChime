@@ -1740,6 +1740,7 @@ impl EngineRuntime {
                 actual_output_sample_rate_hz: (snap.output_sample_rate_hz > 0)
                     .then_some(snap.output_sample_rate_hz),
                 xrun_count: snap.xrun_count,
+                last_error: windchime_bridge::audio::sink::last_open_error(),
             });
         }
 
@@ -1762,6 +1763,7 @@ impl EngineRuntime {
             source_sample_rate_hz: None,
             actual_output_sample_rate_hz: None,
             xrun_count: 0,
+            last_error: windchime_bridge::audio::sink::last_open_error(),
         })
     }
 }

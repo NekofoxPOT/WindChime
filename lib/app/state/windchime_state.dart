@@ -1,5 +1,7 @@
 import 'dart:async';
+import 'dart:io';
 
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path_provider/path_provider.dart';
@@ -394,6 +396,7 @@ class UiPrefsState {
   static const List<LibraryTabEntry> defaultTabs = [
     LibraryTabEntry(id: LibraryTabId.all, enabled: true),
     LibraryTabEntry(id: LibraryTabId.folders, enabled: true),
+    LibraryTabEntry(id: LibraryTabId.externalTracks, enabled: true),
     LibraryTabEntry(id: LibraryTabId.playlists, enabled: true),
     LibraryTabEntry(id: LibraryTabId.favorites, enabled: true),
     LibraryTabEntry(id: LibraryTabId.artists, enabled: true),
@@ -955,6 +958,12 @@ class ToastNotifier extends Notifier<ToastViewState> {
     Duration duration = const Duration(milliseconds: 2200),
   }) {
     if (message.trim().isEmpty) return;
+    if (WindChimePlatformBridge.instance.isOhosHost) {
+      unawaited(
+        WindChimePlatformBridge.instance.showNativeToast(message),
+      );
+      return;
+    }
     _hideTimer?.cancel();
     final nextSeq = state.seq + 1;
     state = ToastViewState(message: message, visible: true, seq: nextSeq);
@@ -1157,7 +1166,7 @@ class UiPrefsNotifier extends Notifier<UiPrefsState> {
     for (final part in raw.split(',')) {
       final pair = part.split(':');
       final id = LibraryTabId.fromKey(pair[0].trim());
-      if (id == null || id == LibraryTabId.externalTracks || !seen.add(id)) {
+      if (id == null || !seen.add(id)) {
         continue;
       }
       final en = pair.length < 2 || pair[1].trim() != '0';
@@ -1228,6 +1237,11 @@ class WindChimeEngineController {
         dbPath: dbPath,
         coverCacheDir: coverCacheDir,
       );
+      await _ensureOhosLibraryRoots(supportDir.path);
+      if (const bool.fromEnvironment('OHOS_SMOKE') &&
+          Platform.operatingSystem == 'ohos') {
+        await _seedOhosSmokeLibrary(supportDir.path);
+      }
       final settings = await rust_set.getAllSettings();
       _ref.read(uiPrefsProvider.notifier).hydrateFromSettings(settings);
       final visibleTabs = _ref.read(uiPrefsProvider).visibleTabs;
@@ -1243,6 +1257,12 @@ class WindChimeEngineController {
       } catch (_) {
         diag = null;
       }
+      debugPrint(
+        'WindChime diag backend=${diag?.activeBackend} '
+        'preferred=${diag?.preferredBackend} '
+        'src=${diag?.sourceSampleRateHz} out=${diag?.actualOutputSampleRateHz} '
+        'xrun=${diag?.xrunCount}',
+      );
 
       _subscribeStreams();
       _ref.read(engineBootstrapProvider.notifier).setReady(report, diag);
@@ -1253,6 +1273,78 @@ class WindChimeEngineController {
       }
     } catch (err) {
       _ref.read(engineBootstrapProvider.notifier).setError(err.toString());
+    }
+  }
+
+  /// Registers the HarmonyOS internal `download` folder and the external import
+  /// sandbox (`external`) as library roots, creating them on first launch.
+  ///
+  /// HarmonyOS does not allow arbitrary folder filtering, so songs enter the
+  /// library through the system audio picker instead of a folder picker.
+  Future<void> _ensureOhosLibraryRoots(String supportDir) async {
+    if (Platform.operatingSystem != 'ohos') return;
+    final internalDir = Directory('$supportDir/download');
+    final externalDir = Directory('$supportDir/external');
+    await internalDir.create(recursive: true);
+    await externalDir.create(recursive: true);
+
+    final roots = await rust_lib.listLibraryRoots();
+    final paths = roots.map((root) => root.path).toSet();
+    if (!paths.contains(internalDir.path)) {
+      await rust_lib.addLibraryRoot(
+        path: internalDir.path,
+        displayName: '内部存储',
+        kind: LibraryRootKindDto.userFolder,
+      );
+    }
+    if (!paths.contains(externalDir.path)) {
+      await rust_lib.addLibraryRoot(
+        path: externalDir.path,
+        displayName: '外部歌曲',
+        kind: LibraryRootKindDto.importedSandbox,
+      );
+    }
+    await rust_lib.startScan(fullRescan: false);
+  }
+
+  /// Debug-only HarmonyOS smoke harness (`--dart-define=OHOS_SMOKE=true`).
+  ///
+  /// Copies the bundled sine WAV into the internal `download` folder, scans it,
+  /// and starts playback so OHAudio output can be verified on a real device.
+  Future<void> _seedOhosSmokeLibrary(String supportDir) async {
+    final musicDir = Directory('$supportDir/download');
+    await musicDir.create(recursive: true);
+    final target = File('${musicDir.path}/smoke.wav');
+    final data = await rootBundle.load('assets/audio/smoke.wav');
+    await target.writeAsBytes(
+      data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes),
+      flush: true,
+    );
+
+    await rust_lib.startScan(fullRescan: true);
+    for (var attempt = 0; attempt < 40; attempt++) {
+      final page = await rust_lib.queryTracks(
+        filter: const TrackFilterDto.all(),
+        page: const PageRequestDto(offset: 0, limit: 20),
+      );
+      if (page.items.isNotEmpty) {
+        await rust_pb.setQueueFromFilter(
+          filter: const TrackFilterDto.all(),
+          startTrackId: page.items.first.id,
+        );
+        final diag = await rust_app.getAudioDiagnostics();
+        await File('$supportDir/ohos-diag.txt').writeAsString(
+          'backend=${diag.activeBackend}\n'
+          'preferred=${diag.preferredBackend}\n'
+          'source=${diag.sourceSampleRateHz}\n'
+          'output=${diag.actualOutputSampleRateHz}\n'
+          'xrun=${diag.xrunCount}\n'
+          'lastError=${diag.lastError}\n',
+          flush: true,
+        );
+        return;
+      }
+      await Future<void>.delayed(const Duration(milliseconds: 250));
     }
   }
 
