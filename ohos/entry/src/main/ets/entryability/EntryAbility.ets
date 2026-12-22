@@ -252,12 +252,18 @@ export default class EntryAbility extends FlutterAbility {
       const manager = audio.getAudioManager().getVolumeManager();
       const group = await manager.getVolumeGroupManager(audio.DEFAULT_VOLUME_GROUP_ID);
       if (!Number.isNaN(level)) {
-        await audio.getAudioManager().setVolume(
-          audio.AudioVolumeType.MEDIA,
-          Math.round(level)
-        );
+        AppStorage.setOrCreate('systemVolumeLevel', Math.round(level));
+        try {
+          await audio.getAudioManager().setVolume(
+            audio.AudioVolumeType.MEDIA,
+            Math.round(level)
+          );
+        } catch (volumeError) {
+          console.error(`[WindChime] setVolume failed: ${volumeError}`);
+        }
       }
       const values = await this.readVolume(audio.AudioVolumeType.MEDIA);
+      AppStorage.setOrCreate('systemVolumeLevel', values[1]);
       result.success({ min: values[0], current: values[1], max: values[2], stepUnit: 1 });
     } catch (error) {
       result.error('VOLUME_FAILED', `${error}`, null);
@@ -279,10 +285,6 @@ export default class EntryAbility extends FlutterAbility {
             }
             this.readVolume(audio.AudioVolumeType.MEDIA).then((values) => {
               AppStorage.setOrCreate('systemVolumeLevel', values[1]);
-              AppStorage.setOrCreate('volumePanelVisible', true);
-              setTimeout(() => {
-                AppStorage.setOrCreate('volumePanelVisible', false);
-              }, 600);
               this.platformChannel?.invokeMethod('onHardwareVolumeChanged', {
                 min: values[0],
                 current: values[1],

@@ -260,6 +260,8 @@ class WindChimePlatformBridge {
       );
     } on MissingPluginException {
       return HardwareVolumeSnapshot(current: level.clamp(0, 15), max: 15);
+    } on PlatformException {
+      return HardwareVolumeSnapshot(current: level.clamp(0, 15), max: 15);
     }
   }
 

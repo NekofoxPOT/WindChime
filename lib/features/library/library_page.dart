@@ -1466,46 +1466,60 @@ class _LibraryTabCardState extends ConsumerState<_LibraryTabCard>
     if (tab == LibraryTabId.externalTracks) {
       return Padding(
         padding: const EdgeInsets.fromLTRB(16, 18, 16, 18),
-        child: Column(
+        child: Stack(
           children: [
-            const Spacer(),
-            Text(
-              l10n.noFiles,
-              style: TextStyle(
-                fontSize: 13,
-                color: glass.foregroundMutedColor,
+            Center(
+              child: Text(
+                l10n.noFiles,
+                style: TextStyle(
+                  fontSize: 13.6,
+                  fontWeight: FontWeight.w600,
+                  color: glass.foregroundMutedColor,
+                ),
               ),
             ),
-            const Spacer(),
-            WindChimeTactileButton(
-              onTap: () => unawaited(_importExternalFromTab()),
-              builder: (_, fg, _) => Row(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  WindChimeGlassContainer(
-                    width: 40,
-                    height: 40,
-                    borderRadius: BorderRadius.circular(20),
-                    alignment: Alignment.center,
-                    child: Icon(Icons.add_rounded, size: 20, color: fg),
+            Positioned(
+              left: 0,
+              right: 0,
+              bottom: 12,
+              child: Center(
+                child: WindChimeTactileButton(
+                  useGlassContainer: true,
+                  height: 52,
+                  borderRadius: BorderRadius.circular(26),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 20,
+                    vertical: 10,
                   ),
-                  const SizedBox(width: 10),
-                  Text(
-                    l10n.addExternalSongs,
-                    style: TextStyle(
-                      fontSize: 13.5,
-                      fontWeight: FontWeight.w700,
-                      color: fg,
-                    ),
+                  onTap: () => unawaited(_importExternalFromTab()),
+                  builder: (_, fg, _) => Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      WindChimeGlassContainer(
+                        width: 32,
+                        height: 32,
+                        borderRadius: BorderRadius.circular(16),
+                        alignment: Alignment.center,
+                        child: Icon(Icons.add_rounded, size: 18, color: fg),
+                      ),
+                      const SizedBox(width: 8),
+                      Text(
+                        l10n.addExternalSongs,
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                          color: fg,
+                        ),
+                      ),
+                    ],
                   ),
-                ],
+                ),
               ),
             ),
           ],
         ),
       );
-    }
-    if (tab == LibraryTabId.favorites) {
+    }    if (tab == LibraryTabId.favorites) {
       title = l10n.noFavoritesTitle;
       hint = l10n.noFavoritesHint;
       showAddFolderAction = false;

@@ -15,18 +15,18 @@ struct Index {
 
   build() {
     Stack() {
-      FlutterPage({ viewId: this.viewId })
-
       // Same trick as LinMusic `web_ui.ets:478-489`: keep an off-screen
-      // AVVolumePanel mounted while the app's own volume capsule is open so the
-      // system volume panel does not pop up over it.
+      // AVVolumePanel mounted BELOW the Flutter view while the app's own volume
+      // capsule is open. Being the lower layer it never intercepts touches, but
+      // still owns the system volume panel so it does not pop up over the app.
       if (this.volumePanelVisible) {
         AVVolumePanel({
           volumeLevel: this.systemVolumeLevel,
           volumeParameter: { position: { x: -1, y: -1 } }
         })
-          .hitTestBehavior(HitTestMode.None)
       }
+
+      FlutterPage({ viewId: this.viewId })
     }
     .width('100%')
     .height('100%')
