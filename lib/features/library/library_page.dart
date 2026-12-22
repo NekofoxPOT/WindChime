@@ -194,12 +194,8 @@ class _WindChimeLibraryPageState extends ConsumerState<WindChimeLibraryPage> {
     final activeModal = ref.watch(
       shellNavigationProvider.select((s) => s.activeModal),
     );
-    final visibleTabs = ref.watch(
-      uiPrefsProvider.select((s) => s.visibleTabs),
-    );
-    final isScanning = ref.watch(
-      librarySyncProvider.select((s) => s.scanning),
-    );
+    final visibleTabs = ref.watch(uiPrefsProvider.select((s) => s.visibleTabs));
+    final isScanning = ref.watch(librarySyncProvider.select((s) => s.scanning));
     final glass = WindChimeGlassTheme.of(context);
     final l10n = ref.watch(windChimeL10nProvider);
 
@@ -268,7 +264,9 @@ class _WindChimeLibraryPageState extends ConsumerState<WindChimeLibraryPage> {
     final double morphHeight = isMenuStage2
         ? (screenH * 0.66).clamp(320.0, 620.0)
         : (isMenuStage1 ? 114.0 : 50.0);
-    final double morphRadius = isMenuStage2 ? 25.0 : (isMenuStage1 ? 22.0 : 25.0);
+    final double morphRadius = isMenuStage2
+        ? 25.0
+        : (isMenuStage1 ? 22.0 : 25.0);
 
     return Stack(
       fit: StackFit.expand,
@@ -444,7 +442,10 @@ class _WindChimeLibraryPageState extends ConsumerState<WindChimeLibraryPage> {
                 onTap: () =>
                     ref.read(shellNavigationProvider.notifier).closeModal(),
                 child: TweenAnimationBuilder<double>(
-                  tween: Tween<double>(begin: 0.0, end: isMorphOpen ? 1.0 : 0.0),
+                  tween: Tween<double>(
+                    begin: 0.0,
+                    end: isMorphOpen ? 1.0 : 0.0,
+                  ),
                   duration: WindChimeMotion.standard,
                   curve: Curves.ease,
                   builder: (context, t, _) {
@@ -678,8 +679,10 @@ class _LibraryTabCard extends ConsumerStatefulWidget {
 }
 
 class _LibraryTabCardState extends ConsumerState<_LibraryTabCard>
-    with AutomaticKeepAliveClientMixin {  static const double _trackRowExtent = 65.0; // 62px height + 3px margin-bottom
-  static const double _groupRowExtent = 62.5; // 50px height + 12.5px margin-bottom
+    with AutomaticKeepAliveClientMixin {
+  static const double _trackRowExtent = 65.0; // 62px height + 3px margin-bottom
+  static const double _groupRowExtent =
+      62.5; // 50px height + 12.5px margin-bottom
   static const int _pageSize = 200;
 
   final ScrollController _scrollController = ScrollController();
@@ -917,10 +920,7 @@ class _LibraryTabCardState extends ConsumerState<_LibraryTabCard>
       }
       if (fallbackList.isNotEmpty) {
         final ids = Int64List.fromList(fallbackList.map((t) => t.id).toList());
-        await rust_pb.setQueueAndPlay(
-          trackIds: ids,
-          startIndex: fallbackIndex,
-        );
+        await rust_pb.setQueueAndPlay(trackIds: ids, startIndex: fallbackIndex);
       }
       return;
     }
@@ -948,7 +948,8 @@ class _LibraryTabCardState extends ConsumerState<_LibraryTabCard>
 
     final detailTrackId = ref.watch(
       shellNavigationProvider.select(
-        (s) => s.activeModal == ActiveModalKind.trackDetail &&
+        (s) =>
+            s.activeModal == ActiveModalKind.trackDetail &&
                 s.activeLibraryTab == widget.tab
             ? s.detailTrackId
             : null,
@@ -1079,7 +1080,8 @@ class _LibraryTabCardState extends ConsumerState<_LibraryTabCard>
                               ),
                             ),
                             _crumbChip(
-                              label: stack[i]
+                              label:
+                                  stack[i]
                                       .split(RegExp(r'[/\\]'))
                                       .where((s) => s.isNotEmpty)
                                       .lastOrNull ??
@@ -1472,10 +1474,11 @@ class _LibraryTabCardState extends ConsumerState<_LibraryTabCard>
               child: FractionallySizedBox(
                 widthFactor: 0.8,
                 child: Text(
-                  l10n.noFiles,
+                  l10n.externalEmptyHint,
                   textAlign: TextAlign.center,
                   style: TextStyle(
                     fontSize: 13.6,
+                    height: 1.5,
                     fontWeight: FontWeight.w600,
                     color: glass.foregroundColor,
                   ),
@@ -1523,7 +1526,8 @@ class _LibraryTabCardState extends ConsumerState<_LibraryTabCard>
           ],
         ),
       );
-    }    if (tab == LibraryTabId.favorites) {
+    }
+    if (tab == LibraryTabId.favorites) {
       title = l10n.noFavoritesTitle;
       hint = l10n.noFavoritesHint;
       showAddFolderAction = false;

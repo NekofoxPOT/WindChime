@@ -17,7 +17,9 @@ enum WindChimeLanguage {
 
   static WindChimeLanguage fromCode(String? raw) {
     final normalized = raw?.trim().toLowerCase();
-    if (normalized == 'en' || normalized?.startsWith('en_') == true || normalized?.startsWith('en-') == true) {
+    if (normalized == 'en' ||
+        normalized?.startsWith('en_') == true ||
+        normalized?.startsWith('en-') == true) {
       return WindChimeLanguage.en;
     }
     return WindChimeLanguage.zh;
@@ -42,7 +44,8 @@ class WindChimeL10n {
   bool get isEn => language == WindChimeLanguage.en;
 
   // Brand name (strict rule: zh = 铃音, en = WindChime)
-  String get appName => isEn ? WindChimeCopy.appNameEn : WindChimeCopy.appNameCn;
+  String get appName =>
+      isEn ? WindChimeCopy.appNameEn : WindChimeCopy.appNameCn;
 
   // Navigation & Semantics
   String get navQueue => isEn ? 'Queue' : '播放队列';
@@ -88,8 +91,9 @@ class WindChimeL10n {
   String get cancelTimer => isEn ? 'Stop Timer' : '取消定时';
   String get stopAfterCurrentTrack =>
       isEn ? 'Stop after current track finishes.' : '播放完最后一首歌后再停止。';
-  String get selectPositiveDuration =>
-      isEn ? 'Please select a duration greater than 0 min' : '请先选择一个大于 0 分钟的定时哦';
+  String get selectPositiveDuration => isEn
+      ? 'Please select a duration greater than 0 min'
+      : '请先选择一个大于 0 分钟的定时哦';
 
   // Queue Page
   String get playlistHeaderTitle => isEn ? 'Playlist' : '播放列表';
@@ -107,7 +111,8 @@ class WindChimeL10n {
       isEn ? 'Keep at least one visible tab' : '至少保留一个可见分类哦';
   String get musicRootDir => isEn ? 'Music Root' : '音乐根目录';
   String get returnParentDir => isEn ? 'Parent folder' : '返回上一级目录';
-  String returnToTab(String tabLabel) => isEn ? 'Back to $tabLabel' : '返回$tabLabel';
+  String returnToTab(String tabLabel) =>
+      isEn ? 'Back to $tabLabel' : '返回$tabLabel';
   String trackCountLabel(int count) => isEn ? '$count tracks' : '$count 首';
   String groupCountLabel(int count) => isEn ? '$count' : '$count';
   String get noTracksTitle => isEn ? 'No Songs Yet' : '暂无歌曲';
@@ -123,9 +128,8 @@ class WindChimeL10n {
       ? '.m3u / .m3u8 playlists in your music folders\nwill appear here after scanning ~'
       : '曲库目录下的 .m3u / .m3u8 播放列表\n扫描后会自动出现在这里 ~';
   String get emptyPlaylistTitle => isEn ? 'Playlist Is Empty' : '播放列表为空';
-  String get emptyPlaylistHint => isEn
-      ? 'No playable tracks found in this playlist'
-      : '该播放列表里还没有可播放的歌曲';
+  String get emptyPlaylistHint =>
+      isEn ? 'No playable tracks found in this playlist' : '该播放列表里还没有可播放的歌曲';
   String get noHiResTitle => isEn ? 'No Hi-Res Tracks Yet' : '暂无 Hi-Res 歌曲';
   String get noHiResHint => isEn
       ? 'Audio tracks above 48kHz or 24-bit\nwill be grouped here automatically'
@@ -185,18 +189,18 @@ class WindChimeL10n {
   String get folderManagerSubtitle =>
       isEn ? 'Manage local music folders & scan library' : '管理本地音乐目录与曲库扫描';
   String get languageTitle => isEn ? 'Language' : '语言 / Language';
-  String get languageSubtitle =>
-      isEn ? 'Chinese / English UI' : '切换中文与英文界面';
+  String get languageSubtitle => isEn ? 'Chinese / English UI' : '切换中文与英文界面';
   String get aboutTitle => isEn ? 'About WindChime' : '关于铃音';
-  String get aboutSlogan =>
-      isEn ? 'Just a music player, nothing much to say.' : WindChimeCopy.pageAboutSlogan;
-  String get aboutCredits => isEn
-      ? 'Build with "Nekofox POT" and "Nekofox LIN"'
-      : '笙尘 x 洛铃 共同制作';
+  String get aboutSlogan => isEn
+      ? 'Just a music player, nothing much to say.'
+      : WindChimeCopy.pageAboutSlogan;
+  String get aboutCredits =>
+      isEn ? 'Build with "Nekofox POT" and "Nekofox LIN"' : '笙尘 x 洛铃 共同制作';
   String get communityLabel =>
       isEn ? 'Join Community' : WindChimeCopy.menuCommunity;
-  String get communitySubtitle =>
-      isEn ? 'QQ Group: ${WindChimeCopy.qqGroupNumber}' : 'QQ 群：${WindChimeCopy.qqGroupNumber}';
+  String get communitySubtitle => isEn
+      ? 'QQ Group: ${WindChimeCopy.qqGroupNumber}'
+      : 'QQ 群：${WindChimeCopy.qqGroupNumber}';
   String get projectRepoLabel => isEn ? 'Project Repository' : '访问项目地址';
   String get projectRepoSubtitle => 'github.com/NekofoxPOT/WindChime';
   String get donateSnackLabel => isEn ? 'Buy Us a Snack' : '讨点吃的';
@@ -206,17 +210,15 @@ class WindChimeL10n {
   String get qqGroupCopiedToast => isEn
       ? 'QQ group ${WindChimeCopy.qqGroupNumber} copied to clipboard'
       : '未检测到 QQ，已复制群号 ${WindChimeCopy.qqGroupNumber}';
-  String get linkOpenFailedToast => isEn
-      ? 'Could not open link — copied to clipboard'
-      : '无法打开链接，已复制到剪贴板';
+  String get linkOpenFailedToast =>
+      isEn ? 'Could not open link — copied to clipboard' : '无法打开链接，已复制到剪贴板';
 
   // Reset App
   String get resetAppTitle => isEn ? 'Reset App' : '重置软件';
   String get resetAppSubtitle => isEn
       ? 'Clear all caches, library data & preferences'
       : '清除所有缓存、曲库数据与设置并回到初始状态';
-  String get confirmResetAppTitle =>
-      isEn ? 'Reset WindChime?' : '确认重置软件？';
+  String get confirmResetAppTitle => isEn ? 'Reset WindChime?' : '确认重置软件？';
   String get confirmResetAppMessage => isEn
       ? 'All music folders, cached covers, playlists, playback history, and preferences will be erased to fresh-install defaults. Your local audio files will NOT be touched.'
       : '将清除所有音乐目录记录、封面缓存、播放列表、播放进度与个性化设置并恢复到刚安装的初始状态（不会删除本地音频文件）。';
@@ -227,7 +229,8 @@ class WindChimeL10n {
       isEn ? 'Reset failed: $err' : '重置失败：$err';
 
   // UI Appearance
-  String get buttonHighlightTitle => isEn ? 'Button Press Highlight' : '允许图标点击高亮';
+  String get buttonHighlightTitle =>
+      isEn ? 'Button Press Highlight' : '允许图标点击高亮';
   String get buttonHighlightSubtitle => isEn
       ? 'Glow with accent color when pressing controls'
       : '按下按键时瞬间绽放主题强调色光晕';
@@ -239,7 +242,9 @@ class WindChimeL10n {
       ? (isEn
             ? 'Secondary frosted glass enabled for readability'
             : '已自动启用二级局部毛玻璃保护可读性')
-      : (isEn ? 'Adjust fullscreen album cover backdrop blur' : '调节全屏专辑封面氛围模糊强度');
+      : (isEn
+            ? 'Adjust fullscreen album cover backdrop blur'
+            : '调节全屏专辑封面氛围模糊强度');
   String get blurClearLabel => isEn ? '0px Sharp' : '0px 清晰';
   String get blurAmbientLabel => isEn ? '50px Ambient' : '50px 氛围';
 
@@ -261,9 +266,11 @@ class WindChimeL10n {
     return switch (opt) {
       AudioBackendPreferenceDto.openSlEs =>
         isEn ? 'Classic high-compatibility native output' : '经典高兼容性原生音频输出',
-      _ => isEn ? 'Recommended · Low-latency native output' : '默认推荐 · 低延迟原生音频输出',
+      _ =>
+        isEn ? 'Recommended · Low-latency native output' : '默认推荐 · 低延迟原生音频输出',
     };
   }
+
   String backendSwitchedToast(AudioBackendPreferenceDto opt) => isEn
       ? 'Audio output switched to ${backendOptionLabel(opt)}'
       : '音频输出接口已切换为 ${backendOptionLabel(opt)}';
@@ -283,26 +290,29 @@ class WindChimeL10n {
   String get onboardingStepPermSubtitle => isEn
       ? 'Grant local storage access and pick your music folders, or set them up later in Settings.'
       : '授予本地储存权限并选择音乐目录，也可以稍后再在设置中添加。';
-  String get onboardingPermGranted => isEn ? 'Storage Access Granted' : '储存权限已授予';
-  String get onboardingPermNeeded => isEn ? 'Storage Permission Required' : '尚未授予储存权限';
+  String get onboardingPermGranted =>
+      isEn ? 'Storage Access Granted' : '储存权限已授予';
+  String get onboardingPermNeeded =>
+      isEn ? 'Storage Permission Required' : '尚未授予储存权限';
   String get onboardingGrantPermBtn => isEn ? 'Grant Permission' : '获取储存权限';
   String get onboardingAddFolderBtn => isEn ? 'Choose Music Folder' : '选择音乐路径';
   String get onboardingChooseLater => isEn ? 'Choose Later' : '稍后选择';
   String get onboardingNextStep => isEn ? 'Next' : '下一步';
   String get onboardingPrevStep => isEn ? 'Back' : '上一步';
-  String get onboardingStepImportTitle =>
-      isEn ? 'Import Songs' : '导入歌曲';
+  String get onboardingStepImportTitle => isEn ? 'Import Songs' : '导入歌曲';
   String get onboardingStepImportSubtitle => isEn
       ? 'HarmonyOS does not allow custom folder filtering. Import songs through the system picker, or add them later from the Library page.'
       : 'HarmonyOS 不支持自定义文件夹筛选，请通过系统选择器导入歌曲，也可以稍后在文件浏览页导入。';
-  String get onboardingImportHint =>
-      isEn ? 'Imported songs are stored in the app sandbox.' : '导入的歌曲会保存到应用沙箱目录。';
+  String get onboardingImportHint => isEn
+      ? 'Imported songs are stored in the app sandbox.'
+      : '导入的歌曲会保存到应用沙箱目录。';
   String get onboardingStepAudioThemeTitle =>
       isEn ? 'Audio & Theme Color' : '输出接口与主题色';
   String get onboardingStepAudioThemeSubtitle => isEn
       ? 'Choose your preferred audio output interface and personal accent color.'
       : '选择音频输出接口，并挑一个属于你的主题强调色。';
-  String get onboardingEncoderSection => isEn ? 'Audio Output Interface' : '选择音频输出接口';
+  String get onboardingEncoderSection =>
+      isEn ? 'Audio Output Interface' : '选择音频输出接口';
   String get onboardingThemeSection => isEn ? 'Theme Accent Color' : '选择主题色';
   String get onboardingCustomHue => isEn ? 'Custom Hue' : '自定义色相';
   String get onboardingReadyTitle => isEn ? 'Welcome to WindChime' : '欢迎使用';
@@ -317,9 +327,22 @@ class WindChimeL10n {
   // Folder Manager & Integrated Scan
   String get quickScan => isEn ? 'Quick Scan' : '快速扫描';
   String get importSongs => isEn ? 'Import Songs' : '导入歌曲';
-  String get importExternalSongs =>
-      isEn ? 'Import External Songs' : '导入外部歌曲';
+  String get importExternalSongs => isEn ? 'Import External Songs' : '导入外部歌曲';
   String get noFiles => isEn ? 'No files' : '无文件';
+  String get externalEmptyHint => isEn
+      ? 'No songs yet\n\n'
+            'Put song files into\n'
+            '"Internal storage/Download/com.nekofox.windchime"\n'
+            'and run a library scan,\n\n'
+            'or tap "Add External Audio"\n'
+            'below to import songs'
+      : '暂无歌曲\n\n'
+            '请将歌曲文件放在\n'
+            '“内部储存/Download/com.nekofox.windchime”\n'
+            '后再进行一次数据库扫描\n\n'
+            '或者点击下方\n'
+            '“添加外部音频”\n'
+            '添加歌曲';
   String get scanDownloadFolder =>
       isEn ? 'Scan "Download" folder' : '扫描“下载”文件夹';
   String get scanStartedToast =>
@@ -367,8 +390,7 @@ class WindChimeL10n {
   String formatError(Object err) {
     if (err is ApiError) {
       return switch (err.code) {
-        ApiErrorCode.notFound =>
-          isEn ? 'Directory does not exist' : '目录不存在',
+        ApiErrorCode.notFound => isEn ? 'Directory does not exist' : '目录不存在',
         ApiErrorCode.permissionDenied =>
           isEn ? 'Permission denied for this directory' : '无权访问该目录',
         ApiErrorCode.invalidArgument =>
@@ -430,8 +452,7 @@ class WindChimeL10n {
         'Track failed to load (੭ ᐕ)੭? Skipping in 1s.',
       ToastCodeDto.wrappedToStart => 'Back to the start! _(:3 ⌒ﾞ)_',
       ToastCodeDto.wrappedToEnd => 'Back to the end! (ゝ∀･)',
-      ToastCodeDto.listPlaybackFinished =>
-        'Finished the last track! ξ( ✿＞◡❛)',
+      ToastCodeDto.listPlaybackFinished => 'Finished the last track! ξ( ✿＞◡❛)',
       ToastCodeDto.sleepTimerPaused => 'Sleep timer paused playback ╮(′～‵〞)╭',
       ToastCodeDto.sleepTimerStopAfterCurrent =>
         'Will rest after this track ╮(′～‵〞)╭',
