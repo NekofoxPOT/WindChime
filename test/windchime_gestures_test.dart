@@ -291,9 +291,9 @@ void main() {
         await tester.tap(find.text('欢迎'));
         await tester.pumpAndSettle();
 
-        // Step 2: 获取储存权限、选择路径（或稍后选择）
-        expect(find.text('储存权限与音乐目录'), findsOneWidget);
-        expect(find.text('选择音乐路径'), findsOneWidget);
+        // Step 2 (HarmonyOS): scan Download folder / import external songs
+        expect(find.text('导入歌曲'), findsOneWidget);
+        expect(find.text('扫描“下载”文件夹'), findsOneWidget);
         expect(find.text('稍后选择'), findsOneWidget);
         await tester.tap(find.text('稍后选择'));
         await tester.pumpAndSettle();
