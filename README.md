@@ -72,7 +72,7 @@ Flutter UI (100% Native Widgets + Riverpod 3 + ThemeExtension)
                     ├── windchime_metadata  # Symphonia / Lofty / DSF / DFF 元数据与 BLAKE3 复合指纹
                     ├── windchime_visual    # BT.601 封面亮度、三分主色提取、两档 WebP 磁盘缓存
                     ├── windchime_library   # SQLite WAL Schema、DAO、Rayon 扫库、M3U 解析、自然+拼音排序
-                    └── windchime_core      # Fisher-Yates 洗牌与队列导航、3 次失败熔断器、迁移器
+                    └── windchime_core      # Fisher-Yates 洗牌与队列导航、3 次失败熔断器
 ```
 
 > **架构边界守卫**：6 个领域 Crate 严禁依赖 `flutter_rust_bridge` 或 Android 专属类型，`pubspec.yaml` 严禁引入任何 WebView 依赖，由 `scripts/check-architecture.{ps1,sh}` 与 CI 强制门禁校验。

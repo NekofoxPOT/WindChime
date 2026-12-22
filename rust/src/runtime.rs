@@ -8,7 +8,9 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use rusqlite::Connection;
-use windchime_bridge::audio::{AudioBackendKind, AudioEngine, AudioEngineEvent, GenerationCounter};
+use windchime_bridge::audio::{
+    self, AudioBackendKind, AudioEngine, AudioEngineEvent, GenerationCounter,
+};
 use windchime_bridge::core::{
     FailureCircuitBreaker, NavigationOutcome, PlayMode, QueueNavigator, ToastCode,
 };
@@ -180,8 +182,12 @@ impl EngineRuntime {
                 if let Ok(mut b) = self.breaker.lock() {
                     b.record_success();
                 }
+                // CRITICAL: NEVER emit a `PositionEvent` with a `generation_id` ahead of
+                // `self.current_generation()`, otherwise `run_ticker_loop()` would emit stale
+                // generation IDs that Flutter drops forever (progress bar freeze after gapless)!
+                let effective_gen = self.ensure_generation_at_least(generation_id);
                 if let Ok(mut pos) = self.position.lock() {
-                    pos.generation_id = generation_id;
+                    pos.generation_id = effective_gen;
                     if duration_ms > 0 {
                         pos.duration_ms = duration_ms;
                     }
@@ -254,7 +260,9 @@ impl EngineRuntime {
             self.emit_toast(map_toast_code(t), None);
         }
         if let Some(idx) = next_idx {
-            let gen_id = self.current_generation();
+            // Bump generation cleanly on gapless switch so NowPlaying, PlaybackState,
+            // TrackStarted, and the 5Hz Position ticker stay strictly synchronized!
+            let gen_id = self.bump_generation();
             self.publish_now_playing_for_index(idx, gen_id, 0)?;
             self.schedule_gapless_preload();
             self.persist_playback_snapshot(false);
@@ -268,6 +276,10 @@ impl EngineRuntime {
 
     pub(crate) fn bump_generation(&self) -> u64 {
         self.generation.bump()
+    }
+
+    pub(crate) fn ensure_generation_at_least(&self, min_gen: u64) -> u64 {
+        self.generation.ensure_at_least(min_gen)
     }
 
     pub(crate) fn next_scan_job_id(&self) -> u64 {
@@ -293,15 +305,15 @@ impl EngineRuntime {
             library::open_database(&db_path_buf).map_err(|e| ApiError::storage(e.to_string()))?;
         let roots =
             library::list_library_roots(&conn).map_err(|e| ApiError::storage(e.to_string()))?;
-        let migration_v08_done = library::get_kv(&conn, "migration_v08_done")
-            .map_err(|e| ApiError::storage(e.to_string()))?
-            .as_deref()
-            == Some("1");
         let saved_backend = library::get_kv(&conn, "audio.backend_preference")
             .map_err(|e| ApiError::storage(e.to_string()))?;
-        let parsed_backend = match saved_backend.as_deref() {
-            Some("opensles") => AudioBackendPreferenceDto::OpenSlEs,
-            _ => AudioBackendPreferenceDto::AAudio,
+        let parsed_backend = if !audio::is_aaudio_supported_on_device() {
+            AudioBackendPreferenceDto::OpenSlEs
+        } else {
+            match saved_backend.as_deref() {
+                Some("opensles") => AudioBackendPreferenceDto::OpenSlEs,
+                _ => AudioBackendPreferenceDto::AAudio,
+            }
         };
         if let Ok(mut pref) = self.backend_pref.lock() {
             *pref = parsed_backend;
@@ -340,7 +352,6 @@ impl EngineRuntime {
             cover_cache_dir,
             schema_version: library::SCHEMA_VERSION,
             root_count: roots.len() as u32,
-            migration_v08_done,
         })
     }
 
@@ -1501,8 +1512,9 @@ impl EngineRuntime {
             q.track_ids.get(next_idx).copied()
         });
         let next_path = next_tid.and_then(|tid| self.resolve_track_path(tid));
-        let next_gen = self.current_generation().saturating_add(1);
-        engine.preload_next(next_path.filter(|p| p.is_file()), next_gen);
+        // Pass `0` so `advance_cursor_after_gapless()` owns bumping `self.generation` at the
+        // exact moment of transition — immune to intermediate seeks/reorders!
+        engine.preload_next(next_path.filter(|p| p.is_file()), 0);
     }
 
     pub(crate) fn remove_queue_item(&'static self, index: u32) -> Result<(), ApiError> {
@@ -1710,9 +1722,13 @@ impl EngineRuntime {
         &self,
         pref: AudioBackendPreferenceDto,
     ) -> Result<(), ApiError> {
-        let normalized = match pref {
-            AudioBackendPreferenceDto::OpenSlEs => AudioBackendPreferenceDto::OpenSlEs,
-            _ => AudioBackendPreferenceDto::AAudio,
+        let normalized = if !audio::is_aaudio_supported_on_device() {
+            AudioBackendPreferenceDto::OpenSlEs
+        } else {
+            match pref {
+                AudioBackendPreferenceDto::OpenSlEs => AudioBackendPreferenceDto::OpenSlEs,
+                _ => AudioBackendPreferenceDto::AAudio,
+            }
         };
         *self
             .backend_pref
@@ -1744,11 +1760,15 @@ impl EngineRuntime {
         }
 
         #[cfg(target_os = "android")]
-        let active_backend = match preferred_backend {
-            AudioBackendPreferenceDto::OpenSlEs => AudioBackendKindDto::OpenSlEs,
-            AudioBackendPreferenceDto::AudioTrack => AudioBackendKindDto::AudioTrack,
-            AudioBackendPreferenceDto::Auto | AudioBackendPreferenceDto::AAudio => {
-                AudioBackendKindDto::AAudio
+        let active_backend = if !audio::is_aaudio_supported_on_device() {
+            AudioBackendKindDto::OpenSlEs
+        } else {
+            match preferred_backend {
+                AudioBackendPreferenceDto::OpenSlEs => AudioBackendKindDto::OpenSlEs,
+                AudioBackendPreferenceDto::AudioTrack => AudioBackendKindDto::AudioTrack,
+                AudioBackendPreferenceDto::Auto | AudioBackendPreferenceDto::AAudio => {
+                    AudioBackendKindDto::AAudio
+                }
             }
         };
         #[cfg(not(target_os = "android"))]
@@ -2096,7 +2116,6 @@ mod tests {
         .expect("init_engine should succeed");
         assert_eq!(report.schema_version, 1);
         assert_eq!(report.root_count, 0);
-        assert!(!report.migration_v08_done);
 
         // Empty queue play/toggle guard: MUST remain Stopped when no track is loaded!
         assert_eq!(
@@ -2376,6 +2395,41 @@ mod tests {
             runtime().sleep_timer.lock().unwrap().stop_after_current,
             "persisted sleep.stop_after_current MUST survive cold restart"
         );
+
+        // Verify gapless transition strictly advances runtime generation so 5Hz PositionEvent
+        // ticks NEVER lag behind TrackStarted.generation_id (fixes progress-bar freeze bug!)
+        let gen_before_gapless = runtime().current_generation();
+        runtime().handle_audio_engine_event(AudioEngineEvent::TrackEnded {
+            generation_id: gen_before_gapless,
+            gapless_transitioned: true,
+        });
+        runtime().handle_audio_engine_event(AudioEngineEvent::TrackStarted {
+            generation_id: 0,
+            source_sample_rate_hz: 44_100,
+            output_sample_rate_hz: 44_100,
+            duration_ms: 240_000,
+        });
+        let gen_after_gapless = runtime().current_generation();
+        assert!(
+            gen_after_gapless > gen_before_gapless,
+            "gapless transition MUST bump runtime generation_id"
+        );
+        assert_eq!(
+            runtime().position.lock().unwrap().generation_id,
+            gen_after_gapless,
+            "PositionEvent.generation_id MUST match runtime current_generation() after gapless"
+        );
+        // Even if a TrackStarted arrives with a higher generation_id, runtime generation must
+        // advance to match so ticker events are never dropped by Flutter.
+        let higher = gen_after_gapless + 3;
+        runtime().handle_audio_engine_event(AudioEngineEvent::TrackStarted {
+            generation_id: higher,
+            source_sample_rate_hz: 96_000,
+            output_sample_rate_hz: 96_000,
+            duration_ms: 180_000,
+        });
+        assert_eq!(runtime().current_generation(), higher);
+        assert_eq!(runtime().position.lock().unwrap().generation_id, higher);
 
         // Verify reset_app_data wipes roots, settings, tracks, queue & cover cache cleanly
         std::fs::write(cache_dir.join("dummy.webp"), b"test").expect("write dummy cover");

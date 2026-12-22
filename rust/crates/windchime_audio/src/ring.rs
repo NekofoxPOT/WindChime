@@ -19,6 +19,7 @@ pub struct RealtimeSharedState {
     playing: AtomicBool,
     volume_bits: AtomicU32,
     played_frames: AtomicU64,
+    callback_ticks: AtomicU64,
     xrun_count: AtomicU64,
     /// Monotonic sample index below which all ring-buffer samples are stale (pre-seek/pre-switch).
     /// Idempotent across arbitrarily many rapid seeks: never drops post-seek samples!
@@ -32,6 +33,7 @@ impl RealtimeSharedState {
             playing: AtomicBool::new(false),
             volume_bits: AtomicU32::new(1.0_f32.to_bits()),
             played_frames: AtomicU64::new(0),
+            callback_ticks: AtomicU64::new(0),
             xrun_count: AtomicU64::new(0),
             stale_cutoff_samples: AtomicU64::new(0),
             output_sample_rate_hz: AtomicU32::new(initial_sample_rate_hz.max(8_000)),
@@ -74,6 +76,13 @@ impl RealtimeSharedState {
         self.played_frames.store(frames, Ordering::Release);
     }
 
+    /// Monotonic heartbeat incremented on every RT audio callback invocation,
+    /// allowing the decode-thread watchdog to detect zombie/stalled hardware streams
+    /// even when `playing == false` (`pending_start_play`) or during EOF drain.
+    pub fn callback_ticks(&self) -> u64 {
+        self.callback_ticks.load(Ordering::Acquire)
+    }
+
     pub fn xrun_count(&self) -> u64 {
         self.xrun_count.load(Ordering::Acquire)
     }
@@ -109,6 +118,28 @@ impl RealtimeConsumer {
         }
     }
 
+    /// Drains all stale pre-seek/pre-switch samples below `stale_cutoff_samples` immediately.
+    ///
+    /// SAFETY: Must ONLY be called when the hardware RT callback is completely stopped
+    /// (e.g. between closing an old stream and opening a new stream in `recover_stream`).
+    pub fn discard_stale_now(&mut self) {
+        let sr = self.shared.output_sample_rate_hz();
+        let cutoff = self.shared.stale_cutoff_samples.load(Ordering::Acquire);
+        if self.consumed_samples < cutoff {
+            let need_drop = (cutoff - self.consumed_samples) as usize;
+            let avail = self.consumer.slots();
+            let to_drop = need_drop.min(avail) & !1;
+            if to_drop > 0 {
+                if let Ok(chunk) = self.consumer.read_chunk(to_drop) {
+                    chunk.commit_all();
+                    self.consumed_samples += to_drop as u64;
+                }
+            }
+            self.fade = MicroFade::new(sr, 0.0);
+            self.last_sr = sr;
+        }
+    }
+
     /// Hard-real-time audio callback fill function.
     ///
     /// - Zero mutex locks
@@ -117,6 +148,7 @@ impl RealtimeConsumer {
     /// - 5ms linear micro-fade preventing DC step clicks on pause/resume/seek
     #[inline]
     pub fn fill_stereo_output(&mut self, out_interleaved: &mut [f32]) {
+        self.shared.callback_ticks.fetch_add(1, Ordering::Relaxed);
         let sr = self.shared.output_sample_rate_hz();
         if sr != self.last_sr {
             self.fade.set_sample_rate(sr);

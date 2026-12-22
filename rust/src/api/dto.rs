@@ -12,7 +12,6 @@ pub enum ApiErrorCode {
     UnsupportedFormat,
     AudioBackend,
     Storage,
-    Migration,
     PermissionDenied,
     Cancelled,
     Internal,
@@ -146,7 +145,6 @@ pub enum ToastCodeDto {
     SleepTimerStopAfterCurrent,
     UnsupportedFormatDst,
     ScanCompleted,
-    MigrationCompleted,
 }
 
 /// Scope hint emitted when library contents change so Flutter refreshes selectively.
@@ -357,7 +355,6 @@ pub struct EngineInitReportDto {
     pub cover_cache_dir: String,
     pub schema_version: i32,
     pub root_count: u32,
-    pub migration_v08_done: bool,
 }
 
 /// Compile-time workspace diagnostics snapshot.
@@ -389,28 +386,6 @@ pub struct M3uImportReportDto {
     pub name: String,
     pub matched_tracks: u32,
     pub missing_entries: Vec<String>,
-}
-
-/// Legacy v0.8 two-phase migration status.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct MigrationStatusDto {
-    pub completed: bool,
-    pub source_hash: Option<String>,
-}
-
-/// Detailed dry-run or execution report for v0.8 legacy migration (doc/08 §6.4).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct MigrationReportDto {
-    pub dry_run: bool,
-    pub favorites_found: u32,
-    pub favorites_imported: u32,
-    pub queue_found: u32,
-    pub queue_imported: u32,
-    pub playback_state_restored: bool,
-    pub preferences_imported: u32,
-    pub orphan_paths: Vec<String>,
-    pub warnings: Vec<String>,
-    pub source_hash: String,
 }
 
 // ============================================================================

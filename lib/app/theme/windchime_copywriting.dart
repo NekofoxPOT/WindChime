@@ -24,7 +24,6 @@ abstract final class WindChimeCopy {
   static const String toastDsdLoading = '这首歌需要加载一下，请耐心等待^v^.';
   static const String toastScanDone = '扫描完成！';
   static const String toastDstUnsupported = '暂不支持压缩格式 DST，已自动跳过 (੭ ᐕ)੭';
-  static const String toastMigrationDone = '旧版数据已完整迁移过来啦！';
 
   static const String menuAboutEasterEgg = 'ヽ(=^･ω･^=)丿';
   static const String menuCommunity = '加入唠嗑组织';
@@ -51,7 +50,6 @@ abstract final class WindChimeCopy {
       ToastCodeDto.sleepTimerStopAfterCurrent => toastSleepStopAfterCurrent,
       ToastCodeDto.unsupportedFormatDst => toastDstUnsupported,
       ToastCodeDto.scanCompleted => toastScanDone,
-      ToastCodeDto.migrationCompleted => toastMigrationDone,
     };
     final detail = event.detail?.trim();
     if (detail != null &&

@@ -21,7 +21,10 @@ use crate::decoder::{open_decoder, AudioDecoder, DecodeOutcome};
 use crate::ring::{
     create_realtime_channel, RealtimeConsumer, RealtimeSharedState, DEFAULT_RING_SAMPLES,
 };
-use crate::sink::{open_platform_stream_with_backend, AudioBackendKind, RealtimeOutputStream};
+use crate::sink::{
+    normalize_target_sample_rate, open_platform_stream_with_backend, AudioBackendKind,
+    RealtimeOutputStream,
+};
 
 /// Remaining-duration threshold triggering Gapless next-track pre-open (< 3s, doc/04 §2.3).
 pub const GAPLESS_PRELOAD_THRESHOLD_MS: u64 = 3_000;
@@ -99,12 +102,13 @@ pub struct AudioEngine {
 }
 
 impl AudioEngine {
-    /// Spawns a live platform audio engine using the default backend (`AAudio` on Android, `cpal` on desktop).
+    /// Spawns a live platform audio engine using the default backend
+    /// (`AAudio` on Android 8+, `OpenSL ES` on Android 7, `cpal` on desktop).
     pub fn spawn_platform<F>(on_event: F) -> Self
     where
         F: Fn(AudioEngineEvent) + Send + 'static,
     {
-        Self::spawn_platform_with_backend(AudioBackendKind::AAudio, on_event)
+        Self::spawn_platform_with_backend(crate::sink::default_android_backend(), on_event)
     }
 
     /// Spawns a live platform audio engine with the requested output backend (`AAudio` or `OpenSL ES` on Android).
@@ -116,16 +120,35 @@ impl AudioEngine {
         let (producer, consumer, shared) = create_realtime_channel(DEFAULT_RING_SAMPLES, 48_000);
         let (backend_kind, output_stream, actual_sr) =
             match open_platform_stream_with_backend(preferred, 48_000, consumer) {
-                Ok(mut stream) => {
+                Ok(stream) => {
                     let kind = stream.backend_kind();
                     let sr = stream.actual_sample_rate_hz();
-                    let _ = stream.start();
+                    // Defer starting hardware output until the first track is loaded/played so
+                    // we never flash 48 kHz on Hi-Fi DACs before knowing the track's native rate.
                     (kind, Some(stream), sr)
                 }
                 Err(_) => (AudioBackendKind::Null, None, 48_000),
             };
         shared.set_output_sample_rate_hz(actual_sr);
         Self::spawn_with_producer(producer, shared, backend_kind, output_stream, on_event)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn spawn_with_stream_for_test<F>(
+        initial_sample_rate_hz: u32,
+        make_stream: impl FnOnce(RealtimeConsumer) -> Box<dyn RealtimeOutputStream>,
+        on_event: F,
+    ) -> Self
+    where
+        F: Fn(AudioEngineEvent) + Send + 'static,
+    {
+        let (producer, consumer, shared) =
+            create_realtime_channel(DEFAULT_RING_SAMPLES, initial_sample_rate_hz);
+        let stream = make_stream(consumer);
+        let kind = stream.backend_kind();
+        let sr = stream.actual_sample_rate_hz();
+        shared.set_output_sample_rate_hz(sr);
+        Self::spawn_with_producer(producer, shared, kind, Some(stream), on_event)
     }
 
     /// Spawns a deterministic headless engine returning the [`RealtimeConsumer`] for
@@ -315,6 +338,7 @@ fn run_decode_loop<F>(
     F: Fn(AudioEngineEvent),
 {
     let out_sr = shared.output_sample_rate_hz();
+    let mut desired_output_sr: u32 = out_sr;
     let mut dsd_enabled = true;
     let mut eq = TenBandEqChain::new_flat(out_sr);
     let mut decoder: Option<Box<dyn AudioDecoder>> = None;
@@ -333,38 +357,88 @@ fn run_decode_loop<F>(
 
     let mut total_written_samples: u64 = 0;
 
-    // Hardware stream lifecycle & self-healing watchdog (fixes post-call / route-switch hangs!)
-    let mut hardware_paused = false;
+    // Hardware stream lifecycle & self-healing watchdog (fixes post-call / short-video / route-switch hangs!)
+    // Starts paused on cold boot until first LoadAndPlay / Play runs.
+    let mut hardware_paused = output_stream.is_some();
     let mut paused_since: Option<Instant> = None;
     let mut last_watchdog_check = Instant::now();
     let mut last_observed_frames = shared.played_frames();
+    let mut last_observed_cb_ticks = shared.callback_ticks();
     let mut stalled_since: Option<Instant> = None;
     let mut last_recover_attempt: Option<Instant> = None;
 
+    let apply_output_sample_rate =
+        |new_sr: u32,
+         fold_progress: bool,
+         shared: &Arc<RealtimeSharedState>,
+         base_position_ms: &Arc<AtomicU64>,
+         resampler: &mut StereoResampler,
+         eq: &mut TenBandEqChain,
+         decoder: &Option<Box<dyn AudioDecoder>>,
+         last_observed_frames: &mut u64| {
+            let old_sr = shared.output_sample_rate_hz();
+            if new_sr == old_sr {
+                return;
+            }
+            if fold_progress {
+                let elapsed_ms = shared
+                    .played_frames()
+                    .saturating_mul(1_000)
+                    .checked_div(u64::from(old_sr))
+                    .unwrap_or(0);
+                if elapsed_ms > 0 {
+                    let prev = base_position_ms.load(Ordering::Acquire);
+                    base_position_ms.store(prev.saturating_add(elapsed_ms), Ordering::Release);
+                }
+                shared.reset_played_frames(0);
+                *last_observed_frames = 0;
+            }
+            shared.set_output_sample_rate_hz(new_sr);
+            eq.set_sample_rate(new_sr);
+            if let Some(dec) = decoder.as_ref() {
+                *resampler = StereoResampler::new(dec.output_spec().sample_rate_hz, new_sr);
+            }
+        };
+
     let ensure_hardware_running = |output_stream: &mut Option<Box<dyn RealtimeOutputStream>>,
                                    shared: &Arc<RealtimeSharedState>,
+                                   base_position_ms: &Arc<AtomicU64>,
                                    resampler: &mut StereoResampler,
                                    eq: &mut TenBandEqChain,
                                    decoder: &Option<Box<dyn AudioDecoder>>,
                                    hardware_paused: &mut bool,
                                    paused_since: &mut Option<Instant>,
+                                   last_observed_frames: &mut u64,
+                                   last_observed_cb_ticks: &mut u64,
+                                   target_sr_override: Option<u32>,
                                    force_recover: bool| {
         *paused_since = None;
         if let Some(stream) = output_stream.as_mut() {
-            let res = if force_recover || stream.is_disconnected() {
+            let res = if let Some(req_sr) = target_sr_override {
+                if force_recover {
+                    let _ = stream.reconfigure_sample_rate(req_sr);
+                    stream.recover_stream()
+                } else {
+                    stream.reconfigure_sample_rate(req_sr)
+                }
+            } else if force_recover || stream.is_disconnected() {
                 stream.recover_stream()
             } else {
                 stream.ensure_running()
             };
             if let Ok(new_sr) = res {
                 *hardware_paused = false;
-                if new_sr != shared.output_sample_rate_hz() {
-                    shared.set_output_sample_rate_hz(new_sr);
-                    eq.set_sample_rate(new_sr);
-                    if let Some(dec) = decoder.as_ref() {
-                        *resampler = StereoResampler::new(dec.output_spec().sample_rate_hz, new_sr);
-                    }
-                }
+                *last_observed_cb_ticks = shared.callback_ticks();
+                apply_output_sample_rate(
+                    new_sr,
+                    target_sr_override.is_none(),
+                    shared,
+                    base_position_ms,
+                    resampler,
+                    eq,
+                    decoder,
+                    last_observed_frames,
+                );
             }
         }
     };
@@ -409,8 +483,8 @@ fn run_decode_loop<F>(
                         });
                         if should_switch {
                             if let Some(old_stream) = output_stream.take() {
-                                let was_playing = shared.is_playing();
-                                let target_sr = shared.output_sample_rate_hz();
+                                let was_playing = shared.is_playing() || pending_start_play;
+                                let target_sr = desired_output_sr;
                                 match old_stream.into_consumer() {
                                     Some(consumer) => {
                                         match open_platform_stream_with_backend(
@@ -421,16 +495,16 @@ fn run_decode_loop<F>(
                                                 let new_sr = new_stream.actual_sample_rate_hz();
                                                 backend_kind
                                                     .store(live_kind.to_u8(), Ordering::Release);
-                                                if new_sr != shared.output_sample_rate_hz() {
-                                                    shared.set_output_sample_rate_hz(new_sr);
-                                                    eq.set_sample_rate(new_sr);
-                                                    if let Some(dec) = decoder.as_ref() {
-                                                        resampler = StereoResampler::new(
-                                                            dec.output_spec().sample_rate_hz,
-                                                            new_sr,
-                                                        );
-                                                    }
-                                                }
+                                                apply_output_sample_rate(
+                                                    new_sr,
+                                                    true,
+                                                    &shared,
+                                                    &base_position_ms,
+                                                    &mut resampler,
+                                                    &mut eq,
+                                                    &decoder,
+                                                    &mut last_observed_frames,
+                                                );
                                                 if was_playing {
                                                     let _ = new_stream.start();
                                                     hardware_paused = false;
@@ -441,6 +515,7 @@ fn run_decode_loop<F>(
                                                 }
                                                 stalled_since = None;
                                                 last_observed_frames = shared.played_frames();
+                                                last_observed_cb_ticks = shared.callback_ticks();
                                                 output_stream = Some(new_stream);
                                             }
                                             Err(_) => {
@@ -467,15 +542,20 @@ fn run_decode_loop<F>(
                         ensure_hardware_running(
                             &mut output_stream,
                             &shared,
+                            &base_position_ms,
                             &mut resampler,
                             &mut eq,
                             &decoder,
                             &mut hardware_paused,
                             &mut paused_since,
+                            &mut last_observed_frames,
+                            &mut last_observed_cb_ticks,
+                            None,
                             false,
                         );
                         stalled_since = None;
                         last_observed_frames = shared.played_frames();
+                        last_observed_cb_ticks = shared.callback_ticks();
                         shared.set_playing(true);
                     }
                     EngineCommand::Pause => {
@@ -521,17 +601,6 @@ fn run_decode_loop<F>(
                         eq.reset_state();
                         active_gen = generation_id;
 
-                        ensure_hardware_running(
-                            &mut output_stream,
-                            &shared,
-                            &mut resampler,
-                            &mut eq,
-                            &decoder,
-                            &mut hardware_paused,
-                            &mut paused_since,
-                            false,
-                        );
-
                         match open_decoder(&path, dsd_enabled) {
                             Ok(mut dec) => {
                                 let actual_start = if start_ms > 0 {
@@ -542,8 +611,30 @@ fn run_decode_loop<F>(
                                 let dec_spec = dec.output_spec();
                                 let src_hz = dec.source_sample_rate_hz();
                                 let dur = dec.duration_ms();
-                                let cur_out_sr = shared.output_sample_rate_hz();
+                                desired_output_sr =
+                                    normalize_target_sample_rate(dec_spec.sample_rate_hz);
 
+                                // Pause RT playback gate before reconfiguring the hardware sample
+                                // rate so rate transitions are click-free and report the exact new
+                                // negotiated rate in `TrackStarted` (D8 / SRC unlock).
+                                shared.set_playing(false);
+                                pending_start_play = true;
+                                ensure_hardware_running(
+                                    &mut output_stream,
+                                    &shared,
+                                    &base_position_ms,
+                                    &mut resampler,
+                                    &mut eq,
+                                    &None,
+                                    &mut hardware_paused,
+                                    &mut paused_since,
+                                    &mut last_observed_frames,
+                                    &mut last_observed_cb_ticks,
+                                    Some(desired_output_sr),
+                                    false,
+                                );
+
+                                let cur_out_sr = shared.output_sample_rate_hz();
                                 resampler =
                                     StereoResampler::new(dec_spec.sample_rate_hz, cur_out_sr);
                                 eq.set_sample_rate(cur_out_sr);
@@ -552,10 +643,7 @@ fn run_decode_loop<F>(
                                 base_position_ms.store(actual_start, Ordering::Release);
                                 shared.reset_played_frames(0);
                                 last_observed_frames = 0;
-                                // Wait for the first decoded PCM block to enter `rtrb` before
-                                // opening the RT gate so AAudio never sees startup xruns.
-                                shared.set_playing(false);
-                                pending_start_play = true;
+                                last_observed_cb_ticks = shared.callback_ticks();
 
                                 decoder = Some(dec);
                                 on_event(AudioEngineEvent::TrackStarted {
@@ -566,6 +654,7 @@ fn run_decode_loop<F>(
                                 });
                             }
                             Err(err) => {
+                                pending_start_play = false;
                                 shared.set_playing(false);
                                 decoder = None;
                                 on_event(AudioEngineEvent::TrackError {
@@ -586,11 +675,15 @@ fn run_decode_loop<F>(
                             ensure_hardware_running(
                                 &mut output_stream,
                                 &shared,
+                                &base_position_ms,
                                 &mut resampler,
                                 &mut eq,
                                 &decoder,
                                 &mut hardware_paused,
                                 &mut paused_since,
+                                &mut last_observed_frames,
+                                &mut last_observed_cb_ticks,
+                                None,
                                 false,
                             );
                         }
@@ -609,6 +702,7 @@ fn run_decode_loop<F>(
                                 base_position_ms.store(actual_ms, Ordering::Release);
                                 shared.reset_played_frames(0);
                                 last_observed_frames = 0;
+                                last_observed_cb_ticks = shared.callback_ticks();
                             }
                         }
                     }
@@ -620,27 +714,42 @@ fn run_decode_loop<F>(
             break;
         }
 
-        // Periodic hardware stream lifecycle & stall watchdog (runs even when ring buffer is full!)
+        // Periodic hardware stream lifecycle & self-healing stall watchdog.
+        // CRITICAL: runs whenever `shared.is_playing() || pending_start_play` so a dead/preempted
+        // AAudio/OpenSL stream after a phone call, short video, or voice message NEVER deadlocks
+        // `pending_start_play` or freezes progress!
         if let Some(stream) = output_stream.as_ref() {
             let now = Instant::now();
-            if shared.is_playing() {
+            if shared.is_playing() || pending_start_play {
                 if now.duration_since(last_watchdog_check) >= Duration::from_millis(200) {
                     last_watchdog_check = now;
                     let disconnected = stream.is_disconnected();
                     let cur_frames = shared.played_frames();
-                    let ring_has_audio =
-                        producer.slots() < DEFAULT_RING_SAMPLES.saturating_sub(256);
+                    let cur_cb_ticks = shared.callback_ticks();
+                    let ring_cap = producer.buffer().capacity();
+                    let ring_has_audio = producer.slots() < ring_cap.saturating_sub(64);
 
-                    let stalled = if cur_frames != last_observed_frames {
+                    let cb_advanced = cur_cb_ticks != last_observed_cb_ticks;
+                    let frames_advanced = cur_frames != last_observed_frames;
+
+                    let stalled = if cb_advanced
+                        && (!shared.is_playing() || !ring_has_audio || frames_advanced)
+                    {
+                        last_observed_cb_ticks = cur_cb_ticks;
                         last_observed_frames = cur_frames;
                         stalled_since = None;
                         false
-                    } else if ring_has_audio {
-                        let start = *stalled_since.get_or_insert(now);
-                        now.duration_since(start) >= Duration::from_millis(750)
                     } else {
-                        stalled_since = None;
-                        false
+                        if cb_advanced {
+                            last_observed_cb_ticks = cur_cb_ticks;
+                        }
+                        if frames_advanced {
+                            last_observed_frames = cur_frames;
+                        }
+                        let start = *stalled_since.get_or_insert(now);
+                        // 650ms clears normal Android deep-buffer cold-start (~320ms) while
+                        // recovering zombie streams well within 1 second.
+                        now.duration_since(start) >= Duration::from_millis(650)
                     };
 
                     if disconnected || stalled {
@@ -652,17 +761,21 @@ fn run_decode_loop<F>(
                             ensure_hardware_running(
                                 &mut output_stream,
                                 &shared,
+                                &base_position_ms,
                                 &mut resampler,
                                 &mut eq,
                                 &decoder,
                                 &mut hardware_paused,
                                 &mut paused_since,
+                                &mut last_observed_frames,
+                                &mut last_observed_cb_ticks,
+                                None,
                                 true,
                             );
                         }
                     }
                 }
-            } else if !pending_start_play && !hardware_paused {
+            } else if !hardware_paused {
                 if let Some(since) = paused_since {
                     // Yield the hardware AAudio stream cleanly ~80ms after pause (well past 5ms micro-fade)
                     if now.duration_since(since) >= Duration::from_millis(80) {
@@ -698,11 +811,15 @@ fn run_decode_loop<F>(
                         ensure_hardware_running(
                             &mut output_stream,
                             &shared,
+                            &base_position_ms,
                             &mut resampler,
                             &mut eq,
                             &decoder,
                             &mut hardware_paused,
                             &mut paused_since,
+                            &mut last_observed_frames,
+                            &mut last_observed_cb_ticks,
+                            None,
                             false,
                         );
                         shared.set_playing(true);
@@ -771,7 +888,13 @@ fn run_decode_loop<F>(
             }
             Ok(DecodeOutcome::Eof) => {
                 let ended_gen = active_gen;
-                if let Some(next) = preloaded_next.take() {
+                let can_gapless = preloaded_next.as_ref().is_some_and(|next| {
+                    output_stream.is_none()
+                        || normalize_target_sample_rate(next.decoder.output_spec().sample_rate_hz)
+                            == desired_output_sr
+                });
+                if can_gapless {
+                    let next = preloaded_next.take().unwrap();
                     // Seamless Gapless switch without flushing ring buffer or introducing silence!
                     let dec_spec = next.decoder.output_spec();
                     let src_hz = next.decoder.source_sample_rate_hz();
@@ -783,6 +906,7 @@ fn run_decode_loop<F>(
                     duration_ms.store(dur, Ordering::Release);
                     base_position_ms.store(0, Ordering::Release);
                     shared.reset_played_frames(0);
+                    last_observed_frames = 0;
                     active_gen = next.generation_id;
                     decoder = Some(next.decoder);
                     decoder_eof = false;
@@ -798,6 +922,9 @@ fn run_decode_loop<F>(
                         duration_ms: dur,
                     });
                 } else {
+                    // Either no next track or next track has a different native sample rate:
+                    // drain Track A completely so Track B reconfigures the Hi-Fi DAC without SRC!
+                    preloaded_next = None;
                     decoder_eof = true;
                     pending_drain_eof = Some(ended_gen);
                 }

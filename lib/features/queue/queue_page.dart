@@ -1,8 +1,8 @@
 import 'dart:async';
 
-import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:windchime/app/platform/windchime_haptics.dart';
 import 'package:windchime/app/shell/navigation_state.dart';
 import 'package:windchime/app/state/windchime_state.dart';
 import 'package:windchime/app/theme/windchime_glass_theme.dart';
@@ -319,7 +319,7 @@ class _WindChimeQueuePageState extends ConsumerState<WindChimeQueuePage>
               semanticLabel: l10n.locatePlayingTrack,
               onTap: total > 0
                   ? () {
-                      HapticFeedback.selectionClick();
+                      WindChimeHaptics.tap();
                       _scrollToCurrentTrack(animate: true);
                     }
                   : null,
@@ -521,7 +521,7 @@ class _QueueItemRowState extends State<_QueueItemRow>
       final clamped = delta.dx.clamp(-140.0, 0.0);
       final crossed = clamped.abs() >= _deleteThresholdPx;
       if (crossed != _crossedDeleteThreshold) {
-        HapticFeedback.mediumImpact();
+        WindChimeHaptics.heavy();
         _crossedDeleteThreshold = crossed;
       }
       setState(() {
@@ -540,7 +540,7 @@ class _QueueItemRowState extends State<_QueueItemRow>
         if (target >= 0 && target < widget.totalCount) {
           _lastSwapTime = now;
           _slotAnchorY += dir * _WindChimeQueuePageState._rowExtent;
-          HapticFeedback.selectionClick();
+          WindChimeHaptics.tick();
           widget.onSwapAdjacent(fromIdx, target);
         }
       }

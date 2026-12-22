@@ -1,10 +1,10 @@
 import 'dart:async';
 import 'dart:math' as math;
 
-import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:windchime/app/platform/platform_bridge.dart';
+import 'package:windchime/app/platform/windchime_haptics.dart';
 import 'package:windchime/app/shell/navigation_state.dart';
 import 'package:windchime/app/state/windchime_state.dart';
 import 'package:windchime/app/theme/windchime_glass_theme.dart';
@@ -74,7 +74,7 @@ class _WindChimePlayerPageState extends ConsumerState<WindChimePlayerPage> {
           snap.min == _hwVolume.min) {
         return;
       }
-      HapticFeedback.selectionClick();
+      WindChimeHaptics.tick();
       setState(() => _hwVolume = snap);
     });
     unawaited(_syncInitialVolume());
@@ -127,7 +127,7 @@ class _WindChimePlayerPageState extends ConsumerState<WindChimePlayerPage> {
   }
 
   Future<void> _cyclePlayMode(PlayModeDto current, WindChimeL10n l10n) async {
-    HapticFeedback.selectionClick();
+    WindChimeHaptics.tap();
     // Exact original `play_taskbar_index.html:173-176` cycle order & toast strings
     final next = switch (current) {
       PlayModeDto.listLoop => PlayModeDto.singleLoop,
@@ -140,6 +140,7 @@ class _WindChimePlayerPageState extends ConsumerState<WindChimePlayerPage> {
   }
 
   Future<void> _toggleFavoriteWithBounce(bool currentlyFavorite) async {
+    WindChimeHaptics.tap();
     // Heart emotional bounce: like 1.0 -> 1.2 -> 1.0; unlike 1.0 -> 0.8 -> 1.0 (`update.js:179-189`)
     setState(() => _heartScale = currentlyFavorite ? 0.80 : 1.20);
     unawaited(ref.read(engineControllerProvider).toggleCurrentFavorite());
@@ -376,9 +377,12 @@ class _WindChimePlayerPageState extends ConsumerState<WindChimePlayerPage> {
             isActive: sleepActive,
             pressedScale: WindChimeMotion.scaleButtonPress,
             semanticLabel: l10n.sleepTimer,
-            onTap: () => ref
-                .read(shellNavigationProvider.notifier)
-                .openModal(ActiveModalKind.sleepTimer),
+            onTap: () {
+              WindChimeHaptics.tap();
+              ref
+                  .read(shellNavigationProvider.notifier)
+                  .openModal(ActiveModalKind.sleepTimer);
+            },
             builder: (_, fg, _) => WindChimeIcon(
               WindChimeIconData.sleepTimer,
               size: 20,
@@ -426,7 +430,11 @@ class _WindChimePlayerPageState extends ConsumerState<WindChimePlayerPage> {
           .clamp(minStep, maxStep);
       _lastLocalVolumeEditAt = DateTime.now();
       if (nextLevel != _hwVolume.current) {
-        HapticFeedback.selectionClick();
+        if ((maxStep - minStep) > 30) {
+          WindChimeHaptics.tickThrottled();
+        } else {
+          WindChimeHaptics.tick();
+        }
         setState(
           () => _hwVolume = HardwareVolumeSnapshot(
             min: minStep,
@@ -481,7 +489,10 @@ class _WindChimePlayerPageState extends ConsumerState<WindChimePlayerPage> {
                   behavior: HitTestBehavior.opaque,
                   onTap: expanded
                       ? null
-                      : () => unawaited(_setVolumeExpanded(true)),
+                      : () {
+                          WindChimeHaptics.tap();
+                          unawaited(_setVolumeExpanded(true));
+                        },
                   onTapDown: expanded
                       ? (d) => handleDrag(d.localPosition.dx, liveW)
                       : null,
@@ -643,7 +654,7 @@ class _WindChimePlayerPageState extends ConsumerState<WindChimePlayerPage> {
                 semanticLabel: l10n.prevTrack,
                 onTap: () {
                   if (!hasTrack) return;
-                  HapticFeedback.lightImpact();
+                  WindChimeHaptics.impact();
                   unawaited(rust_pb.prevTrack());
                 },
                 builder: (_, fg, _) => WindChimeIcon(
@@ -670,6 +681,7 @@ class _WindChimePlayerPageState extends ConsumerState<WindChimePlayerPage> {
                 onTap: () {
                   // Strict no-op when no song is loaded (cover must NOT spin!)
                   if (!hasTrack) return;
+                  WindChimeHaptics.impact();
                   unawaited(rust_pb.togglePlayPause());
                 },
                 builder: (_, fg, _) => WindChimePlayPauseMorphIcon(
@@ -695,7 +707,7 @@ class _WindChimePlayerPageState extends ConsumerState<WindChimePlayerPage> {
                 semanticLabel: l10n.nextTrack,
                 onTap: () {
                   if (!hasTrack) return;
-                  HapticFeedback.lightImpact();
+                  WindChimeHaptics.impact();
                   unawaited(rust_pb.nextTrack());
                 },
                 builder: (_, fg, _) => WindChimeIcon(
@@ -759,6 +771,8 @@ class _PlayerProgressBarSlot extends ConsumerWidget {
       onScrubUpdate: (ms) => ref
           .read(playbackPositionProvider.notifier)
           .setScrubbing(true, previewPositionMs: ms),
+      onScrubCancel: () =>
+          ref.read(playbackPositionProvider.notifier).setScrubbing(false),
       onSeekCommit: (ms) =>
           unawaited(ref.read(engineControllerProvider).seekAndSync(ms)),
     );

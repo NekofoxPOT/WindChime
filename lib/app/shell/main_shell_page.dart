@@ -18,6 +18,7 @@ import 'package:windchime/features/onboarding/onboarding_overlay.dart';
 import 'package:windchime/features/player/player_page.dart';
 import 'package:windchime/features/player/sleep_timer_modal.dart';
 import 'package:windchime/features/queue/queue_page.dart';
+import 'package:windchime/features/settings/avatar_crop_modal.dart';
 import 'package:windchime/features/settings/hsv_color_picker_modal.dart';
 import 'package:windchime/features/settings/settings_page.dart';
 
@@ -84,6 +85,21 @@ class _WindChimeMainShellPageState
   Widget build(BuildContext context) {
     // Strictly select only discrete non-5Hz slices so 200ms progress ticks NEVER rebuild shell!
     final isLightCover = WindChimeGlassTheme.of(context).isLightCover;
+
+    // Secondary anti-flash gate: if launched with deferred `autoStartEngine: true` (e.g. without
+    // pre-bootstrapping in `main()`), hold a clean pearl canvas until SQLite settings & onboarding
+    // status have hydrated so the main Player UI NEVER flashes ahead of Welcome Onboarding.
+    if (widget.autoStartEngine) {
+      final readyOrErrored = ref.watch(
+        engineBootstrapProvider.select((s) => s.ready || s.error != null),
+      );
+      if (!readyOrErrored) {
+        return const Scaffold(
+          backgroundColor: Color(0xFFF6F4F7),
+          body: SizedBox.expand(),
+        );
+      }
+    }
 
     // Sync PageController reactively whenever activePage changes
     ref.listen<int>(
@@ -255,6 +271,7 @@ class _AnimatedModalHostState extends State<_AnimatedModalHost>
   late final AnimationController _controller;
   ActiveModalKind _renderedModal = ActiveModalKind.none;
   ConfirmDialogPayload? _cachedConfirmPayload;
+  AvatarSourceImage? _cachedAvatarCropSource;
 
   @override
   void initState() {
@@ -272,7 +289,8 @@ class _AnimatedModalHostState extends State<_AnimatedModalHost>
     super.didUpdateWidget(oldWidget);
     if (oldWidget.nav.activeModal != widget.nav.activeModal ||
         oldWidget.nav.detailTrackId != widget.nav.detailTrackId ||
-        oldWidget.nav.confirmDialog != widget.nav.confirmDialog) {
+        oldWidget.nav.confirmDialog != widget.nav.confirmDialog ||
+        oldWidget.nav.avatarCropSource != widget.nav.avatarCropSource) {
       _syncFromNav(widget.nav, animate: true);
     }
   }
@@ -281,6 +299,7 @@ class _AnimatedModalHostState extends State<_AnimatedModalHost>
     return kind == ActiveModalKind.sleepTimer ||
         kind == ActiveModalKind.colorPicker ||
         kind == ActiveModalKind.confirmDialog ||
+        kind == ActiveModalKind.avatarCrop ||
         kind == ActiveModalKind.onboarding;
   }
 
@@ -288,6 +307,7 @@ class _AnimatedModalHostState extends State<_AnimatedModalHost>
     if (_isRootModal(nav.activeModal)) {
       _renderedModal = nav.activeModal;
       _cachedConfirmPayload = nav.confirmDialog;
+      _cachedAvatarCropSource = nav.avatarCropSource;
       if (animate) {
         _controller.forward();
       } else {
@@ -328,6 +348,8 @@ class _AnimatedModalHostState extends State<_AnimatedModalHost>
       ActiveModalKind.colorPicker => const WindChimeColorPickerModal(),
       ActiveModalKind.confirmDialog when _cachedConfirmPayload != null =>
         WindChimeConfirmDialogModal(payload: _cachedConfirmPayload!),
+      ActiveModalKind.avatarCrop when _cachedAvatarCropSource != null =>
+        WindChimeAvatarCropModal(source: _cachedAvatarCropSource!),
       ActiveModalKind.onboarding => Consumer(
         builder: (context, ref, _) => WindChimeOnboardingOverlay(
           onFinished: () =>

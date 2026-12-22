@@ -8,15 +8,22 @@ import 'package:windchime/app/theme/windchime_motion.dart';
 
 /// Root 100% Pure Native Flutter WindChime (铃音) Application.
 class WindChimeApp extends StatelessWidget {
-  const WindChimeApp({super.key, this.autoStartEngine = true});
+  const WindChimeApp({
+    super.key,
+    this.autoStartEngine = true,
+    this.container,
+  });
 
   final bool autoStartEngine;
+  final ProviderContainer? container;
 
   @override
   Widget build(BuildContext context) {
-    return ProviderScope(
-      child: _WindChimeThemedRoot(autoStartEngine: autoStartEngine),
-    );
+    final root = _WindChimeThemedRoot(autoStartEngine: autoStartEngine);
+    if (container != null) {
+      return UncontrolledProviderScope(container: container!, child: root);
+    }
+    return ProviderScope(child: root);
   }
 }
 

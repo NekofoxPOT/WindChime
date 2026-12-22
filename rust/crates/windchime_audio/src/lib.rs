@@ -20,8 +20,9 @@ pub use ring::{
     create_realtime_channel, RealtimeConsumer, RealtimeSharedState, DEFAULT_RING_SAMPLES,
 };
 pub use sink::{
-    open_platform_stream, AudioBackendKind, AudioSink, AudioSinkError, NullAudioSink,
-    RealtimeOutputStream,
+    candidate_output_sample_rates, default_android_backend, is_aaudio_supported_on_device,
+    normalize_target_sample_rate, open_platform_stream, AudioBackendKind, AudioSink,
+    AudioSinkError, NullAudioSink, RealtimeOutputStream,
 };
 
 /// Monotonic generation identifier used to invalidate stale seek / track callbacks.
@@ -43,6 +44,12 @@ impl GenerationCounter {
 
     pub fn bump(&self) -> u64 {
         self.inner.fetch_add(1, Ordering::AcqRel) + 1
+    }
+
+    /// Advances the counter to at least `min_gen` without ever moving backwards,
+    /// returning the resulting generation value.
+    pub fn ensure_at_least(&self, min_gen: u64) -> u64 {
+        self.inner.fetch_max(min_gen, Ordering::AcqRel).max(min_gen)
     }
 }
 
@@ -133,6 +140,44 @@ mod tests {
         assert_eq!(gen.bump(), 1);
         assert_eq!(gen.bump(), 2);
         assert_eq!(gen.current(), 2);
+        assert_eq!(gen.ensure_at_least(1), 2);
+        assert_eq!(gen.ensure_at_least(5), 5);
+        assert_eq!(gen.current(), 5);
+    }
+
+    #[test]
+    fn candidate_sample_rates_preserve_clock_families_without_forced_src() {
+        assert_eq!(normalize_target_sample_rate(44_100), 44_100);
+        assert_eq!(normalize_target_sample_rate(88_200), 88_200);
+        assert_eq!(normalize_target_sample_rate(96_000), 96_000);
+        assert_eq!(normalize_target_sample_rate(176_400), 176_400);
+        assert_eq!(normalize_target_sample_rate(192_000), 192_000);
+        assert_eq!(normalize_target_sample_rate(22_050), 44_100);
+        assert_eq!(normalize_target_sample_rate(32_000), 48_000);
+
+        assert_eq!(candidate_output_sample_rates(44_100), vec![44_100, 48_000]);
+        assert_eq!(candidate_output_sample_rates(48_000), vec![48_000]);
+        assert_eq!(
+            candidate_output_sample_rates(88_200),
+            vec![88_200, 44_100, 48_000]
+        );
+        assert_eq!(candidate_output_sample_rates(96_000), vec![96_000, 48_000]);
+        assert_eq!(
+            candidate_output_sample_rates(176_400),
+            vec![176_400, 88_200, 44_100, 48_000]
+        );
+        assert_eq!(
+            candidate_output_sample_rates(192_000),
+            vec![192_000, 96_000, 48_000]
+        );
+        assert_eq!(
+            candidate_output_sample_rates(352_800),
+            vec![352_800, 176_400, 88_200, 44_100, 48_000]
+        );
+        assert_eq!(
+            candidate_output_sample_rates(384_000),
+            vec![384_000, 192_000, 96_000, 48_000]
+        );
     }
 
     #[test]
@@ -279,6 +324,202 @@ mod tests {
             "DSD streaming must create 0 temporary files"
         );
 
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn dynamic_sample_rate_reconfigure_and_watchdog_recovery() {
+        use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
+        use std::sync::Arc;
+
+        struct MockHiFiStream {
+            consumer: Arc<std::sync::Mutex<Option<RealtimeConsumer>>>,
+            stop_flag: Arc<AtomicBool>,
+            stalled: Arc<AtomicBool>,
+            requested_sr: u32,
+            actual_sr: Arc<AtomicU32>,
+            recover_count: Arc<AtomicUsize>,
+            reconfig_log: Arc<std::sync::Mutex<Vec<u32>>>,
+            pump: Option<std::thread::JoinHandle<()>>,
+        }
+
+        impl MockHiFiStream {
+            fn start_pump(&mut self) {
+                if self.pump.is_some() {
+                    return;
+                }
+                let stop = Arc::clone(&self.stop_flag);
+                let stalled = Arc::clone(&self.stalled);
+                let cons = Arc::clone(&self.consumer);
+                self.pump = Some(std::thread::spawn(move || {
+                    let mut buf = [0.0_f32; 512];
+                    while !stop.load(Ordering::Acquire) {
+                        if !stalled.load(Ordering::Acquire) {
+                            if let Ok(mut guard) = cons.lock() {
+                                if let Some(c) = guard.as_mut() {
+                                    c.fill_stereo_output(&mut buf);
+                                }
+                            }
+                        }
+                        std::thread::sleep(Duration::from_millis(2));
+                    }
+                }));
+            }
+        }
+
+        impl Drop for MockHiFiStream {
+            fn drop(&mut self) {
+                self.stop_flag.store(true, Ordering::Release);
+                if let Some(h) = self.pump.take() {
+                    let _ = h.join();
+                }
+            }
+        }
+
+        impl RealtimeOutputStream for MockHiFiStream {
+            fn backend_kind(&self) -> AudioBackendKind {
+                AudioBackendKind::AAudio
+            }
+            fn actual_sample_rate_hz(&self) -> u32 {
+                self.actual_sr.load(Ordering::Acquire)
+            }
+            fn requested_sample_rate_hz(&self) -> u32 {
+                self.requested_sr
+            }
+            fn start(&mut self) -> Result<(), AudioSinkError> {
+                self.start_pump();
+                Ok(())
+            }
+            fn pause(&mut self) -> Result<(), AudioSinkError> {
+                Ok(())
+            }
+            fn stop(&mut self) -> Result<(), AudioSinkError> {
+                Ok(())
+            }
+            fn ensure_running(&mut self) -> Result<u32, AudioSinkError> {
+                self.start_pump();
+                Ok(self.actual_sample_rate_hz())
+            }
+            fn reconfigure_sample_rate(
+                &mut self,
+                requested_hz: u32,
+            ) -> Result<u32, AudioSinkError> {
+                let norm = normalize_target_sample_rate(requested_hz);
+                self.requested_sr = norm;
+                self.actual_sr.store(norm, Ordering::Release);
+                self.reconfig_log.lock().unwrap().push(norm);
+                self.start_pump();
+                Ok(norm)
+            }
+            fn recover_stream(&mut self) -> Result<u32, AudioSinkError> {
+                self.recover_count.fetch_add(1, Ordering::AcqRel);
+                // Recovering un-stalls the simulated zombie stream and flushes stale samples
+                if let Ok(mut guard) = self.consumer.lock() {
+                    if let Some(c) = guard.as_mut() {
+                        c.discard_stale_now();
+                    }
+                }
+                self.stalled.store(false, Ordering::Release);
+                self.start_pump();
+                Ok(self.actual_sample_rate_hz())
+            }
+        }
+
+        let dir = temp_audio_dir("hifi_reconfig_watchdog");
+        let wav_44k = dir.join("track_44k.wav");
+        let wav_96k = dir.join("track_96k.wav");
+        let dsf_88k = dir.join("track_dsd64.dsf");
+        write_sine_wav(&wav_44k, 44_100, 600, 440.0);
+        write_sine_wav(&wav_96k, 96_000, 600, 880.0);
+        write_test_dsf(&dsf_88k, 8);
+
+        let stalled = Arc::new(AtomicBool::new(false));
+        let recover_count = Arc::new(AtomicUsize::new(0));
+        let reconfig_log = Arc::new(std::sync::Mutex::new(Vec::new()));
+
+        let s_clone = Arc::clone(&stalled);
+        let r_clone = Arc::clone(&recover_count);
+        let l_clone = Arc::clone(&reconfig_log);
+        let (ev_tx, ev_rx) = mpsc::channel();
+        let engine = AudioEngine::spawn_with_stream_for_test(
+            48_000,
+            move |consumer| {
+                Box::new(MockHiFiStream {
+                    consumer: Arc::new(std::sync::Mutex::new(Some(consumer))),
+                    stop_flag: Arc::new(AtomicBool::new(false)),
+                    stalled: s_clone,
+                    requested_sr: 48_000,
+                    actual_sr: Arc::new(AtomicU32::new(48_000)),
+                    recover_count: r_clone,
+                    reconfig_log: l_clone,
+                    pump: None,
+                })
+            },
+            move |ev| {
+                let _ = ev_tx.send(ev);
+            },
+        );
+
+        // 1. Play 44.1 kHz -> output switches directly to 44,100 Hz (zero SRC!)
+        engine.load_and_play(&wav_44k, 1, 0);
+        let ev1 = ev_rx.recv_timeout(Duration::from_secs(2)).unwrap();
+        assert!(matches!(
+            ev1,
+            AudioEngineEvent::TrackStarted {
+                generation_id: 1,
+                source_sample_rate_hz: 44_100,
+                output_sample_rate_hz: 44_100,
+                ..
+            }
+        ));
+
+        // 2. Switch to 96 kHz -> output switches directly to 96,000 Hz (zero SRC!)
+        engine.load_and_play(&wav_96k, 2, 0);
+        let ev2 = ev_rx.recv_timeout(Duration::from_secs(2)).unwrap();
+        assert!(matches!(
+            ev2,
+            AudioEngineEvent::TrackStarted {
+                generation_id: 2,
+                source_sample_rate_hz: 96_000,
+                output_sample_rate_hz: 96_000,
+                ..
+            }
+        ));
+
+        // 3. Switch to DSD64 (.dsf) -> demodulated at 88.2 kHz, output switches to 88,200 Hz!
+        engine.load_and_play(&dsf_88k, 3, 0);
+        let ev3 = ev_rx.recv_timeout(Duration::from_secs(2)).unwrap();
+        assert!(matches!(
+            ev3,
+            AudioEngineEvent::TrackStarted {
+                generation_id: 3,
+                source_sample_rate_hz: 2_822_400,
+                output_sample_rate_hz: 88_200,
+                ..
+            }
+        ));
+        assert_eq!(*reconfig_log.lock().unwrap(), vec![44_100, 96_000, 88_200]);
+
+        // 4. Simulate a post-call / short-video zombie stream stall DURING LoadAndPlay (`pending_start_play`)!
+        stalled.store(true, Ordering::Release);
+        engine.load_and_play(&wav_44k, 4, 0);
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while Instant::now() < deadline {
+            if recover_count.load(Ordering::Acquire) > 0 && engine.snapshot().position_ms > 0 {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(25));
+        }
+        assert!(
+            recover_count.load(Ordering::Acquire) >= 1,
+            "watchdog MUST recover stalled stream even during pending_start_play"
+        );
+        assert!(
+            engine.snapshot().position_ms > 0,
+            "progress MUST advance after watchdog recovers stalled stream"
+        );
+
+        drop(engine);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

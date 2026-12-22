@@ -1,8 +1,8 @@
 import 'dart:async';
 
-import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:windchime/app/platform/windchime_haptics.dart';
 import 'package:windchime/app/shell/navigation_state.dart';
 import 'package:windchime/app/state/windchime_state.dart';
 import 'package:windchime/app/theme/windchime_glass_theme.dart';
@@ -54,6 +54,7 @@ class _WindChimeTabEditorContentState
   }
 
   void _onDragStart(LibraryTabId id, int index, PointerDownEvent e) {
+    WindChimeHaptics.impact();
     setState(() {
       _draggingTabId = id;
       _dragStartGlobalY = e.position.dy;
@@ -79,7 +80,7 @@ class _WindChimeTabEditorContentState
     );
     if (targetIndex != currentIndex) {
       _lastSwapTime = now;
-      HapticFeedback.selectionClick();
+      WindChimeHaptics.tick();
       // Single-step swap toward targetIndex keeps FLIP motion smooth and natural
       final stepTarget = targetIndex > currentIndex
           ? currentIndex + 1
@@ -108,42 +109,50 @@ class _WindChimeTabEditorContentState
     final totalHeight = tabs.length * _rowPitch + 16.0;
 
     return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 16, 16, 14),
+      padding: const EdgeInsets.fromLTRB(6, 16, 6, 14),
       child: Column(
         children: [
           // Header (`files_detail..css:104-121`): 32×32 circular back button + `列表选项`
-          Row(
-            children: [
-              WindChimeTactileButton(
-                useGlassContainer: true,
-                width: 34,
-                height: 34,
-                minTouchSize: 36,
-                circularHitTest: true,
-                borderRadius: BorderRadius.circular(17),
-                pressedScale: WindChimeMotion.scaleButtonPress,
-                semanticLabel: l10n.backToMenu,
-                onTap: widget.onBack,
-                builder: (_, fg, _) => WindChimeIcon(
-                  WindChimeIconData.chevronBack,
-                  size: 18,
-                  color: fg,
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 10),
+            child: Row(
+              children: [
+                WindChimeTactileButton(
+                  useGlassContainer: true,
+                  width: 34,
+                  height: 34,
+                  minTouchSize: 36,
+                  circularHitTest: true,
+                  borderRadius: BorderRadius.circular(17),
+                  pressedScale: WindChimeMotion.scaleButtonPress,
+                  semanticLabel: l10n.backToMenu,
+                  onTap: () {
+                    WindChimeHaptics.tap();
+                    widget.onBack();
+                  },
+                  builder: (_, fg, _) => WindChimeIcon(
+                    WindChimeIconData.chevronBack,
+                    size: 18,
+                    color: fg,
+                  ),
                 ),
-              ),
-              const SizedBox(width: 12),
-              Text(
-                l10n.listOptions,
-                style: TextStyle(
-                  fontSize: 15,
-                  fontWeight: FontWeight.w600,
-                  color: glass.foregroundStrongColor,
+                const SizedBox(width: 12),
+                Text(
+                  l10n.listOptions,
+                  style: TextStyle(
+                    fontSize: 15,
+                    fontWeight: FontWeight.w600,
+                    color: glass.foregroundStrongColor,
+                  ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
           const SizedBox(height: 14),
 
           // In-Place FLIP Reorderable List (`files_detail..css:123-169`)
+          // Each row sits inside 8px horizontal inset (`left: 8, right: 8`) so scaling
+          // the active dragged row up (`1.025×`) NEVER clips against the scroll viewport!
           Expanded(
             child: WindChimeFeatherMask(
               preset: WindChimeFeatherPreset.vertical25,
@@ -156,16 +165,29 @@ class _WindChimeTabEditorContentState
                 child: SizedBox(
                   height: totalHeight,
                   child: Stack(
+                    clipBehavior: Clip.none,
                     children: [
                       for (int index = 0; index < tabs.length; index++)
-                        _buildFlipRow(
-                          entry: tabs[index],
-                          index: index,
-                          isDragging: _draggingTabId == tabs[index].id,
-                          activeLibraryTab: activeLibraryTab,
-                          glass: glass,
-                          l10n: l10n,
-                        ),
+                        if (tabs[index].id != _draggingTabId)
+                          _buildFlipRow(
+                            entry: tabs[index],
+                            index: index,
+                            isDragging: false,
+                            activeLibraryTab: activeLibraryTab,
+                            glass: glass,
+                            l10n: l10n,
+                          ),
+                      // Paint the actively dragged/scaled row LAST so it floats cleanly on top
+                      for (int index = 0; index < tabs.length; index++)
+                        if (tabs[index].id == _draggingTabId)
+                          _buildFlipRow(
+                            entry: tabs[index],
+                            index: index,
+                            isDragging: true,
+                            activeLibraryTab: activeLibraryTab,
+                            glass: glass,
+                            l10n: l10n,
+                          ),
                     ],
                   ),
                 ),
@@ -185,85 +207,129 @@ class _WindChimeTabEditorContentState
     required WindChimeGlassTheme glass,
     required WindChimeL10n l10n,
   }) {
+    final bool highlightRow = isDragging && glass.buttonHighlightEnabled;
+    final Color labelTargetColor = highlightRow
+        ? glass.accentColor
+        : glass.foregroundStrongColor;
+    final Color handleTargetColor = highlightRow
+        ? glass.accentColor
+        : glass.foregroundColor;
+
     return AnimatedPositioned(
       key: ValueKey<LibraryTabId>(entry.id),
       duration: WindChimeMotion.medium,
       curve: WindChimeMotion.jelly,
       top: index * _rowPitch,
-      left: 0,
-      right: 0,
+      left: 10,
+      right: 10,
       height: _rowHeight,
       child: AnimatedOpacity(
         opacity: entry.enabled ? 1.0 : 0.40,
         duration: const Duration(milliseconds: 200),
         curve: Curves.ease,
         child: AnimatedScale(
-          scale: isDragging ? 1.02 : 1.0,
+          scale: isDragging ? 1.025 : 1.0,
           duration: WindChimeMotion.fast,
           curve: WindChimeMotion.jelly,
-          child: WindChimeGlassContainer(
-            height: _rowHeight,
-            borderRadius: BorderRadius.circular(25),
-            padding: const EdgeInsets.symmetric(horizontal: 12),
-            child: Row(
-              children: [
-                // Left: 52×28 Glass Toggle (`files_detail..css:172-204`, smooth 300ms ease color!)
-                WindChimeGlassToggle(
-                  value: entry.enabled,
-                  width: 52,
-                  height: 28,
-                  onChanged: (nextEnabled) async {
-                    final ok = await ref
-                        .read(uiPrefsProvider.notifier)
-                        .toggleLibraryTab(entry.id, nextEnabled);
-                    if (!ok) {
-                      ref
-                          .read(toastProvider.notifier)
-                          .show(l10n.keepAtLeastOneTab);
-                      return;
-                    }
-                    if (!nextEnabled && activeLibraryTab == entry.id) {
-                      final visible = ref.read(uiPrefsProvider).visibleTabs;
-                      if (visible.isNotEmpty) {
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 180),
+            curve: Curves.ease,
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(25),
+              boxShadow: highlightRow
+                  ? [
+                      BoxShadow(
+                        color: glass.accentColor.withValues(alpha: 0.28),
+                        blurRadius: 7,
+                        spreadRadius: 0.5,
+                      ),
+                    ]
+                  : const [],
+            ),
+            foregroundDecoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(25),
+              border: Border.all(
+                color: highlightRow
+                    ? glass.accentColor.withValues(alpha: 0.80)
+                    : Colors.transparent,
+                width: 1.5,
+              ),
+            ),
+            child: WindChimeGlassContainer(
+              height: _rowHeight,
+              borderRadius: BorderRadius.circular(25),
+              surfaceTint: highlightRow
+                  ? glass.accentColor.withValues(alpha: 0.14)
+                  : null,
+              padding: const EdgeInsets.symmetric(horizontal: 12),
+              child: Row(
+                children: [
+                  // Left: 52×28 Glass Toggle (`files_detail..css:172-204`, smooth 300ms ease color!)
+                  WindChimeGlassToggle(
+                    value: entry.enabled,
+                    width: 52,
+                    height: 28,
+                    onChanged: (nextEnabled) async {
+                      WindChimeHaptics.tap();
+                      final ok = await ref
+                          .read(uiPrefsProvider.notifier)
+                          .toggleLibraryTab(entry.id, nextEnabled);
+                      if (!ok) {
                         ref
-                            .read(shellNavigationProvider.notifier)
-                            .selectLibraryTab(visible.first);
+                            .read(toastProvider.notifier)
+                            .show(l10n.keepAtLeastOneTab);
+                        return;
                       }
-                    }
-                  },
-                ),
-                const SizedBox(width: 12),
-                // Middle: Category label
-                Expanded(
-                  child: Text(
-                    l10n.libraryTabLabel(entry.id),
-                    style: TextStyle(
-                      fontSize: 13.5,
-                      fontWeight: FontWeight.w600,
-                      color: glass.foregroundStrongColor,
+                      if (!nextEnabled && activeLibraryTab == entry.id) {
+                        final visible = ref.read(uiPrefsProvider).visibleTabs;
+                        if (visible.isNotEmpty) {
+                          ref
+                              .read(shellNavigationProvider.notifier)
+                              .selectLibraryTab(visible.first);
+                        }
+                      }
+                    },
+                  ),
+                  const SizedBox(width: 12),
+                  // Middle: Category label (highlights in accent color while dragged!)
+                  Expanded(
+                    child: AnimatedDefaultTextStyle(
+                      duration: const Duration(milliseconds: 180),
+                      curve: Curves.ease,
+                      style: TextStyle(
+                        fontSize: 13.5,
+                        fontWeight: FontWeight.w600,
+                        color: labelTargetColor,
+                      ),
+                      child: Text(l10n.libraryTabLabel(entry.id)),
                     ),
                   ),
-                ),
-                // Right: 2-Dot Drag Handle for in-place FLIP swap
-                Listener(
-                  behavior: HitTestBehavior.opaque,
-                  onPointerDown: (e) => _onDragStart(entry.id, index, e),
-                  onPointerMove: _onDragMove,
-                  onPointerUp: (_) => _onDragEnd(),
-                  onPointerCancel: (_) => _onDragEnd(),
-                  child: SizedBox(
-                    width: 36,
-                    height: 44,
-                    child: Center(
-                      child: WindChimeIcon(
-                        WindChimeIconData.dragHandle,
-                        size: 22,
-                        color: glass.foregroundColor,
+                  // Right: 2-Dot Drag Handle for in-place FLIP swap
+                  Listener(
+                    behavior: HitTestBehavior.opaque,
+                    onPointerDown: (e) => _onDragStart(entry.id, index, e),
+                    onPointerMove: _onDragMove,
+                    onPointerUp: (_) => _onDragEnd(),
+                    onPointerCancel: (_) => _onDragEnd(),
+                    child: SizedBox(
+                      width: 36,
+                      height: 44,
+                      child: Center(
+                        child: TweenAnimationBuilder<Color?>(
+                          tween: ColorTween(end: handleTargetColor),
+                          duration: const Duration(milliseconds: 180),
+                          curve: Curves.ease,
+                          builder: (_, color, _) => WindChimeIcon(
+                            WindChimeIconData.dragHandle,
+                            size: 22,
+                            color: color ?? handleTargetColor,
+                          ),
+                        ),
                       ),
                     ),
                   ),
-                ),
-              ],
+                ],
+              ),
             ),
           ),
         ),

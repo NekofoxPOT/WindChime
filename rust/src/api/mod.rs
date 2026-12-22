@@ -7,7 +7,6 @@ pub mod streams;
 
 pub use commands::app::*;
 pub use commands::library::*;
-pub use commands::migrate::*;
 pub use commands::playback::*;
 pub use commands::settings::*;
 pub use dto::*;

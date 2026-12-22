@@ -13,7 +13,10 @@ use std::ptr::{null, null_mut};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::ring::RealtimeConsumer;
-use crate::sink::{AudioBackendKind, AudioSinkError, RealtimeOutputStream};
+use crate::sink::{
+    candidate_output_sample_rates, normalize_target_sample_rate, AudioBackendKind, AudioSinkError,
+    RealtimeOutputStream,
+};
 
 type SLuint32 = u32;
 type SLint32 = i32;
@@ -49,12 +52,14 @@ const SL_PLAYSTATE_PLAYING: SLuint32 = 0x0000_0003;
 
 const SL_SAMPLINGRATE_44_1: SLuint32 = 44_100_000;
 const SL_SAMPLINGRATE_48: SLuint32 = 48_000_000;
+const SL_SAMPLINGRATE_88_2: SLuint32 = 88_200_000;
 const SL_SAMPLINGRATE_96: SLuint32 = 96_000_000;
+const SL_SAMPLINGRATE_176_4: SLuint32 = 176_400_000;
 const SL_SAMPLINGRATE_192: SLuint32 = 192_000_000;
 
-const FRAMES_PER_BUFFER: usize = 480;
+const FRAMES_PER_BUFFER: usize = 960;
 const SAMPLES_PER_BUFFER: usize = FRAMES_PER_BUFFER * 2;
-const NUM_BUFFERS: usize = 2;
+const NUM_BUFFERS: usize = 4;
 
 #[repr(C)]
 struct SLDataLocator_AndroidSimpleBufferQueue {
@@ -235,12 +240,15 @@ extern "C" fn opensles_bq_callback(caller: SLAndroidSimpleBufferQueueItf, p_cont
     }
 }
 
-fn select_opensles_rate(requested_hz: u32) -> (u32, SLuint32) {
-    match requested_hz {
-        44_100 => (44_100, SL_SAMPLINGRATE_44_1),
-        96_000 => (96_000, SL_SAMPLINGRATE_96),
-        192_000 => (192_000, SL_SAMPLINGRATE_192),
-        _ => (48_000, SL_SAMPLINGRATE_48),
+fn to_opensles_milli_hz(sr: u32) -> Option<SLuint32> {
+    match sr {
+        44_100 => Some(SL_SAMPLINGRATE_44_1),
+        48_000 => Some(SL_SAMPLINGRATE_48),
+        88_200 => Some(SL_SAMPLINGRATE_88_2),
+        96_000 => Some(SL_SAMPLINGRATE_96),
+        176_400 => Some(SL_SAMPLINGRATE_176_4),
+        192_000 => Some(SL_SAMPLINGRATE_192),
+        _ => None,
     }
 }
 
@@ -275,13 +283,14 @@ impl OpenSlEsOutputStream {
             active: AtomicBool::new(false),
         }));
 
-        match Self::create_handles(requested_sample_rate_hz, ctx_ptr) {
+        let normalized_req = normalize_target_sample_rate(requested_sample_rate_hz);
+        match Self::create_handles(normalized_req, ctx_ptr) {
             Ok(handles) => {
                 let actual_sr = handles.actual_sr;
                 Ok(Self {
                     handles: Some(handles),
                     ctx_ptr,
-                    requested_sample_rate_hz,
+                    requested_sample_rate_hz: normalized_req,
                     actual_sample_rate_hz: actual_sr,
                 })
             }
@@ -296,15 +305,19 @@ impl OpenSlEsOutputStream {
         requested_sample_rate_hz: u32,
         ctx_ptr: *mut OpenSlEsCallbackContext,
     ) -> Result<OpenSlEsHandles, AudioSinkError> {
-        let (actual_sr, sl_sr) = select_opensles_rate(requested_sample_rate_hz);
-        match Self::create_handles_for_rate(actual_sr, sl_sr, ctx_ptr) {
-            Ok(h) => Ok(h),
-            Err(_) if actual_sr != 48_000 => {
-                // Guaranteed universal fallback rate on every Android device
-                Self::create_handles_for_rate(48_000, SL_SAMPLINGRATE_48, ctx_ptr)
+        let mut last_err: Option<AudioSinkError> = None;
+        for sr in candidate_output_sample_rates(requested_sample_rate_hz) {
+            let Some(sl_sr) = to_opensles_milli_hz(sr) else {
+                continue;
+            };
+            match Self::create_handles_for_rate(sr, sl_sr, ctx_ptr) {
+                Ok(h) => return Ok(h),
+                Err(e) => last_err = Some(e),
             }
-            Err(e) => Err(e),
         }
+        Err(last_err.unwrap_or_else(|| {
+            AudioSinkError::BackendFailure("OpenSL ES failed to open any candidate rate".into())
+        }))
     }
 
     fn create_handles_for_rate(
@@ -527,6 +540,10 @@ impl RealtimeOutputStream for OpenSlEsOutputStream {
         self.actual_sample_rate_hz
     }
 
+    fn requested_sample_rate_hz(&self) -> u32 {
+        self.requested_sample_rate_hz
+    }
+
     fn is_disconnected(&self) -> bool {
         self.handles.is_none()
     }
@@ -602,10 +619,22 @@ impl RealtimeOutputStream for OpenSlEsOutputStream {
         self.recover_stream()
     }
 
+    fn reconfigure_sample_rate(&mut self, requested_hz: u32) -> Result<u32, AudioSinkError> {
+        let normalized = normalize_target_sample_rate(requested_hz);
+        if self.handles.is_some() && self.requested_sample_rate_hz == normalized {
+            return self.ensure_running();
+        }
+        self.requested_sample_rate_hz = normalized;
+        self.recover_stream()
+    }
+
     fn recover_stream(&mut self) -> Result<u32, AudioSinkError> {
         self.destroy_handles();
         if self.ctx_ptr.is_null() {
             return Err(AudioSinkError::NotOpened);
+        }
+        unsafe {
+            (*(*self.ctx_ptr).consumer.get()).discard_stale_now();
         }
         let handles = Self::create_handles(self.requested_sample_rate_hz, self.ctx_ptr)?;
         let actual_sr = handles.actual_sr;

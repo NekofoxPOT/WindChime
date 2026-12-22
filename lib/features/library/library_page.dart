@@ -1,10 +1,10 @@
 import 'dart:async';
 import 'dart:ui';
 
-import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge.dart' show Int64List;
 import 'package:material_ui/material_ui.dart';
+import 'package:windchime/app/platform/windchime_haptics.dart';
 import 'package:windchime/app/shell/navigation_state.dart';
 import 'package:windchime/app/state/windchime_state.dart';
 import 'package:windchime/app/theme/windchime_glass_theme.dart';
@@ -154,7 +154,7 @@ class _WindChimeLibraryPageState extends ConsumerState<WindChimeLibraryPage> {
     final sync = ref.read(librarySyncProvider);
     if (sync.scanning) return;
     final l10n = ref.read(windChimeL10nProvider);
-    HapticFeedback.lightImpact();
+    WindChimeHaptics.impact();
     try {
       await rust_lib.startScan(fullRescan: false);
     } catch (e) {
@@ -321,7 +321,7 @@ class _WindChimeLibraryPageState extends ConsumerState<WindChimeLibraryPage> {
                               selected: selected,
                               glass: glass,
                               onTap: () {
-                                HapticFeedback.selectionClick();
+                                WindChimeHaptics.tap();
                                 ref
                                     .read(shellNavigationProvider.notifier)
                                     .selectLibraryTab(tab);
@@ -501,6 +501,7 @@ class _WindChimeLibraryPageState extends ConsumerState<WindChimeLibraryPage> {
                                   setState(() => _fourDotPressed = true),
                               onPointerUp: (_) {
                                 setState(() => _fourDotPressed = false);
+                                WindChimeHaptics.tap();
                                 ref
                                     .read(shellNavigationProvider.notifier)
                                     .openModal(ActiveModalKind.libraryMenu);
@@ -558,11 +559,16 @@ class _WindChimeLibraryPageState extends ConsumerState<WindChimeLibraryPage> {
                                       glass: glass,
                                       customIcon: WindChimeIconData.listOptions,
                                       label: l10n.listOptions,
-                                      onTap: () => ref
-                                          .read(
-                                            shellNavigationProvider.notifier,
-                                          )
-                                          .openModal(ActiveModalKind.tabEditor),
+                                      onTap: () {
+                                        WindChimeHaptics.tap();
+                                        ref
+                                            .read(
+                                              shellNavigationProvider.notifier,
+                                            )
+                                            .openModal(
+                                              ActiveModalKind.tabEditor,
+                                            );
+                                      },
                                     ),
                                     _buildDetailMenuOption(
                                       glass: glass,
@@ -624,7 +630,7 @@ class _WindChimeLibraryPageState extends ConsumerState<WindChimeLibraryPage> {
             style: TextStyle(
               fontSize: 11.5,
               fontWeight: FontWeight.w600,
-              color: glass.foregroundColor,
+              color: fg,
             ),
           ),
         ],
@@ -854,7 +860,7 @@ class _LibraryTabCardState extends ConsumerState<_LibraryTabCard>
     required List<TrackSummaryDto> fallbackList,
     required int fallbackIndex,
   }) async {
-    HapticFeedback.selectionClick();
+    WindChimeHaptics.tap();
     final tab = widget.tab;
     if (tab == LibraryTabId.folders && drill?.groupId == null) {
       final dirPath =

@@ -150,6 +150,24 @@ class CargoKitPlugin implements Plugin<Project> {
                 platforms.add("android-x64")
             }
 
+            // Respect `:app` `defaultConfig.ndk.abiFilters` (e.g. `arm64-v8a` only — never compile armv7!)
+            def abiFilters = plugin.project.android.defaultConfig.ndk.abiFilters
+            if (abiFilters != null && !abiFilters.isEmpty()) {
+                def abiToPlatform = [
+                    "arm64-v8a"  : "android-arm64",
+                    "armeabi-v7a": "android-arm",
+                    "x86_64"     : "android-x64",
+                    "x86"        : "android-x86",
+                ]
+                def allowed = abiFilters.collect { abiToPlatform[it] }.findAll { it != null }.toSet()
+                def filtered = platforms.findAll { allowed.contains(it) }
+                if (!filtered.isEmpty()) {
+                    platforms = filtered
+                } else if (!allowed.isEmpty()) {
+                    platforms = allowed.toList()
+                }
+            }
+
             // The task name depends on plugin properties, which are not available
             // at this point
             project.getGradle().afterProject {
