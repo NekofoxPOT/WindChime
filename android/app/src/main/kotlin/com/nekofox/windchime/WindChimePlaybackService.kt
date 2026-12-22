@@ -84,9 +84,27 @@ class WindChimePlaybackService : Service() {
         @Volatile
         var commandListener: ((command: String, payload: Map<String, Any?>) -> Unit)? = null
 
+        @Volatile
+        private var activeInstance: WindChimePlaybackService? = null
+
         private val notifRebuildCounter = AtomicLong(0)
 
         fun notificationRebuildCount(): Long = notifRebuildCounter.get()
+
+        /**
+         * Delivers a state sync directly to the live in-process service instance when already
+         * running, bypassing Android 12–14 background `startForegroundService()` restrictions
+         * after transient focus loss (phone calls, QQ/WeChat short voice/video, Bilibili).
+         */
+        fun deliverSyncStateIfRunning(intent: Intent): Boolean {
+            val svc = activeInstance ?: return false
+            svc.mainHandler.post {
+                if (activeInstance === svc) {
+                    svc.handleSyncState(intent)
+                }
+            }
+            return true
+        }
     }
 
     private data class NotificationFingerprint(
@@ -109,7 +127,7 @@ class WindChimePlaybackService : Service() {
     private val mainHandler = Handler(Looper.getMainLooper())
     private val coverExecutor = Executors.newSingleThreadExecutor()
 
-    private var audioFocusRequest: AudioFocusRequest? = null
+    private var audioFocusRequest: Any? = null
     private var hasAudioFocus = false
     private var delayedFocusPending = false
     private var resumeOnFocusGain = false
@@ -193,14 +211,20 @@ class WindChimePlaybackService : Service() {
                 delayedFocusPending = false
                 resumeOnFocusGain = false
                 isDucked = false
+                if (isForegroundActive && currentFingerprint?.isPlaying != true) {
+                    stopForeground(STOP_FOREGROUND_DETACH)
+                    isForegroundActive = false
+                }
                 emitCommand("pause", mapOf("reason" to "audio_focus_loss"))
             }
             AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> {
                 val wasPlaying = currentFingerprint?.isPlaying == true
-                // CRITICAL: Reset focus flag so manual Play tap after a phone call always re-acquires focus!
+                // CRITICAL: Reset focus flag so manual Play tap after a phone call always re-acquires focus,
+                // and OR-preserve `resumeOnFocusGain` across back-to-back transient interruptions (e.g.
+                // consecutive WeChat/QQ short voices or notifications)!
                 hasAudioFocus = false
                 delayedFocusPending = false
-                resumeOnFocusGain = wasPlaying
+                resumeOnFocusGain = resumeOnFocusGain || wasPlaying
                 emitCommand("pause", mapOf("reason" to "audio_focus_loss_transient"))
             }
             AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> {
@@ -214,6 +238,7 @@ class WindChimePlaybackService : Service() {
 
     override fun onCreate() {
         super.onCreate()
+        activeInstance = this
         notificationManager = getSystemService(NotificationManager::class.java)
         audioManager = getSystemService(AudioManager::class.java)
         val powerManager = getSystemService(PowerManager::class.java)
@@ -269,6 +294,9 @@ class WindChimePlaybackService : Service() {
     }
 
     override fun onDestroy() {
+        if (activeInstance === this) {
+            activeInstance = null
+        }
         mainHandler.removeCallbacks(headsetHookCommitRunnable)
         unregisterAudioDeviceCallback()
         unregisterShutdownReceiver()
@@ -298,6 +326,17 @@ class WindChimePlaybackService : Service() {
 
     private fun initMediaSession() {
         mediaSession = MediaSession(this, "WindChimeSession").apply {
+            @Suppress("DEPRECATION")
+            setFlags(
+                MediaSession.FLAG_HANDLES_MEDIA_BUTTONS or
+                    MediaSession.FLAG_HANDLES_TRANSPORT_CONTROLS,
+            )
+            setPlaybackToLocal(
+                AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_MEDIA)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                    .build(),
+            )
             setSessionActivity(buildContentPendingIntent())
             try {
                 val mediaBtnIntent = Intent(this@WindChimePlaybackService, WindChimePlaybackService::class.java).apply {
@@ -634,17 +673,28 @@ class WindChimePlaybackService : Service() {
         lastNotifiedFingerprint = fp
         notifRebuildCounter.incrementAndGet()
 
+        val shouldStayForeground = fp.isPlaying || resumeOnFocusGain || delayedFocusPending
         if (fp.isPlaying) {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                startForeground(
-                    NOTIFICATION_ID,
-                    notification,
-                    ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK,
-                )
-            } else {
-                startForeground(NOTIFICATION_ID, notification)
+            try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    startForeground(
+                        NOTIFICATION_ID,
+                        notification,
+                        ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK,
+                    )
+                } else {
+                    startForeground(NOTIFICATION_ID, notification)
+                }
+                isForegroundActive = true
+            } catch (_: Throwable) {
+                // On Android 12–14 if FGS promotion from background is temporarily disallowed,
+                // keep notification & MediaSession updated without aborting handleSyncState!
+                notificationManager.notify(NOTIFICATION_ID, notification)
             }
-            isForegroundActive = true
+        } else if (shouldStayForeground && isForegroundActive) {
+            // Keep foreground active while awaiting transient focus gain (short voice/video/call)
+            // so Android 12–14 does not stop/freeze the service or block auto-resume FGS!
+            notificationManager.notify(NOTIFICATION_ID, notification)
         } else {
             if (isForegroundActive) {
                 stopForeground(STOP_FOREGROUND_DETACH)
@@ -722,7 +772,6 @@ class WindChimePlaybackService : Service() {
         builder
             .setSmallIcon(R.drawable.ic_notif_music)
             .setColor(SAKURA_ACCENT_COLOR)
-            .setColorized(true)
             .setCategory(Notification.CATEGORY_TRANSPORT)
             .setContentTitle(fp.title)
             .setContentText(fp.artist.ifBlank { fp.album })
@@ -738,6 +787,10 @@ class WindChimePlaybackService : Service() {
             .addAction(nextAction)
             .addAction(favAction)
             .setStyle(style)
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            builder.setColorized(true)
+        }
 
         if (cover != null) {
             builder.setLargeIcon(cover)
@@ -784,6 +837,7 @@ class WindChimePlaybackService : Service() {
             AudioManager.AUDIOFOCUS_REQUEST_GRANTED -> {
                 hasAudioFocus = true
                 delayedFocusPending = false
+                resumeOnFocusGain = false
             }
             AudioManager.AUDIOFOCUS_REQUEST_DELAYED -> {
                 hasAudioFocus = false
@@ -794,6 +848,9 @@ class WindChimePlaybackService : Service() {
             else -> {
                 hasAudioFocus = false
                 delayedFocusPending = false
+                resumeOnFocusGain = false
+                // Pause Rust cleanly if OS denied focus (e.g. active phone call) so UI & engine never desync!
+                emitCommand("pause", mapOf("reason" to "audio_focus_failed"))
             }
         }
     }
@@ -801,7 +858,9 @@ class WindChimePlaybackService : Service() {
     private fun abandonAudioFocus() {
         if (!hasAudioFocus && !delayedFocusPending && audioFocusRequest == null) return
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            audioFocusRequest?.let { audioManager.abandonAudioFocusRequest(it) }
+            (audioFocusRequest as? AudioFocusRequest)?.let {
+                audioManager.abandonAudioFocusRequest(it)
+            }
             audioFocusRequest = null
         } else {
             @Suppress("DEPRECATION")

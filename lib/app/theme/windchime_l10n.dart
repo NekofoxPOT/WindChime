@@ -183,6 +183,22 @@ class WindChimeL10n {
 
   // Settings Hub & Subpages
   String get settingsTitle => isEn ? 'Settings' : '设置';
+  String get changeAvatarSemantic => isEn ? 'Change avatar photo' : '更换头像';
+  String get avatarUpdatedToast => isEn ? 'Avatar updated' : '头像已更新';
+  String get avatarResetToast =>
+      isEn ? 'Restored default icon' : '已恢复默认设置图标';
+  String get resetAvatarTitle => isEn ? 'Restore Default Icon?' : '恢复默认设置图标？';
+  String get resetAvatarMessage => isEn
+      ? 'Remove your custom avatar photo and restore the default settings icon.'
+      : '将移除自定义头像图片，并恢复为默认齿轮图标。';
+  String get resetAvatarConfirm => isEn ? 'Restore' : '恢复默认';
+  String get avatarCropTitle => isEn ? 'Crop Avatar (1:1)' : '裁切头像 (1:1)';
+  String get avatarCropHint =>
+      isEn ? 'Drag or pinch to frame 1:1 area' : '拖动或双指缩放调整 1:1 裁切区域';
+  String get avatarCropReset => isEn ? 'Reset' : '重置';
+  String get avatarCropConfirm => isEn ? 'Apply' : '完成裁切';
+  String get avatarCropFailedToast =>
+      isEn ? 'Failed to save cropped avatar' : '头像裁切保存失败';
   String get uiAppearanceTitle => isEn ? 'UI Appearance' : 'UI 外观设置';
   String get audioDiagnosticsTitle => isEn ? 'Audio' : '音频';
   String get folderManagerTitle => isEn ? 'Library Folders' : '曲库文件夹管理';
@@ -247,6 +263,15 @@ class WindChimeL10n {
             : '调节全屏专辑封面氛围模糊强度');
   String get blurClearLabel => isEn ? '0px Sharp' : '0px 清晰';
   String get blurAmbientLabel => isEn ? '50px Ambient' : '50px 氛围';
+  String get hapticFeedbackTitle => isEn ? 'Haptic Feedback' : '触感震动';
+  String hapticFeedbackSubtitle({
+    required bool enabled,
+    required int percent,
+  }) => enabled
+      ? (isEn ? 'Strength $percent%' : '当前震动强度 $percent%')
+      : (isEn ? 'Interaction vibration disabled' : '已关闭点击与滑动震动反馈');
+  String get hapticLightLabel => isEn ? 'Light' : '轻';
+  String get hapticStrongLabel => isEn ? 'Strong' : '强';
 
   // HSV Color Picker
   String get colorPickerTitle => isEn ? 'Accent Color' : '主题强调色';
@@ -257,11 +282,21 @@ class WindChimeL10n {
   String get resetDefaultColor => isEn ? 'Reset Default' : '恢复默认';
   String get applyAccentColor => isEn ? 'Apply Color' : '应用主题色';
 
-  // Audio Output Interface (AAudio default / OpenSL ES)
+  // Audio Output Interface (AAudio default on Android 8+ / OpenSL ES on Android 7)
   String get backendFallbackTitle => isEn ? 'Audio Output Interface' : '音频输出接口';
   String get backendFallbackHint => isEn
       ? 'AAudio low-latency output is used by default. Switch to OpenSL ES if your device encounters compatibility issues.'
       : '默认使用 AAudio 低延迟输出通道，如遇部分机型兼容性问题可切换为 OpenSL ES。';
+  String get aAudioUnsupportedAndroid7Desc =>
+      isEn ? 'Requires Android 8.0 or above' : '仅支持 Android 8.0 及以上';
+  String backendFallbackHintForDevice({required bool supportsAAudio}) {
+    if (!supportsAAudio) {
+      return isEn
+          ? 'AAudio requires Android 8.0 or above. OpenSL ES is automatically enabled on this device.'
+          : 'AAudio 仅支持 Android 8.0 及以上系统，当前设备已自动启用 OpenSL ES 原生音频输出。';
+    }
+    return backendFallbackHint;
+  }
   String backendOptionDesc(AudioBackendPreferenceDto opt) {
     return switch (opt) {
       AudioBackendPreferenceDto.openSlEs =>
@@ -459,7 +494,6 @@ class WindChimeL10n {
       ToastCodeDto.unsupportedFormatDst =>
         'Compressed DST is unsupported, skipped (੭ ᐕ)੭',
       ToastCodeDto.scanCompleted => 'Scan complete!',
-      ToastCodeDto.migrationCompleted => 'Legacy data migrated!',
     };
     final detail = event.detail?.trim();
     if (detail != null &&

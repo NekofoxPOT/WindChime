@@ -1,9 +1,11 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:ui' as ui;
 
 import 'package:flutter/services.dart';
+import 'package:path_provider/path_provider.dart';
 
-/// Platform permission status snapshot (Android API 31+ / graceful desktop defaults).
+/// Platform permission status snapshot (Android API 24+ / graceful desktop defaults).
 class PlatformPermissions {
   const PlatformPermissions({
     required this.audio,
@@ -20,6 +22,38 @@ class PlatformPermissions {
     notifications: true,
     allFiles: true,
   );
+}
+
+/// Runtime host platform capability snapshot (Android SDK level, AAudio & Vibrator support).
+class DeviceCapabilities {
+  const DeviceCapabilities({
+    required this.sdkInt,
+    required this.supportsAAudio,
+    this.hasAmplitudeControl = false,
+  });
+
+  final int sdkInt;
+  final bool supportsAAudio;
+  final bool hasAmplitudeControl;
+
+  static const DeviceCapabilities desktopDefault = DeviceCapabilities(
+    sdkInt: 34,
+    supportsAAudio: true,
+    hasAmplitudeControl: false,
+  );
+}
+
+/// Decoded gallery photo metadata staged for interactive 1:1 avatar cropping.
+class AvatarSourceImage {
+  const AvatarSourceImage({
+    required this.path,
+    required this.width,
+    required this.height,
+  });
+
+  final String path;
+  final int width;
+  final int height;
 }
 
 /// Hardware media volume step snapshot normalized to authentic discrete device levels
@@ -202,6 +236,181 @@ class WindChimePlatformBridge {
     }
   }
 
+  Future<DeviceCapabilities> getDeviceCapabilities() async {
+    if (!isAndroidHost) return DeviceCapabilities.desktopDefault;
+    try {
+      final res = await _channel.invokeMapMethod<String, dynamic>(
+        'getDeviceCapabilities',
+      );
+      final sdkInt = (res?['sdkInt'] as num?)?.toInt() ?? 34;
+      final supportsAAudio = res?['supportsAAudio'] as bool? ?? (sdkInt >= 26);
+      final hasAmplitudeControl = res?['hasAmplitudeControl'] as bool? ?? false;
+      return DeviceCapabilities(
+        sdkInt: sdkInt,
+        supportsAAudio: supportsAAudio,
+        hasAmplitudeControl: hasAmplitudeControl,
+      );
+    } on MissingPluginException {
+      return DeviceCapabilities.desktopDefault;
+    }
+  }
+
+  /// Triggers an Android native `Vibrator` / `VibrationEffect.createOneShot` pulse.
+  ///
+  /// `durationMs` is clamped to `5..80` ms and `amplitude` to `1..255`.
+  Future<void> triggerHaptic({
+    required int durationMs,
+    required int amplitude,
+  }) async {
+    if (!isAndroidHost) return;
+    try {
+      await _channel.invokeMethod<void>('triggerHaptic', {
+        'durationMs': durationMs,
+        'amplitude': amplitude,
+      });
+    } on MissingPluginException {
+      // Safe no-op in headless/test environments
+    }
+  }
+
+  /// Opens the native Android Photo Picker / Gallery and stages an EXIF-oriented source image
+  /// (`<= 1600px` max side) for interactive 1:1 cropping in Flutter.
+  Future<AvatarSourceImage?> pickAvatarSourceImage() async {
+    if (isOhosHost) {
+      try {
+        final picked = await pickAvatar();
+        if (picked == null || picked.isEmpty) return null;
+        final bytes = await File(picked).readAsBytes();
+        final codec = await ui.instantiateImageCodec(bytes);
+        final frame = await codec.getNextFrame();
+        final image = frame.image;
+        final result = AvatarSourceImage(
+          path: picked,
+          width: image.width,
+          height: image.height,
+        );
+        image.dispose();
+        return result;
+      } catch (_) {
+        return null;
+      }
+    }
+    if (!isAndroidHost) return null;
+    try {
+      final res = await _channel.invokeMapMethod<String, dynamic>(
+        'pickAvatarSourceImage',
+      );
+      final path = res?['path'] as String?;
+      final width = (res?['width'] as num?)?.toInt() ?? 0;
+      final height = (res?['height'] as num?)?.toInt() ?? 0;
+      if (path == null || path.isEmpty || width <= 0 || height <= 0) {
+        return null;
+      }
+      return AvatarSourceImage(path: path, width: width, height: height);
+    } on MissingPluginException {
+      return null;
+    }
+  }
+
+  /// Crops a 1:1 square region (`cropLeft`, `cropTop`, `cropSide` in source image pixels)
+  /// from [sourcePath], scales it cleanly to `<= 512×512`, saves it to app-private storage,
+  /// and deletes the temporary staging file.
+  Future<String?> cropAndSaveAvatar({
+    required String sourcePath,
+    required int cropLeft,
+    required int cropTop,
+    required int cropSide,
+  }) async {
+    if (isOhosHost) {
+      try {
+        final bytes = await File(sourcePath).readAsBytes();
+        final codec = await ui.instantiateImageCodec(bytes);
+        final frame = await codec.getNextFrame();
+        final source = frame.image;
+        final recorder = ui.PictureRecorder();
+        final canvas = ui.Canvas(recorder);
+        canvas.drawImageRect(
+          source,
+          ui.Rect.fromLTWH(
+            cropLeft.toDouble(),
+            cropTop.toDouble(),
+            cropSide.toDouble(),
+            cropSide.toDouble(),
+          ),
+          const ui.Rect.fromLTWH(0, 0, 512, 512),
+          ui.Paint()..filterQuality = ui.FilterQuality.high,
+        );
+        final picture = recorder.endRecording();
+        final cropped = await picture.toImage(512, 512);
+        final data = await cropped.toByteData(format: ui.ImageByteFormat.png);
+        source.dispose();
+        cropped.dispose();
+        if (data == null) return null;
+        final dir = await getApplicationSupportDirectory();
+        final file = File('${dir.path}/avatar.img');
+        await file.writeAsBytes(data.buffer.asUint8List(), flush: true);
+        return file.path;
+      } catch (_) {
+        return null;
+      }
+    }
+    if (!isAndroidHost) return null;
+    try {
+      return await _channel.invokeMethod<String>('cropAndSaveAvatar', {
+        'sourcePath': sourcePath,
+        'cropLeft': cropLeft,
+        'cropTop': cropTop,
+        'cropSide': cropSide,
+      });
+    } on MissingPluginException {
+      return null;
+    }
+  }
+
+  /// Removes a cancelled temporary avatar staging file from cache storage.
+  Future<void> discardAvatarSource(String sourcePath) async {
+    if (isOhosHost) {
+      if (sourcePath.isEmpty) return;
+      try {
+        final file = File(sourcePath);
+        if (await file.exists() && !sourcePath.endsWith('avatar.img')) {
+          await file.delete();
+        }
+      } catch (_) {
+        // Safe no-op
+      }
+      return;
+    }
+    if (!isAndroidHost || sourcePath.isEmpty) return;
+    try {
+      await _channel.invokeMethod<void>('discardAvatarSource', {
+        'sourcePath': sourcePath,
+      });
+    } on MissingPluginException {
+      // Safe no-op
+    }
+  }
+
+  /// Removes any saved custom settings avatar image file from app-private storage.
+  Future<void> clearAvatarImage() async {
+    if (isOhosHost) {
+      try {
+        final dir = await getApplicationSupportDirectory();
+        final file = File('${dir.path}/avatar.img');
+        if (await file.exists()) await file.delete();
+      } catch (_) {
+        // Safe no-op
+      }
+      return;
+    }
+    if (!isAndroidHost) return;
+    try {
+      await _channel.invokeMethod<void>('clearAvatarImage');
+    } on MissingPluginException {
+      // Safe no-op
+    }
+  }
+
   Future<HardwareVolumeSnapshot> setHardwareVolumeObservation(
     bool enabled,
   ) async {
@@ -352,6 +561,7 @@ class WindChimePlatformBridge {
       return 'ERR:${e.message}';
     }
   }
+
   /// HarmonyOS audio picker: returns resolved file paths **by reference** (no copy).
   Future<List<String>> pickExternalSongs() async {
     if (!isOhosHost) return const [];

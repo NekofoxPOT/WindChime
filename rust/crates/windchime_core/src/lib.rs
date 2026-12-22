@@ -1,14 +1,9 @@
 //! Application domain orchestration for WindChime (铃音):
 //! playback modes, consecutive failure circuit breaker, structured toast codes,
-//! sleep timer state, v0.8 two-phase migrator, and domain error taxonomy.
+//! sleep timer state, and domain error taxonomy.
 
-pub mod migrate;
 pub mod queue;
 
-pub use migrate::{
-    dry_run_v08_migration, execute_v08_migration, LegacyMigrationReport, KV_MIGRATION_DONE,
-    KV_MIGRATION_HASH,
-};
 pub use queue::{NavigationOutcome, QueueNavigator};
 pub use windchime_audio::{AudioBackendKind, AudioSink, AudioSinkError, GenerationCounter};
 pub use windchime_dsp::{AudioSpec, EqBand, EQ_BAND_FREQUENCIES_HZ};
@@ -88,7 +83,6 @@ pub enum WindChimeError {
     UnsupportedFormat(String),
     AudioBackend(String),
     Storage(String),
-    Migration(String),
 }
 
 impl std::fmt::Display for WindChimeError {
@@ -99,7 +93,6 @@ impl std::fmt::Display for WindChimeError {
             Self::UnsupportedFormat(m) => write!(f, "unsupported format: {m}"),
             Self::AudioBackend(m) => write!(f, "audio backend error: {m}"),
             Self::Storage(m) => write!(f, "storage error: {m}"),
-            Self::Migration(m) => write!(f, "migration error: {m}"),
         }
     }
 }

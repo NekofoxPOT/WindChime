@@ -157,6 +157,7 @@ class _WindChimeFloatingTaskbarState
 
   void _handleNavPointerDown(Offset localPos, double barWidth) {
     final targetIndex = _indexForLocalDx(localPos.dx, barWidth);
+    WindChimeHaptics.tap();
     setState(() {
       _navPressed = true;
       _lensFocused = false;
@@ -164,7 +165,7 @@ class _WindChimeFloatingTaskbarState
     _lensFocusTimer?.cancel();
     _lensFocusTimer = Timer(const Duration(milliseconds: 100), () {
       if (!mounted || !_navPressed) return;
-      WindChimeHaptics.selectionClick();
+      WindChimeHaptics.tick();
       setState(() => _lensFocused = true);
     });
     _snapToNavIndex(targetIndex, emitHaptic: false);
@@ -191,7 +192,7 @@ class _WindChimeFloatingTaskbarState
     }
     if (targetIndex != currentPage) {
       if (emitHaptic) {
-        WindChimeHaptics.selectionClick();
+        WindChimeHaptics.tap();
       }
       widget.onSelectPage(targetIndex);
     }
@@ -298,7 +299,7 @@ class _WindChimeFloatingTaskbarState
             ? latestPos.durationMs
             : ref.read(playbackProvider).durationMs;
         if (latestDur <= 0) return;
-        WindChimeHaptics.mediumImpact();
+        WindChimeHaptics.heavy();
         ref
             .read(playbackPositionProvider.notifier)
             .setScrubbing(true, previewPositionMs: latestPos.positionMs);
@@ -350,7 +351,7 @@ class _WindChimeFloatingTaskbarState
         nextOffset = combinedDx.clamp(-_miniSlotWidth, _miniSlotWidth);
         if (!_miniThresholdCrossed && nextOffset.abs() >= _switchThresholdPx) {
           _miniThresholdCrossed = true;
-          WindChimeHaptics.selectionClick();
+          WindChimeHaptics.tick();
         } else if (_miniThresholdCrossed &&
             nextOffset.abs() < _switchThresholdPx - 5.0) {
           _miniThresholdCrossed = false;
@@ -421,6 +422,7 @@ class _WindChimeFloatingTaskbarState
     }
 
     // Short tap within 10px deadzone -> switch smoothly to Page 1 Player
+    WindChimeHaptics.tap();
     widget.onSelectPage(ShellPageIndex.player);
   }
 
@@ -459,7 +461,7 @@ class _WindChimeFloatingTaskbarState
     required bool goNext,
     required MiniTrackPreviewDto targetPreview,
   }) {
-    WindChimeHaptics.lightImpact();
+    WindChimeHaptics.impact();
     _miniCommitting = true;
     final sourceId = _frozenCurrentTrackId;
     final targetOffset = goNext ? -_miniSlotWidth : _miniSlotWidth;
@@ -1083,6 +1085,7 @@ class _WindChimeFloatingTaskbarState
             child: WindChimeTactileButton(
               onTap: () {
                 if (trackId == null) return;
+                WindChimeHaptics.impact();
                 unawaited(rust_pb.togglePlayPause());
               },
               pressedScale: WindChimeMotion.scaleIconPress,

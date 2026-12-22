@@ -112,10 +112,77 @@ pub trait AudioSink: Send {
     fn xrun_count(&self) -> u64;
 }
 
+/// Normalizes a decoded PCM sample rate into the optimal hardware target sample rate
+/// for direct Hi-Fi output without unnecessary Android SRC:
+///
+/// - Preserves standard & Hi-Res rates (`>= 44.1 kHz`: `44.1 / 48 / 88.2 / 96 / 176.4 / 192 / 352.8 / 384 kHz`).
+/// - Upsamples sub-CD rates cleanly within the same clock family (`22.05 / 11.025 kHz -> 44.1 kHz`,
+///   `32 / 24 / 16 / 8 kHz -> 48 kHz`) so Hi-Fi DACs are never asked for legacy telephony rates.
+pub fn normalize_target_sample_rate(source_hz: u32) -> u32 {
+    if source_hz == 0 {
+        return 48_000;
+    }
+    if source_hz < 44_100 {
+        if 44_100 % source_hz == 0 {
+            return 44_100;
+        }
+        return 48_000;
+    }
+    source_hz
+}
+
+/// Builds an ordered list of candidate hardware output sample rates for stream opening,
+/// strictly preferring exact native rate first, then exact 2:1 integer divisors within the
+/// **same clock family** (`44.1 kHz` vs `48 kHz`), and finally universal `48 kHz` fallback.
+///
+/// Examples:
+/// - `44_100` -> `[44_100, 48_000]`
+/// - `88_200` -> `[88_200, 44_100, 48_000]`
+/// - `96_000` -> `[96_000, 48_000]`
+/// - `176_400` -> `[176_400, 88_200, 44_100, 48_000]`
+/// - `192_000` -> `[192_000, 96_000, 48_000]`
+/// - `352_800` -> `[352_800, 176_400, 88_200, 44_100, 48_000]`
+/// - `384_000` -> `[384_000, 192_000, 96_000, 48_000]`
+pub fn candidate_output_sample_rates(requested_hz: u32) -> Vec<u32> {
+    let target = normalize_target_sample_rate(requested_hz);
+    let mut rates = Vec::with_capacity(6);
+    let mut push_unique = |sr: u32| {
+        if sr >= 44_100 && !rates.contains(&sr) {
+            rates.push(sr);
+        }
+    };
+
+    if target <= 384_000 {
+        push_unique(target);
+    }
+
+    let mut cur = target;
+    while cur >= 88_200 && cur.is_multiple_of(2) {
+        cur /= 2;
+        if cur <= 384_000 {
+            push_unique(cur);
+        }
+    }
+
+    // If `target` was an exotic rate > 384 kHz or odd multiple, add same clock family anchor
+    if target.is_multiple_of(44_100) {
+        push_unique(44_100);
+    }
+    push_unique(48_000);
+    rates
+}
+
 /// Active streaming hardware sink attached to a [`RealtimeConsumer`].
 pub trait RealtimeOutputStream: Send {
     fn backend_kind(&self) -> AudioBackendKind;
     fn actual_sample_rate_hz(&self) -> u32;
+
+    /// Last target sample rate requested for this hardware stream (may differ from
+    /// [`Self::actual_sample_rate_hz`] on fixed-rate Bluetooth/speaker routes).
+    fn requested_sample_rate_hz(&self) -> u32 {
+        self.actual_sample_rate_hz()
+    }
+
     fn start(&mut self) -> Result<(), AudioSinkError>;
     fn pause(&mut self) -> Result<(), AudioSinkError>;
     fn stop(&mut self) -> Result<(), AudioSinkError>;
@@ -133,6 +200,14 @@ pub trait RealtimeOutputStream: Send {
         Ok(self.actual_sample_rate_hz())
     }
 
+    /// Reconfigures the hardware output stream to match `requested_hz` (reopening only
+    /// when the requested rate changed or the stream disconnected), returning the live
+    /// OS-negotiated sample rate (D8).
+    fn reconfigure_sample_rate(&mut self, requested_hz: u32) -> Result<u32, AudioSinkError> {
+        let _ = requested_hz;
+        self.ensure_running()
+    }
+
     /// Forces a clean close + reopen of the hardware stream while preserving the
     /// bound [`RealtimeConsumer`], returning the newly negotiated sample rate.
     fn recover_stream(&mut self) -> Result<u32, AudioSinkError> {
@@ -146,8 +221,30 @@ pub trait RealtimeOutputStream: Send {
     }
 }
 
+/// Returns `true` when AAudio is supported on the running OS (Android 8.0+ / API 26+
+/// with `libaaudio.so` loadable at runtime; returns `false` on Android 7 / API 24–25).
+pub fn is_aaudio_supported_on_device() -> bool {
+    #[cfg(target_os = "android")]
+    {
+        aaudio::is_aaudio_available()
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        true
+    }
+}
+
+/// Returns the default native Android output backend (`AAudio` on API 26+, `OpenSlEs` on Android 7).
+pub fn default_android_backend() -> AudioBackendKind {
+    if is_aaudio_supported_on_device() {
+        AudioBackendKind::AAudio
+    } else {
+        AudioBackendKind::OpenSlEs
+    }
+}
+
 /// Opens the native hardware output stream for the current platform using the requested
-/// preferred backend (`AAudio` default on Android, with live `OpenSL ES` selection & fallback).
+/// preferred backend (`AAudio` default on Android 8+, `OpenSL ES` on Android 7 or fallback).
 pub fn open_platform_stream_with_backend(
     preferred: AudioBackendKind,
     requested_sample_rate_hz: u32,
@@ -155,15 +252,24 @@ pub fn open_platform_stream_with_backend(
 ) -> Result<Box<dyn RealtimeOutputStream>, (AudioSinkError, RealtimeConsumer)> {
     #[cfg(target_os = "android")]
     {
-        match preferred {
+        let effective = if preferred == AudioBackendKind::OpenSlEs || !aaudio::is_aaudio_available()
+        {
+            AudioBackendKind::OpenSlEs
+        } else {
+            AudioBackendKind::AAudio
+        };
+        match effective {
             AudioBackendKind::OpenSlEs => {
                 match opensles::OpenSlEsOutputStream::open_or_return(
                     requested_sample_rate_hz,
                     consumer,
                 ) {
                     Ok(stream) => Ok(Box::new(stream)),
-                    Err((_err, returned_consumer)) => {
-                        // Graceful safety fallback to AAudio if OpenSL ES refuses to open
+                    Err((err, returned_consumer)) => {
+                        if !aaudio::is_aaudio_available() {
+                            return Err((err, returned_consumer));
+                        }
+                        // Graceful safety fallback to AAudio if OpenSL ES refuses to open on API 26+
                         let stream = aaudio::AAudioOutputStream::open_or_return(
                             requested_sample_rate_hz,
                             returned_consumer,

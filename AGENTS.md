@@ -4,7 +4,7 @@ description: WindChime（铃音）Rust + 纯原生 Flutter 重构项目持久记
 
 # AGENTS.md — WindChime（铃音）项目记忆点与工作台
 
-> **最后更新**：2026-12-16（已完成 **W28**：项目结构整理与冗余清理——移除未支持平台空壳 `ios/` `macos/` `linux/` `web/`、失效 `integration_test/` `test_driver/`、死代码 `liquid_lens_shader.dart` 与 `shaders/liquid_lens.frag`、未使用资源 `icon_white.png`、未使用依赖 `cupertino_icons` 及早期 G0 探针 `g0_spike.rs` / `simple.rs::greet()`，重跑 FRB codegen 达零漂移，并完成正式开源版 [`README.md`](README.md) 撰写；正式发布签名配置通过被忽略的 `android/key.properties` 接入，包名 `com.nekofox.windchime` / 版本 `Version 0.8.1`）
+> **最后更新**：2026-12-22（已完成 **W29**：① 解除 Android 音频 SRC 限制并修复电话/短视频/语音打断后进度条卡死；② 彻底移除历史 A11 v0.8 旧版迁移逻辑并重跑 FRB codegen 达零漂移；③ 升级 `targetSdk = 34`（Android 14）、下探 `minSdk = 24`（Android 7.0）并锁定纯 64 位 `arm64-v8a`，`libaaudio.so` 改运行时 `dlopen`/`dlsym` 并在 Android 7 置灰 AAudio 自动锁定 OpenSL ES；④ 接入 Android 原生可调震动引擎与「设置 → UI 外观设置」触感开关/强度滑块；⑤ 新增设置页头像相册选择 + 纯原生 1:1 等比交互裁切；⑥ 修正列表选项拖拽高亮与左右裁切边界、统一白底黑字 Toast、适配 K20 Pro 15 格与 MIAD01 有线耳机 100 格动态音量；⑦ 修复关于铃音彩蛋返回揭晓时机与首次启动零闪烁直达欢迎页，并在 Nexus 6P / 荣耀 9X / MIAD01 / K20 Pro / 华为 P50 Pro 实机通过）
 > **冲突裁决规则**：一切设计规格冲突以 [`doc/08_Rust与Flutter重构实施规划书.md`](doc/08_Rust与Flutter重构实施规划书.md) §9 决策日志（D1–D10）及下方新增拍板决策（D9 修订、D11、D12、D13）为准；视觉、布局与动效细节以 `[Archive] LinMusic/Build_with_Android/app/build/intermediates/assets/debug/mergeDebugAssets/ui/web_ui/glass_ui/` 实码为 1:1 基准。
 
 ---

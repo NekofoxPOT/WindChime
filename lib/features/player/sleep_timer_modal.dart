@@ -84,7 +84,7 @@ class _WindChimeSleepTimerModalState
   Future<void> _applyQuickPreset(int totalMinutes) async {
     final targetHour = (totalMinutes ~/ 60).clamp(0, 23);
     final targetMinute = (totalMinutes % 60).clamp(0, 59);
-    WindChimeHaptics.selectionClick();
+    WindChimeHaptics.tap();
     final epoch = ++_presetAnimEpoch;
     setState(() {
       _animatingPreset = true;
@@ -114,7 +114,7 @@ class _WindChimeSleepTimerModalState
       return;
     }
     final stopAfterCurrent = ref.read(uiPrefsProvider).sleepStopAfterCurrent;
-    WindChimeHaptics.lightImpact();
+    WindChimeHaptics.impact();
     await rust_pb.setSleepTimer(
       durationSec: totalSec,
       stopAfterCurrent: stopAfterCurrent,
@@ -124,7 +124,7 @@ class _WindChimeSleepTimerModalState
   }
 
   Future<void> _cancelTimer() async {
-    WindChimeHaptics.selectionClick();
+    WindChimeHaptics.tap();
     await rust_pb.cancelSleepTimer();
     if (!mounted) return;
     ref.read(shellNavigationProvider.notifier).closeModal();
@@ -220,7 +220,7 @@ class _WindChimeSleepTimerModalState
                                     glass: glass,
                                     onChanged: (v) {
                                       if (_animatingPreset) return;
-                                      WindChimeHaptics.selectionClick();
+                                      WindChimeHaptics.tick();
                                       setState(() => _selectedHour = v);
                                     },
                                   ),
@@ -267,7 +267,7 @@ class _WindChimeSleepTimerModalState
                                     glass: glass,
                                     onChanged: (v) {
                                       if (_animatingPreset) return;
-                                      WindChimeHaptics.selectionClick();
+                                      WindChimeHaptics.tick();
                                       setState(() => _selectedMinute = v);
                                     },
                                   ),
@@ -369,7 +369,7 @@ class _WindChimeSleepTimerModalState
                           WindChimeGlassToggle(
                             value: stopAfterCurrent,
                             onChanged: (v) {
-                              WindChimeHaptics.selectionClick();
+                              WindChimeHaptics.tap();
                               unawaited(
                                 ref
                                     .read(uiPrefsProvider.notifier)

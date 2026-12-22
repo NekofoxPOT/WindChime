@@ -5,7 +5,7 @@ import 'package:material_ui/material_ui.dart';
 /// Brand signature color: WindChime Sakura Pink (#F4C6CE, doc/01 §3.1).
 const Color kWindChimeSakuraPink = Color(0xFFF4C6CE);
 
-/// Soft warning red for destructive confirmations (clear data, serious migration warnings).
+/// Soft warning red for destructive confirmations (e.g. reset app data).
 const Color kWindChimeWarningRed = Color(0xFFE85C5C);
 
 /// Optical Design Tokens & O(1) adaptive light/dark cover ThemeExtension (doc/02 §2.1–2.2).

@@ -4,9 +4,8 @@ import 'dart:io';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:windchime/app/platform/windchime_haptics.dart';
-import 'package:path_provider/path_provider.dart';
 import 'package:windchime/app/platform/platform_bridge.dart';
+import 'package:windchime/app/platform/windchime_haptics.dart';
 import 'package:windchime/app/shell/navigation_state.dart';
 import 'package:windchime/app/state/windchime_state.dart';
 import 'package:windchime/app/theme/windchime_copywriting.dart';
@@ -38,7 +37,6 @@ class _WindChimeSettingsPageState extends ConsumerState<WindChimeSettingsPage> {
   List<LibraryRootDto> _roots = const [];
   List<TrackSummaryDto> _externalTracks = const [];
   int _downloadTrackCount = 0;
-  String? _avatarPath;
 
   final TextEditingController _manualPathController = TextEditingController();
   SettingsSubPage _activeLevel2 = SettingsSubPage.uiAppearance;
@@ -54,7 +52,6 @@ class _WindChimeSettingsPageState extends ConsumerState<WindChimeSettingsPage> {
       _activeLevel2 = initialSub;
     }
     _syncSubPageData(initialSub);
-    unawaited(_loadAvatar());
 
     _subPageSub = ref.listenManual<SettingsSubPage>(
       shellNavigationProvider.select((s) => s.settingsSubPage),
@@ -74,31 +71,6 @@ class _WindChimeSettingsPageState extends ConsumerState<WindChimeSettingsPage> {
   void _syncSubPageData(SettingsSubPage sub) {
     if (sub == SettingsSubPage.folderManager) {
       unawaited(_refreshFoldersData());
-    }
-  }
-
-  Future<void> _loadAvatar() async {
-    if (!WindChimePlatformBridge.instance.isOhosHost) return;
-    try {
-      final dir = await getApplicationSupportDirectory();
-      final file = File('${dir.path}/avatar.img');
-      if (await file.exists()) {
-        if (!mounted) return;
-        setState(() => _avatarPath = file.path);
-      }
-    } catch (_) {
-      // Ignore avatar probe failures.
-    }
-  }
-
-  Future<void> _pickAvatar() async {
-    try {
-      final path = await WindChimePlatformBridge.instance.pickAvatar();
-      if (path == null || path.isEmpty) return;
-      if (!mounted) return;
-      setState(() => _avatarPath = path);
-    } catch (_) {
-      // Ignore picker failures.
     }
   }
 
@@ -136,13 +108,24 @@ class _WindChimeSettingsPageState extends ConsumerState<WindChimeSettingsPage> {
     final sync = ref.read(librarySyncProvider);
     if (sync.scanning) return;
     final l10n = ref.read(windChimeL10nProvider);
-    WindChimeHaptics.lightImpact();
+    WindChimeHaptics.impact();
     try {
       await rust_lib.startScan(fullRescan: fullRescan);
     } catch (e) {
       ref
           .read(toastProvider.notifier)
           .show(l10n.scanStartFailedToast(l10n.formatError(e)));
+    }
+  }
+
+  Future<void> _ensureStoragePermissions() async {
+    if (!WindChimePlatformBridge.instance.isAndroidHost) return;
+    var perms = await WindChimePlatformBridge.instance.checkPermissions();
+    if (!perms.audio) {
+      perms = await WindChimePlatformBridge.instance.requestAudioPermissions();
+    }
+    if (!perms.allFiles) {
+      await WindChimePlatformBridge.instance.requestAllFilesAccess();
     }
   }
 
@@ -153,6 +136,7 @@ class _WindChimeSettingsPageState extends ConsumerState<WindChimeSettingsPage> {
   ) async {
     final trimmed = path.trim();
     if (trimmed.isEmpty) return;
+    await _ensureStoragePermissions();
     final l10n = ref.read(windChimeL10nProvider);
     try {
       await rust_lib.addLibraryRoot(
@@ -164,7 +148,9 @@ class _WindChimeSettingsPageState extends ConsumerState<WindChimeSettingsPage> {
       await _refreshFoldersData();
       ref
           .read(toastProvider.notifier)
-          .show(l10n.folderAddedToast(displayName.isEmpty ? trimmed : displayName));
+          .show(
+            l10n.folderAddedToast(displayName.isEmpty ? trimmed : displayName),
+          );
       // Auto-trigger incremental scan so newly added folders appear immediately in Library!
       unawaited(_startScan(fullRescan: false));
     } catch (e) {
@@ -175,12 +161,11 @@ class _WindChimeSettingsPageState extends ConsumerState<WindChimeSettingsPage> {
   }
 
   Future<void> _pickFolderViaSaf() async {
+    await _ensureStoragePermissions();
     final picked = await WindChimePlatformBridge.instance.pickDirectory();
     if (picked == null || picked.isEmpty) return;
-    final name = picked
-            .split(RegExp(r'[/\\]'))
-            .where((s) => s.isNotEmpty)
-            .lastOrNull ??
+    final name =
+        picked.split(RegExp(r'[/\\]')).where((s) => s.isNotEmpty).lastOrNull ??
         picked;
     await _addFolder(picked, name, LibraryRootKindDto.userFolder);
   }
@@ -188,7 +173,7 @@ class _WindChimeSettingsPageState extends ConsumerState<WindChimeSettingsPage> {
   /// HarmonyOS import entry (no arbitrary folder filtering on HarmonyOS).
   Future<void> _scanDownloadOnOhos() async {
     final l10n = ref.read(windChimeL10nProvider);
-    WindChimeHaptics.selectionClick();
+    WindChimeHaptics.tap();
     try {
       await _startScan(fullRescan: false);
       ref.read(toastProvider.notifier).show(l10n.scanStartedToast);
@@ -199,7 +184,7 @@ class _WindChimeSettingsPageState extends ConsumerState<WindChimeSettingsPage> {
 
   Future<void> _importExternalOnOhos() async {
     final l10n = ref.read(windChimeL10nProvider);
-    WindChimeHaptics.selectionClick();
+    WindChimeHaptics.tap();
     try {
       final paths = await WindChimePlatformBridge.instance.pickExternalSongs();
       if (paths.isEmpty) {
@@ -218,13 +203,32 @@ class _WindChimeSettingsPageState extends ConsumerState<WindChimeSettingsPage> {
     return '#${c.toARGB32().toRadixString(16).padLeft(8, '0').substring(2).toUpperCase()}';
   }
 
+  int _lastHapticPreviewBucket = -1;
+
+  Future<void> _pickSettingsAvatar() async {
+    WindChimeHaptics.tap();
+    final source = await WindChimePlatformBridge.instance
+        .pickAvatarSourceImage();
+    if (!mounted || source == null) return;
+    ref.read(shellNavigationProvider.notifier).openAvatarCrop(source);
+  }
+
+  Future<void> _clearSettingsAvatar() async {
+    WindChimeHaptics.tap();
+    await WindChimePlatformBridge.instance.clearAvatarImage();
+    await ref.read(uiPrefsProvider.notifier).setSettingsAvatarPath(null);
+    if (!mounted) return;
+    final l10n = ref.read(windChimeL10nProvider);
+    ref.read(toastProvider.notifier).show(l10n.avatarResetToast);
+  }
+
   Future<void> _openExternalOrCopy({
     required String url,
     String? fallbackUrl,
     required String clipboardText,
     required String failureToast,
   }) async {
-    WindChimeHaptics.selectionClick();
+    WindChimeHaptics.tap();
     final opened = await WindChimePlatformBridge.instance.openExternalUrl(
       url,
       fallbackUrl: fallbackUrl,
@@ -238,7 +242,7 @@ class _WindChimeSettingsPageState extends ConsumerState<WindChimeSettingsPage> {
 
   Future<void> _performResetApp() async {
     final l10n = ref.read(windChimeL10nProvider);
-    WindChimeHaptics.mediumImpact();
+    WindChimeHaptics.heavy();
     try {
       await ref.read(engineControllerProvider).resetAppData();
       if (!mounted) return;
@@ -401,12 +405,21 @@ class _WindChimeSettingsPageState extends ConsumerState<WindChimeSettingsPage> {
     double bottomPad,
   ) {
     return switch (sub) {
-      SettingsSubPage.uiAppearance =>
-        _buildUiAppearancePage(glass, l10n, bottomPad),
-      SettingsSubPage.audioDiagnostics =>
-        _buildAudioDiagnosticsPage(glass, l10n, bottomPad),
-      SettingsSubPage.folderManager =>
-        _buildFolderManagerPage(glass, l10n, bottomPad),
+      SettingsSubPage.uiAppearance => _buildUiAppearancePage(
+        glass,
+        l10n,
+        bottomPad,
+      ),
+      SettingsSubPage.audioDiagnostics => _buildAudioDiagnosticsPage(
+        glass,
+        l10n,
+        bottomPad,
+      ),
+      SettingsSubPage.folderManager => _buildFolderManagerPage(
+        glass,
+        l10n,
+        bottomPad,
+      ),
       SettingsSubPage.about => _buildAboutPage(glass, l10n, bottomPad),
       _ => _buildUiAppearancePage(glass, l10n, bottomPad),
     };
@@ -423,6 +436,10 @@ class _WindChimeSettingsPageState extends ConsumerState<WindChimeSettingsPage> {
     double bottomPad,
   ) {
     final currentLang = ref.watch(uiPrefsProvider.select((s) => s.language));
+    final avatarPath = ref.watch(
+      uiPrefsProvider.select((s) => s.settingsAvatarPath),
+    );
+    final hasCustomAvatar = avatarPath != null && avatarPath.isNotEmpty;
 
     return WindChimeFeatherMask(
       key: const ValueKey<SettingsSubPage>(SettingsSubPage.root),
@@ -433,32 +450,62 @@ class _WindChimeSettingsPageState extends ConsumerState<WindChimeSettingsPage> {
         ),
         padding: EdgeInsets.only(top: 6, bottom: bottomPad),
         children: [
-          // Circular 96×96 Glass Gear Crest + Title (`setting.css:26-55`)
+          // Circular 96×96 Glass Gear Crest / Custom Gallery Avatar (`setting.css:26-55`)
+          // Tap to pick a photo from gallery; long-press custom avatar to restore default gear icon.
           Center(
             child: Column(
               children: [
                 const SizedBox(height: 16),
-                GestureDetector(
-                  onTap: () => unawaited(_pickAvatar()),
-                  child: WindChimeGlassContainer(
+                WindChimeTactileButton(
+                  width: 96,
+                  height: 96,
+                  circularHitTest: true,
+                  borderRadius: BorderRadius.circular(48),
+                  pressedScale: WindChimeMotion.scaleButtonPress,
+                  semanticLabel: l10n.changeAvatarSemantic,
+                  onTap: () => unawaited(_pickSettingsAvatar()),
+                  onLongPress: hasCustomAvatar
+                      ? () {
+                          WindChimeHaptics.heavy();
+                          ref
+                              .read(shellNavigationProvider.notifier)
+                              .openConfirmDialog(
+                                ConfirmDialogPayload(
+                                  title: l10n.resetAvatarTitle,
+                                  message: l10n.resetAvatarMessage,
+                                  confirmLabel: l10n.resetAvatarConfirm,
+                                  onConfirm: () =>
+                                      unawaited(_clearSettingsAvatar()),
+                                ),
+                              );
+                        }
+                      : null,
+                  builder: (_, fg, _) => WindChimeGlassContainer(
                     width: 96,
                     height: 96,
                     borderRadius: BorderRadius.circular(48),
                     alignment: Alignment.center,
-                    child: _avatarPath == null
-                        ? WindChimeIcon(
-                            WindChimeIconData.settingsGear,
-                            size: 52,
-                            color: glass.foregroundColor,
-                          )
-                        : ClipRRect(
-                            borderRadius: BorderRadius.circular(48),
+                    child: hasCustomAvatar
+                        ? ClipOval(
                             child: Image.file(
-                              File(_avatarPath!),
+                              File(avatarPath),
+                              key: ValueKey<String>(avatarPath),
                               width: 96,
                               height: 96,
                               fit: BoxFit.cover,
+                              cacheWidth: 256,
+                              filterQuality: FilterQuality.medium,
+                              errorBuilder: (_, _, _) => WindChimeIcon(
+                                WindChimeIconData.settingsGear,
+                                size: 52,
+                                color: fg,
+                              ),
                             ),
+                          )
+                        : WindChimeIcon(
+                            WindChimeIconData.settingsGear,
+                            size: 52,
+                            color: fg,
                           ),
                   ),
                 ),
@@ -529,7 +576,9 @@ class _WindChimeSettingsPageState extends ConsumerState<WindChimeSettingsPage> {
                     onTap: () {
                       ref
                           .read(shellNavigationProvider.notifier)
-                          .openSettingsSubPage(SettingsSubPage.audioDiagnostics);
+                          .openSettingsSubPage(
+                            SettingsSubPage.audioDiagnostics,
+                          );
                     },
                     builder: (_, fg, _) => Column(
                       mainAxisAlignment: MainAxisAlignment.center,
@@ -636,7 +685,7 @@ class _WindChimeSettingsPageState extends ConsumerState<WindChimeSettingsPage> {
                         isActive: currentLang == lang,
                         pressedScale: WindChimeMotion.scaleButtonPress,
                         onTap: () {
-                          WindChimeHaptics.selectionClick();
+                          WindChimeHaptics.tap();
                           unawaited(
                             ref
                                 .read(uiPrefsProvider.notifier)
@@ -859,10 +908,207 @@ class _WindChimeSettingsPageState extends ConsumerState<WindChimeSettingsPage> {
                     .read(shellNavigationProvider.notifier)
                     .openSettingsSubPage(SettingsSubPage.blurSlider),
               ),
+              const SizedBox(height: 12),
+
+              // Haptic Feedback Toggle + Inline Liquid-Glass Strength Slider (`10% ~ 100%`)
+              _buildHapticSettingsCard(glass, l10n, prefs),
             ],
           ),
         ),
       ],
+    );
+  }
+
+  Widget _buildHapticSettingsCard(
+    WindChimeGlassTheme glass,
+    WindChimeL10n l10n,
+    UiPrefsState prefs,
+  ) {
+    final strengthPercent = (prefs.hapticStrength * 100).round().clamp(10, 100);
+    final fillRatio =
+        ((prefs.hapticStrength - WindChimeHaptics.minStrength) /
+                (WindChimeHaptics.maxStrength - WindChimeHaptics.minStrength))
+            .clamp(0.0, 1.0);
+
+    return WindChimeGlassContainer(
+      borderRadius: BorderRadius.circular(22),
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Row(
+            children: [
+              Icon(
+                Icons.vibration_rounded,
+                size: 22,
+                color: glass.foregroundColor,
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      l10n.hapticFeedbackTitle,
+                      style: TextStyle(
+                        fontSize: 14.5,
+                        fontWeight: FontWeight.w700,
+                        color: glass.foregroundStrongColor,
+                      ),
+                    ),
+                    Text(
+                      l10n.hapticFeedbackSubtitle(
+                        enabled: prefs.hapticEnabled,
+                        percent: strengthPercent,
+                      ),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        color: glass.foregroundMutedColor,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 8),
+              WindChimeGlassToggle(
+                value: prefs.hapticEnabled,
+                onChanged: (v) => unawaited(
+                  ref.read(uiPrefsProvider.notifier).setHapticEnabled(v),
+                ),
+              ),
+            ],
+          ),
+          AnimatedSize(
+            duration: WindChimeMotion.medium,
+            curve: WindChimeMotion.jelly,
+            alignment: Alignment.topCenter,
+            child: prefs.hapticEnabled
+                ? Padding(
+                    padding: const EdgeInsets.only(top: 12),
+                    child: LayoutBuilder(
+                      builder: (context, constraints) {
+                        final w = constraints.maxWidth.clamp(1.0, 2000.0);
+                        double strengthForDx(double dx) {
+                          final frac = (dx / w).clamp(0.0, 1.0);
+                          final raw =
+                              WindChimeHaptics.minStrength +
+                              frac *
+                                  (WindChimeHaptics.maxStrength -
+                                      WindChimeHaptics.minStrength);
+                          // Snap cleanly to 1% increments (`0.10 .. 1.00`)
+                          return (raw * 100).round() / 100.0;
+                        }
+
+                        void onSlide(double dx, {bool commit = false}) {
+                          final next = strengthForDx(dx);
+                          final bucket = ((next * 100).round() ~/ 5);
+                          if (commit) {
+                            _lastHapticPreviewBucket = bucket;
+                            unawaited(
+                              ref
+                                  .read(uiPrefsProvider.notifier)
+                                  .commitHapticStrength(next),
+                            );
+                            WindChimeHaptics.tap();
+                          } else {
+                            ref
+                                .read(uiPrefsProvider.notifier)
+                                .setHapticStrengthPreview(next);
+                            if (bucket != _lastHapticPreviewBucket) {
+                              _lastHapticPreviewBucket = bucket;
+                              WindChimeHaptics.previewTapThrottled();
+                            }
+                          }
+                        }
+
+                        return GestureDetector(
+                          behavior: HitTestBehavior.opaque,
+                          onTapDown: (d) =>
+                              onSlide(d.localPosition.dx, commit: true),
+                          onHorizontalDragStart: (d) =>
+                              onSlide(d.localPosition.dx),
+                          onHorizontalDragUpdate: (d) =>
+                              onSlide(d.localPosition.dx),
+                          onHorizontalDragEnd: (_) => unawaited(
+                            ref
+                                .read(uiPrefsProvider.notifier)
+                                .commitHapticStrength(
+                                  ref.read(uiPrefsProvider).hapticStrength,
+                                ),
+                          ),
+                          child: WindChimeGlassContainer(
+                            height: 38,
+                            borderRadius: BorderRadius.circular(19),
+                            child: Stack(
+                              fit: StackFit.expand,
+                              children: [
+                                FractionallySizedBox(
+                                  alignment: Alignment.centerLeft,
+                                  widthFactor: (0.10 + fillRatio * 0.90).clamp(
+                                    0.10,
+                                    1.0,
+                                  ),
+                                  child: Container(
+                                    decoration: BoxDecoration(
+                                      color: glass.accentColor.withValues(
+                                        alpha: 0.65,
+                                      ),
+                                      borderRadius: BorderRadius.circular(19),
+                                    ),
+                                  ),
+                                ),
+                                Padding(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 14,
+                                  ),
+                                  child: Row(
+                                    mainAxisAlignment:
+                                        MainAxisAlignment.spaceBetween,
+                                    children: [
+                                      Text(
+                                        l10n.hapticLightLabel,
+                                        style: TextStyle(
+                                          fontSize: 12,
+                                          fontWeight: FontWeight.w700,
+                                          color: glass.foregroundStrongColor,
+                                        ),
+                                      ),
+                                      Text(
+                                        '$strengthPercent%',
+                                        style: TextStyle(
+                                          fontSize: 12.5,
+                                          fontWeight: FontWeight.w700,
+                                          color: glass.foregroundStrongColor,
+                                          fontFeatures: const [
+                                            FontFeature.tabularFigures(),
+                                          ],
+                                        ),
+                                      ),
+                                      Text(
+                                        l10n.hapticStrongLabel,
+                                        style: TextStyle(
+                                          fontSize: 12,
+                                          fontWeight: FontWeight.w700,
+                                          color: glass.foregroundStrongColor,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        );
+                      },
+                    ),
+                  )
+                : const SizedBox.shrink(),
+          ),
+        ],
+      ),
     );
   }
 
@@ -903,7 +1149,9 @@ class _WindChimeSettingsPageState extends ConsumerState<WindChimeSettingsPage> {
                   ref.read(uiPrefsProvider.notifier).commitBlurIntensity(next),
                 );
               } else {
-                ref.read(uiPrefsProvider.notifier).setBlurIntensityPreview(next);
+                ref
+                    .read(uiPrefsProvider.notifier)
+                    .setBlurIntensityPreview(next);
               }
             }
 
@@ -978,10 +1226,14 @@ class _WindChimeSettingsPageState extends ConsumerState<WindChimeSettingsPage> {
       uiPrefsProvider.select((s) => s.audioBackendPref),
     );
     final bool isOhos = WindChimePlatformBridge.instance.isOhosHost;
-    final selected = !isOhos &&
-            activePref == AudioBackendPreferenceDto.openSlEs
-        ? AudioBackendPreferenceDto.openSlEs
-        : AudioBackendPreferenceDto.aAudio;
+    final supportsAAudio = ref.watch(
+      uiPrefsProvider.select((s) => s.supportsAAudio),
+    );
+    final selected = isOhos
+        ? AudioBackendPreferenceDto.aAudio
+        : ((!supportsAAudio || activePref == AudioBackendPreferenceDto.openSlEs)
+              ? AudioBackendPreferenceDto.openSlEs
+              : AudioBackendPreferenceDto.aAudio);
 
     final options = <AudioBackendPreferenceDto>[
       AudioBackendPreferenceDto.aAudio,
@@ -1030,7 +1282,9 @@ class _WindChimeSettingsPageState extends ConsumerState<WindChimeSettingsPage> {
                           ? (l10n.isEn
                                 ? 'HarmonyOS native OHAudio low-latency output.'
                                 : '使用 HarmonyOS 原生 OHAudio 低延迟输出。')
-                          : l10n.backendFallbackHint,
+                          : l10n.backendFallbackHintForDevice(
+                              supportsAAudio: supportsAAudio,
+                            ),
                       style: TextStyle(
                         fontSize: 12.2,
                         height: 1.45,
@@ -1043,87 +1297,111 @@ class _WindChimeSettingsPageState extends ConsumerState<WindChimeSettingsPage> {
                       Builder(
                         builder: (context) {
                           final opt = options[i];
-                          final isSelected = selected == opt;
-                          return WindChimeTactileButton(
-                            useGlassContainer: true,
-                            width: double.infinity,
-                            height: 62,
-                            borderRadius: BorderRadius.circular(20),
-                            padding: const EdgeInsets.symmetric(horizontal: 16),
-                            pressedScale: WindChimeMotion.scaleContainerPress,
-                            isActive: isSelected,
-                            onTap: () {
-                              if (isSelected) return;
-                              WindChimeHaptics.selectionClick();
-                              unawaited(
-                                ref
-                                    .read(uiPrefsProvider.notifier)
-                                    .setAudioBackendPreference(opt),
-                              );
-                              ref
-                                  .read(toastProvider.notifier)
-                                  .show(l10n.backendSwitchedToast(opt));
-                            },
-                            builder: (_, fg, _) => Row(
-                              children: [
-                                WindChimeIcon(
-                                  opt == AudioBackendPreferenceDto.aAudio
-                                      ? WindChimeIconData.windChimeBell
-                                      : WindChimeIconData.audioWave,
-                                  size: 20,
-                                  color: isSelected
-                                      ? glass.accentColor
-                                      : glass.foregroundColor,
+                          final isDisabled =
+                              opt == AudioBackendPreferenceDto.aAudio &&
+                              !supportsAAudio;
+                          final isSelected = !isDisabled && selected == opt;
+                          final bool isOhosAaudio =
+                              isOhos && opt == AudioBackendPreferenceDto.aAudio;
+                          final String optionLabel = isOhosAaudio
+                              ? 'OHAudio'
+                              : l10n.backendOptionLabel(opt);
+                          final String optionDesc = isOhosAaudio
+                              ? (l10n.isEn
+                                    ? 'HarmonyOS native low-latency output'
+                                    : 'HarmonyOS 原生低延迟音频输出')
+                              : (isDisabled
+                                    ? l10n.aAudioUnsupportedAndroid7Desc
+                                    : l10n.backendOptionDesc(opt));
+                          return Semantics(
+                            enabled: !isDisabled,
+                            child: Opacity(
+                              opacity: isDisabled ? 0.42 : 1.0,
+                              child: WindChimeTactileButton(
+                                useGlassContainer: true,
+                                width: double.infinity,
+                                height: 62,
+                                borderRadius: BorderRadius.circular(20),
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 16,
                                 ),
-                                const SizedBox(width: 12),
-                                Expanded(
-                                  child: Column(
-                                    mainAxisAlignment: MainAxisAlignment.center,
-                                    crossAxisAlignment:
-                                        CrossAxisAlignment.start,
-                                    children: [
-                                      Text(
-                                        isOhos &&
-                                                opt ==
-                                                    AudioBackendPreferenceDto.aAudio
-                                            ? 'OHAudio'
-                                            : l10n.backendOptionLabel(opt),
-                                        style: TextStyle(
-                                          fontSize: 14.5,
-                                          fontWeight: FontWeight.w700,
-                                          color: isSelected
-                                              ? glass.accentColor
-                                              : glass.foregroundStrongColor,
-                                        ),
+                                pressedScale:
+                                    WindChimeMotion.scaleContainerPress,
+                                isActive: isSelected,
+                                onTap: isDisabled
+                                    ? null
+                                    : () {
+                                        if (isSelected) return;
+                                        WindChimeHaptics.tap();
+                                        unawaited(
+                                          ref
+                                              .read(uiPrefsProvider.notifier)
+                                              .setAudioBackendPreference(opt),
+                                        );
+                                        ref
+                                            .read(toastProvider.notifier)
+                                            .show(
+                                              l10n.backendSwitchedToast(opt),
+                                            );
+                                      },
+                                builder: (_, fg, _) => Row(
+                                  children: [
+                                    WindChimeIcon(
+                                      opt == AudioBackendPreferenceDto.aAudio
+                                          ? WindChimeIconData.windChimeBell
+                                          : WindChimeIconData.audioWave,
+                                      size: 20,
+                                      color: isDisabled
+                                          ? glass.foregroundMutedColor
+                                          : (isSelected
+                                                ? glass.accentColor
+                                                : glass.foregroundColor),
+                                    ),
+                                    const SizedBox(width: 12),
+                                    Expanded(
+                                      child: Column(
+                                        mainAxisAlignment:
+                                            MainAxisAlignment.center,
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
+                                        children: [
+                                          Text(
+                                            optionLabel,
+                                            style: TextStyle(
+                                              fontSize: 14.5,
+                                              fontWeight: FontWeight.w700,
+                                              color: isDisabled
+                                                  ? glass.foregroundMutedColor
+                                                  : (isSelected
+                                                        ? glass.accentColor
+                                                        : glass
+                                                              .foregroundStrongColor),
+                                            ),
+                                          ),
+                                          Text(
+                                            optionDesc,
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: TextStyle(
+                                              fontSize: 11.5,
+                                              color: glass.foregroundMutedColor,
+                                            ),
+                                          ),
+                                        ],
                                       ),
-                                      Text(
-                                        isOhos &&
-                                                opt ==
-                                                    AudioBackendPreferenceDto.aAudio
-                                            ? (l10n.isEn
-                                                  ? 'HarmonyOS native low-latency output'
-                                                  : 'HarmonyOS 原生低延迟音频输出')
-                                            : l10n.backendOptionDesc(opt),
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                        style: TextStyle(
-                                          fontSize: 11.5,
-                                          color: glass.foregroundMutedColor,
-                                        ),
+                                    ),
+                                    AnimatedOpacity(
+                                      opacity: isSelected ? 1.0 : 0.0,
+                                      duration: WindChimeMotion.fast,
+                                      child: Icon(
+                                        Icons.check_circle_rounded,
+                                        size: 20,
+                                        color: glass.accentColor,
                                       ),
-                                    ],
-                                  ),
+                                    ),
+                                  ],
                                 ),
-                                AnimatedOpacity(
-                                  opacity: isSelected ? 1.0 : 0.0,
-                                  duration: WindChimeMotion.fast,
-                                  child: Icon(
-                                    Icons.check_circle_rounded,
-                                    size: 20,
-                                    color: glass.accentColor,
-                                  ),
-                                ),
-                              ],
+                              ),
                             ),
                           );
                         },
@@ -1202,7 +1480,8 @@ class _WindChimeSettingsPageState extends ConsumerState<WindChimeSettingsPage> {
                             useGlassContainer: true,
                             height: 44,
                             borderRadius: BorderRadius.circular(22),
-                            onTap: () => unawaited(_startScan(fullRescan: false)),
+                            onTap: () =>
+                                unawaited(_startScan(fullRescan: false)),
                             builder: (_, fg, _) => Row(
                               mainAxisAlignment: MainAxisAlignment.center,
                               children: [
@@ -1236,7 +1515,8 @@ class _WindChimeSettingsPageState extends ConsumerState<WindChimeSettingsPage> {
                             useGlassContainer: true,
                             height: 44,
                             borderRadius: BorderRadius.circular(22),
-                            onTap: () => unawaited(_startScan(fullRescan: true)),
+                            onTap: () =>
+                                unawaited(_startScan(fullRescan: true)),
                             builder: (_, fg, _) => Row(
                               mainAxisAlignment: MainAxisAlignment.center,
                               children: [
@@ -1250,7 +1530,11 @@ class _WindChimeSettingsPageState extends ConsumerState<WindChimeSettingsPage> {
                                     ),
                                   )
                                 else
-                                  Icon(Icons.refresh_rounded, size: 18, color: fg),
+                                  Icon(
+                                    Icons.refresh_rounded,
+                                    size: 18,
+                                    color: fg,
+                                  ),
                                 const SizedBox(width: 6),
                                 Text(
                                   l10n.fullRescan,
@@ -1650,148 +1934,150 @@ class _WindChimeSettingsPageState extends ConsumerState<WindChimeSettingsPage> {
                     ),
                 ],
               ] else ...[
-              // Manual Folder Path Input (strictly validated in Rust for existence & readability!)
-              WindChimeGlassContainer(
-                height: 46,
-                borderRadius: BorderRadius.circular(23),
-                padding: const EdgeInsets.only(left: 16, right: 6),
-                child: Row(
-                  children: [
-                    Expanded(
-                      child: TextField(
-                        controller: _manualPathController,
-                        style: TextStyle(
-                          fontSize: 13,
-                          color: glass.foregroundStrongColor,
-                        ),
-                        decoration: InputDecoration(
-                          isDense: true,
-                          border: InputBorder.none,
-                          hintText: l10n.manualPathHint,
-                          hintStyle: TextStyle(
-                            fontSize: 12,
-                            color: glass.foregroundMutedColor,
+                // Manual Folder Path Input (strictly validated in Rust for existence & readability!)
+                WindChimeGlassContainer(
+                  height: 46,
+                  borderRadius: BorderRadius.circular(23),
+                  padding: const EdgeInsets.only(left: 16, right: 6),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: TextField(
+                          controller: _manualPathController,
+                          style: TextStyle(
+                            fontSize: 13,
+                            color: glass.foregroundStrongColor,
+                          ),
+                          decoration: InputDecoration(
+                            isDense: true,
+                            border: InputBorder.none,
+                            hintText: l10n.manualPathHint,
+                            hintStyle: TextStyle(
+                              fontSize: 12,
+                              color: glass.foregroundMutedColor,
+                            ),
                           ),
                         ),
                       ),
-                    ),
-                    const SizedBox(width: 6),
-                    WindChimeTactileButton(
-                      useGlassContainer: true,
-                      height: 34,
-                      minTouchSize: 36,
-                      padding: const EdgeInsets.symmetric(horizontal: 14),
-                      borderRadius: BorderRadius.circular(17),
-                      onTap: () {
-                        final p = _manualPathController.text.trim();
-                        if (p.isEmpty) return;
-                        final name = p
-                                .split(RegExp(r'[/\\]'))
-                                .where((s) => s.isNotEmpty)
-                                .lastOrNull ??
-                            p;
-                        unawaited(
-                          _addFolder(p, name, LibraryRootKindDto.userFolder),
-                        );
-                      },
-                      builder: (_, fg, _) => Text(
-                        l10n.add,
-                        style: TextStyle(
-                          fontSize: 12.5,
-                          fontWeight: FontWeight.w700,
-                          color: fg,
+                      const SizedBox(width: 6),
+                      WindChimeTactileButton(
+                        useGlassContainer: true,
+                        height: 34,
+                        minTouchSize: 36,
+                        padding: const EdgeInsets.symmetric(horizontal: 14),
+                        borderRadius: BorderRadius.circular(17),
+                        onTap: () {
+                          final p = _manualPathController.text.trim();
+                          if (p.isEmpty) return;
+                          final name =
+                              p
+                                  .split(RegExp(r'[/\\]'))
+                                  .where((s) => s.isNotEmpty)
+                                  .lastOrNull ??
+                              p;
+                          unawaited(
+                            _addFolder(p, name, LibraryRootKindDto.userFolder),
+                          );
+                        },
+                        builder: (_, fg, _) => Text(
+                          l10n.add,
+                          style: TextStyle(
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w700,
+                            color: fg,
+                          ),
                         ),
                       ),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
-              ),
-
               ],
               if (!WindChimePlatformBridge.instance.isOhosHost) ...[
-              const SizedBox(height: 16),
-              Text(
-                l10n.configuredFoldersHeader(_roots.length),
-                style: TextStyle(
-                  fontSize: 12.5,
-                  fontWeight: FontWeight.w700,
-                  color: glass.foregroundColor,
+                const SizedBox(height: 16),
+                Text(
+                  l10n.configuredFoldersHeader(_roots.length),
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w700,
+                    color: glass.foregroundColor,
+                  ),
                 ),
-              ),
-              const SizedBox(height: 8),
-              if (_roots.isEmpty)
-                Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 20),
-                  child: Center(
-                    child: Text(
-                      l10n.noConfiguredFolders,
-                      style: TextStyle(color: glass.foregroundMutedColor),
+                const SizedBox(height: 8),
+                if (_roots.isEmpty)
+                  Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 20),
+                    child: Center(
+                      child: Text(
+                        l10n.noConfiguredFolders,
+                        style: TextStyle(color: glass.foregroundMutedColor),
+                      ),
                     ),
-                  ),
-                )
-              else
-                for (final root in _roots) ...[
-                  WindChimeGlassContainer(
-                    borderRadius: BorderRadius.circular(20),
-                    padding: const EdgeInsets.fromLTRB(16, 12, 12, 12),
-                    child: Row(
-                      children: [
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                root.displayName,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
-                                  fontSize: 14,
-                                  fontWeight: FontWeight.w700,
-                                  color: glass.foregroundStrongColor,
+                  )
+                else
+                  for (final root in _roots) ...[
+                    WindChimeGlassContainer(
+                      borderRadius: BorderRadius.circular(20),
+                      padding: const EdgeInsets.fromLTRB(16, 12, 12, 12),
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  root.displayName,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontSize: 14,
+                                    fontWeight: FontWeight.w700,
+                                    color: glass.foregroundStrongColor,
+                                  ),
                                 ),
-                              ),
-                              const SizedBox(height: 2),
-                              Text(
-                                root.path,
-                                maxLines: 2,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
-                                  fontSize: 11.5,
-                                  color: glass.foregroundMutedColor,
+                                const SizedBox(height: 2),
+                                Text(
+                                  root.path,
+                                  maxLines: 2,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontSize: 11.5,
+                                    color: glass.foregroundMutedColor,
+                                  ),
                                 ),
-                              ),
-                            ],
+                              ],
+                            ),
                           ),
-                        ),
-                        const SizedBox(width: 12),
-                        // Sleek circular glass delete button using original trash SVG
-                        WindChimeTactileButton(
-                          useGlassContainer: true,
-                          width: 36,
-                          height: 36,
-                          minTouchSize: 40,
-                          circularHitTest: true,
-                          borderRadius: BorderRadius.circular(18),
-                          pressedScale: WindChimeMotion.scaleButtonPress,
-                          semanticLabel: l10n.removeFolderSemantic,
-                          onTap: () async {
-                            await rust_lib.removeLibraryRoot(rootId: root.id);
-                            await _refreshFoldersData();
-                            ref
-                                .read(toastProvider.notifier)
-                                .show(l10n.folderRemovedToast(root.displayName));
-                          },
-                          builder: (_, _, _) => WindChimeIcon(
-                            WindChimeIconData.trash,
-                            size: 17,
-                            color: glass.warningColor,
+                          const SizedBox(width: 12),
+                          // Sleek circular glass delete button using original trash SVG
+                          WindChimeTactileButton(
+                            useGlassContainer: true,
+                            width: 36,
+                            height: 36,
+                            minTouchSize: 40,
+                            circularHitTest: true,
+                            borderRadius: BorderRadius.circular(18),
+                            pressedScale: WindChimeMotion.scaleButtonPress,
+                            semanticLabel: l10n.removeFolderSemantic,
+                            onTap: () async {
+                              await rust_lib.removeLibraryRoot(rootId: root.id);
+                              await _refreshFoldersData();
+                              ref
+                                  .read(toastProvider.notifier)
+                                  .show(
+                                    l10n.folderRemovedToast(root.displayName),
+                                  );
+                            },
+                            builder: (_, _, _) => WindChimeIcon(
+                              WindChimeIconData.trash,
+                              size: 17,
+                              color: glass.warningColor,
+                            ),
                           ),
-                        ),
-                      ],
+                        ],
+                      ),
                     ),
-                  ),
-                  const SizedBox(height: 8),
-                ],
+                    const SizedBox(height: 8),
+                  ],
               ],
             ],
           ),
@@ -1939,7 +2225,7 @@ class _WindChimeSettingsPageState extends ConsumerState<WindChimeSettingsPage> {
                   icon: Icons.volunteer_activism_outlined,
                   title: l10n.donateSnackLabel,
                   onTap: () {
-                    WindChimeHaptics.selectionClick();
+                    WindChimeHaptics.tap();
                     ref
                         .read(shellNavigationProvider.notifier)
                         .openConfirmDialog(
@@ -1978,11 +2264,8 @@ class _WindChimeSettingsPageState extends ConsumerState<WindChimeSettingsPage> {
           pressedScale: WindChimeMotion.scaleButtonPress,
           semanticLabel: l10n.back,
           onTap: () => ref.read(shellNavigationProvider.notifier).consumeBack(),
-          builder: (_, fg, _) => WindChimeIcon(
-            WindChimeIconData.chevronBack,
-            size: 22,
-            color: fg,
-          ),
+          builder: (_, fg, _) =>
+              WindChimeIcon(WindChimeIconData.chevronBack, size: 22, color: fg),
         ),
         const SizedBox(width: 12),
         Expanded(

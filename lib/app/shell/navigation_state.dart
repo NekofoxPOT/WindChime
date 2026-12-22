@@ -1,5 +1,6 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:windchime/app/platform/platform_bridge.dart';
 import 'package:windchime/app/state/windchime_state.dart';
 
 /// Four horizontal screens (Page 1 Player is the default landing page, doc/03 §1.1).
@@ -29,7 +30,6 @@ enum SettingsSubPage {
   blurSlider,
   audioDiagnostics,
   folderManager,
-  migration,
   about,
 }
 
@@ -40,6 +40,7 @@ enum ActiveModalKind {
   colorPicker,
   trackDetail,
   confirmDialog,
+  avatarCrop,
   libraryMenu,
   tabEditor,
   onboarding,
@@ -99,6 +100,7 @@ class ShellNavigationState {
     this.fullscreenScrubActive = false,
     this.detailTrackId,
     this.confirmDialog,
+    this.avatarCropSource,
     this.aboutEasterEggTriggered = false,
     this.queueScrollRequestSeq = 0,
   });
@@ -114,6 +116,7 @@ class ShellNavigationState {
   final bool fullscreenScrubActive;
   final int? detailTrackId;
   final ConfirmDialogPayload? confirmDialog;
+  final AvatarSourceImage? avatarCropSource;
   final bool aboutEasterEggTriggered;
   final int queueScrollRequestSeq;
 
@@ -123,6 +126,7 @@ class ShellNavigationState {
     if (activeModal == ActiveModalKind.sleepTimer ||
         activeModal == ActiveModalKind.colorPicker ||
         activeModal == ActiveModalKind.confirmDialog ||
+        activeModal == ActiveModalKind.avatarCrop ||
         activeModal == ActiveModalKind.onboarding) {
       return TaskbarMode.hidden;
     }
@@ -163,6 +167,8 @@ class ShellNavigationState {
     bool clearDetailTrackId = false,
     ConfirmDialogPayload? confirmDialog,
     bool clearConfirmDialog = false,
+    AvatarSourceImage? avatarCropSource,
+    bool clearAvatarCropSource = false,
     bool? aboutEasterEggTriggered,
     int? queueScrollRequestSeq,
   }) {
@@ -186,6 +192,9 @@ class ShellNavigationState {
       confirmDialog: clearConfirmDialog
           ? null
           : (confirmDialog ?? this.confirmDialog),
+      avatarCropSource: clearAvatarCropSource
+          ? null
+          : (avatarCropSource ?? this.avatarCropSource),
       aboutEasterEggTriggered:
           aboutEasterEggTriggered ?? this.aboutEasterEggTriggered,
       queueScrollRequestSeq:
@@ -213,6 +222,7 @@ class ShellNavigationNotifier extends Notifier<ShellNavigationState> {
       volumeCapsuleExpanded: false,
       activeModal: ActiveModalKind.none,
       clearConfirmDialog: true,
+      clearAvatarCropSource: true,
       // Reset About kaomoji easter egg once user leaves Settings (doc/01 §3.2)
       aboutEasterEggTriggered: leavingSettings
           ? false
@@ -301,10 +311,16 @@ class ShellNavigationNotifier extends Notifier<ShellNavigationState> {
   }
 
   void openSettingsSubPage(SettingsSubPage sub) {
+    final leavingAboutToRoot =
+        state.settingsSubPage == SettingsSubPage.about &&
+        sub == SettingsSubPage.root;
     state = state.copyWith(
       settingsSubPage: sub,
-      aboutEasterEggTriggered:
-          sub == SettingsSubPage.about ? true : state.aboutEasterEggTriggered,
+      // Reveal the cat-fox easter egg ONLY when returning from About back to Settings root,
+      // never mid-tap while the root menu is still sliding off-screen!
+      aboutEasterEggTriggered: leavingAboutToRoot
+          ? true
+          : state.aboutEasterEggTriggered,
     );
   }
 
@@ -337,11 +353,19 @@ class ShellNavigationNotifier extends Notifier<ShellNavigationState> {
     );
   }
 
+  void openAvatarCrop(AvatarSourceImage source) {
+    state = state.copyWith(
+      activeModal: ActiveModalKind.avatarCrop,
+      avatarCropSource: source,
+    );
+  }
+
   void closeModal() {
     state = state.copyWith(
       activeModal: ActiveModalKind.none,
       clearDetailTrackId: true,
       clearConfirmDialog: true,
+      clearAvatarCropSource: true,
     );
   }
 
@@ -367,6 +391,7 @@ class ShellNavigationNotifier extends Notifier<ShellNavigationState> {
       return true;
     }
     if (state.activeModal == ActiveModalKind.confirmDialog ||
+        state.activeModal == ActiveModalKind.avatarCrop ||
         state.activeModal == ActiveModalKind.colorPicker ||
         state.activeModal == ActiveModalKind.sleepTimer ||
         state.activeModal == ActiveModalKind.trackDetail ||
@@ -383,10 +408,16 @@ class ShellNavigationNotifier extends Notifier<ShellNavigationState> {
     // States 7–8: Page 3 Settings sub-page stack (blurSlider -> uiAppearance -> root)
     if (state.activePage == ShellPageIndex.settings &&
         state.settingsSubPage != SettingsSubPage.root) {
+      final leavingAbout = state.settingsSubPage == SettingsSubPage.about;
       final parent = state.settingsSubPage == SettingsSubPage.blurSlider
           ? SettingsSubPage.uiAppearance
           : SettingsSubPage.root;
-      state = state.copyWith(settingsSubPage: parent);
+      state = state.copyWith(
+        settingsSubPage: parent,
+        aboutEasterEggTriggered: leavingAbout
+            ? true
+            : state.aboutEasterEggTriggered,
+      );
       return true;
     }
 

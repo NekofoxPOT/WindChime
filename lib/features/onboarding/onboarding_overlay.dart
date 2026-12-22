@@ -3,8 +3,8 @@ import 'dart:async';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:windchime/app/platform/windchime_haptics.dart';
 import 'package:windchime/app/platform/platform_bridge.dart';
+import 'package:windchime/app/platform/windchime_haptics.dart';
 import 'package:windchime/app/state/windchime_state.dart';
 import 'package:windchime/app/theme/windchime_glass_theme.dart';
 import 'package:windchime/app/theme/windchime_l10n.dart';
@@ -45,11 +45,13 @@ class _WindChimeOnboardingOverlayState
   int _step = 0;
   int _importedCount = 0;
   List<TrackSummaryDto> _externalTracks = const [];
+  List<LibraryRootDto> _roots = const [];
 
   @override
   void initState() {
     super.initState();
     unawaited(_loadExternalTracks());
+    unawaited(_loadInitialState());
   }
 
   Future<void> _loadExternalTracks() async {
@@ -65,8 +67,25 @@ class _WindChimeOnboardingOverlayState
     }
   }
 
+  Future<void> _loadInitialState() async {
+    try {
+      List<LibraryRootDto> roots = const [];
+      try {
+        roots = await rust_lib.listLibraryRoots();
+      } catch (_) {
+        // Safe no-op in headless widget tests
+      }
+      if (!mounted) return;
+      setState(() {
+        _roots = roots;
+      });
+    } catch (_) {
+      // Safe no-op in tests
+    }
+  }
+
   Future<void> _scanDownload(WindChimeL10n l10n) async {
-    WindChimeHaptics.selectionClick();
+    WindChimeHaptics.tap();
     try {
       await rust_lib.startScan(fullRescan: false);
       if (!mounted) return;
@@ -78,7 +97,7 @@ class _WindChimeOnboardingOverlayState
   }
 
   Future<void> _importExternalSongs(WindChimeL10n l10n) async {
-    WindChimeHaptics.selectionClick();
+    WindChimeHaptics.tap();
     try {
       final paths = await WindChimePlatformBridge.instance.pickExternalSongs();
       if (!mounted) return;
@@ -98,7 +117,7 @@ class _WindChimeOnboardingOverlayState
   }
 
   Future<void> _finishAndMaybeScan() async {
-    WindChimeHaptics.lightImpact();
+    WindChimeHaptics.impact();
     await ref.read(uiPrefsProvider.notifier).markOnboardingDone();
     widget.onFinished();
   }
@@ -280,11 +299,7 @@ class _WindChimeOnboardingOverlayState
                               prefs,
                               accent,
                             ),
-                            _ => _buildStep4Ready(
-                              welcomeGlass,
-                              l10n,
-                              accent,
-                            ),
+                            _ => _buildStep4Ready(welcomeGlass, l10n, accent),
                           },
                         ),
                       ),
@@ -309,7 +324,7 @@ class _WindChimeOnboardingOverlayState
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
       onTap: () {
-        WindChimeHaptics.selectionClick();
+        WindChimeHaptics.tap();
         onTap();
       },
       child: AnimatedContainer(
@@ -397,7 +412,7 @@ class _WindChimeOnboardingOverlayState
           width: 184,
           height: 54,
           onTap: () {
-            WindChimeHaptics.selectionClick();
+            WindChimeHaptics.tap();
             setState(() => _step = 1);
           },
         ),
@@ -471,7 +486,11 @@ class _WindChimeOnboardingOverlayState
                         builder: (_, fg, _) => Row(
                           mainAxisAlignment: MainAxisAlignment.center,
                           children: [
-                            Icon(Icons.folder_open_rounded, size: 19, color: fg),
+                            Icon(
+                              Icons.folder_open_rounded,
+                              size: 19,
+                              color: fg,
+                            ),
                             const SizedBox(width: 8),
                             Text(
                               l10n.scanDownloadFolder,
@@ -524,60 +543,60 @@ class _WindChimeOnboardingOverlayState
                         ),
                       ),
                       if (_externalTracks.isNotEmpty) ...[
-                  const SizedBox(height: 18),
-                  Align(
-                    alignment: Alignment.centerLeft,
-                    child: Text(
-                      l10n.importExternalSongs,
-                      style: TextStyle(
-                        fontSize: 12.5,
-                        fontWeight: FontWeight.w700,
-                        color: glass.foregroundColor,
-                      ),
-                    ),
-                  ),
-                  const SizedBox(height: 8),
-                  for (final track in _externalTracks.take(6))
-                    Padding(
-                      padding: const EdgeInsets.only(bottom: 6),
-                      child: WindChimeGlassContainer(
-                        borderRadius: BorderRadius.circular(16),
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 14,
-                          vertical: 10,
+                        const SizedBox(height: 18),
+                        Align(
+                          alignment: Alignment.centerLeft,
+                          child: Text(
+                            l10n.importExternalSongs,
+                            style: TextStyle(
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w700,
+                              color: glass.foregroundColor,
+                            ),
+                          ),
                         ),
-                        child: Row(
-                          children: [
-                            Expanded(
-                              child: Text(
-                                track.title,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
-                                  fontSize: 13,
-                                  fontWeight: FontWeight.w600,
-                                  color: glass.foregroundStrongColor,
-                                ),
+                        const SizedBox(height: 8),
+                        for (final track in _externalTracks.take(6))
+                          Padding(
+                            padding: const EdgeInsets.only(bottom: 6),
+                            child: WindChimeGlassContainer(
+                              borderRadius: BorderRadius.circular(16),
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 14,
+                                vertical: 10,
+                              ),
+                              child: Row(
+                                children: [
+                                  Expanded(
+                                    child: Text(
+                                      track.title,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(
+                                        fontSize: 13,
+                                        fontWeight: FontWeight.w600,
+                                        color: glass.foregroundStrongColor,
+                                      ),
+                                    ),
+                                  ),
+                                  const SizedBox(width: 10),
+                                  Flexible(
+                                    child: Text(
+                                      track.artistDisplay,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(
+                                        fontSize: 11.5,
+                                        color: glass.foregroundMutedColor,
+                                      ),
+                                    ),
+                                  ),
+                                ],
                               ),
                             ),
-                            const SizedBox(width: 10),
-                            Flexible(
-                              child: Text(
-                                track.artistDisplay,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
-                                  fontSize: 11.5,
-                                  color: glass.foregroundMutedColor,
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                ],
-              ],
+                          ),
+                      ],
+                    ],
                   ),
                 ),
               ],
@@ -591,32 +610,48 @@ class _WindChimeOnboardingOverlayState
               label: l10n.onboardingPrevStep,
               glass: glass,
               onTap: () {
-                WindChimeHaptics.selectionClick();
+                WindChimeHaptics.tap();
                 setState(() => _step = 0);
               },
             ),
             const Spacer(),
-            _secondaryPillButton(
-              label: l10n.onboardingChooseLater,
-              glass: glass,
-              onTap: () {
-                WindChimeHaptics.selectionClick();
-                setState(() => _step = 2);
-              },
-            ),
+            if (_roots.isEmpty)
+              _secondaryPillButton(
+                label: l10n.onboardingChooseLater,
+                glass: glass,
+                onTap: () {
+                  WindChimeHaptics.tap();
+                  setState(() => _step = 2);
+                },
+              )
+            else
+              _primaryPillButton(
+                label: l10n.onboardingNextStep,
+                accent: accent,
+                glass: glass,
+                width: 148,
+                height: 48,
+                onTap: () {
+                  WindChimeHaptics.tap();
+                  setState(() => _step = 2);
+                },
+              ),
           ],
         ),
       ],
     );
   }
+
   Widget _buildStep3AudioAndTheme(
     WindChimeGlassTheme glass,
     WindChimeL10n l10n,
     UiPrefsState prefs,
     Color accent,
   ) {
+    final supportsAAudio = prefs.supportsAAudio;
     final selectedBackend =
-        prefs.audioBackendPref == AudioBackendPreferenceDto.openSlEs
+        (!supportsAAudio ||
+            prefs.audioBackendPref == AudioBackendPreferenceDto.openSlEs)
         ? AudioBackendPreferenceDto.openSlEs
         : AudioBackendPreferenceDto.aAudio;
     final hsv = HSVColor.fromColor(accent);
@@ -674,8 +709,10 @@ class _WindChimeOnboardingOverlayState
                             child: _backendCard(
                               opt: AudioBackendPreferenceDto.aAudio,
                               selected:
+                                  supportsAAudio &&
                                   selectedBackend ==
-                                  AudioBackendPreferenceDto.aAudio,
+                                      AudioBackendPreferenceDto.aAudio,
+                              disabled: !supportsAAudio,
                               icon: WindChimeIconData.windChimeBell,
                               glass: glass,
                               l10n: l10n,
@@ -753,7 +790,7 @@ class _WindChimeOnboardingOverlayState
                               color: swatch,
                               selected: swatch.toARGB32() == accent.toARGB32(),
                               onTap: () {
-                                WindChimeHaptics.selectionClick();
+                                WindChimeHaptics.tap();
                                 unawaited(
                                   ref
                                       .read(uiPrefsProvider.notifier)
@@ -807,7 +844,7 @@ class _WindChimeOnboardingOverlayState
               label: l10n.onboardingPrevStep,
               glass: glass,
               onTap: () {
-                WindChimeHaptics.selectionClick();
+                WindChimeHaptics.tap();
                 setState(() => _step = 1);
               },
             ),
@@ -819,7 +856,7 @@ class _WindChimeOnboardingOverlayState
               width: 148,
               height: 48,
               onTap: () {
-                WindChimeHaptics.selectionClick();
+                WindChimeHaptics.tap();
                 setState(() => _step = 3);
               },
             ),
@@ -832,65 +869,82 @@ class _WindChimeOnboardingOverlayState
   Widget _backendCard({
     required AudioBackendPreferenceDto opt,
     required bool selected,
+    bool disabled = false,
     required WindChimeIconData icon,
     required WindChimeGlassTheme glass,
     required WindChimeL10n l10n,
     required Color accent,
   }) {
     final bool isOhos = WindChimePlatformBridge.instance.isOhosHost;
-    final bool ohosNative =
-        isOhos && opt == AudioBackendPreferenceDto.aAudio;
-    final String label = ohosNative
-        ? 'OHAudio'
-        : l10n.backendOptionLabel(opt);
+    final bool ohosNative = isOhos && opt == AudioBackendPreferenceDto.aAudio;
+    final String label = ohosNative ? 'OHAudio' : l10n.backendOptionLabel(opt);
     final String desc = ohosNative
         ? (l10n.isEn
               ? 'HarmonyOS native low-latency output'
               : 'HarmonyOS 原生低延迟音频输出')
-        : l10n.backendOptionDesc(opt);
-    return WindChimeTactileButton(
-      useGlassContainer: true,
-      height: 108,
-      borderRadius: BorderRadius.circular(18),
-      padding: const EdgeInsets.all(12),
-      pressedScale: WindChimeMotion.scaleContainerPress,
-      isActive: selected,
-      onTap: () {
-        WindChimeHaptics.selectionClick();
-        unawaited(
-          ref.read(uiPrefsProvider.notifier).setAudioBackendPreference(opt),
-        );
-      },
-      builder: (_, _, _) => Column(
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          WindChimeIcon(
-            icon,
-            size: 26,
-            color: selected ? accent : glass.foregroundColor,
+        : (disabled
+              ? l10n.aAudioUnsupportedAndroid7Desc
+              : l10n.backendOptionDesc(opt));
+    final effectiveSelected = !disabled && selected;
+    return Semantics(
+      enabled: !disabled,
+      child: Opacity(
+        opacity: disabled ? 0.42 : 1.0,
+        child: WindChimeTactileButton(
+          useGlassContainer: true,
+          height: 108,
+          borderRadius: BorderRadius.circular(18),
+          padding: const EdgeInsets.all(12),
+          pressedScale: WindChimeMotion.scaleContainerPress,
+          isActive: effectiveSelected,
+          onTap: disabled
+              ? null
+              : () {
+                  WindChimeHaptics.tap();
+                  unawaited(
+                    ref
+                        .read(uiPrefsProvider.notifier)
+                        .setAudioBackendPreference(opt),
+                  );
+                },
+          builder: (_, _, _) => Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              WindChimeIcon(
+                icon,
+                size: 26,
+                color: disabled
+                    ? glass.foregroundMutedColor
+                    : (effectiveSelected ? accent : glass.foregroundColor),
+              ),
+              const SizedBox(height: 8),
+              Text(
+                label,
+                style: TextStyle(
+                  fontSize: 14.5,
+                  fontWeight: FontWeight.w700,
+                  color: disabled
+                      ? glass.foregroundMutedColor
+                      : (effectiveSelected
+                            ? accent
+                            : glass.foregroundStrongColor),
+                ),
+              ),
+              const SizedBox(height: 3),
+              Text(
+                desc,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  fontSize: 10.5,
+                  height: 1.25,
+                  color: glass.foregroundMutedColor,
+                ),
+              ),
+            ],
           ),
-          const SizedBox(height: 8),
-          Text(
-            label,
-            style: TextStyle(
-              fontSize: 14.5,
-              fontWeight: FontWeight.w700,
-              color: selected ? accent : glass.foregroundStrongColor,
-            ),
-          ),
-          const SizedBox(height: 3),
-          Text(
-            desc,
-            maxLines: 2,
-            overflow: TextOverflow.ellipsis,
-            textAlign: TextAlign.center,
-            style: TextStyle(
-              fontSize: 10.5,
-              height: 1.25,
-              color: glass.foregroundMutedColor,
-            ),
-          ),
-        ],
+        ),
       ),
     );
   }
@@ -993,7 +1047,7 @@ class _WindChimeOnboardingOverlayState
               label: l10n.onboardingPrevStep,
               glass: glass,
               onTap: () {
-                WindChimeHaptics.selectionClick();
+                WindChimeHaptics.tap();
                 setState(() => _step = 2);
               },
             ),
@@ -1070,11 +1124,7 @@ class _WindChimeOnboardingOverlayState
       onTap: onTap,
       builder: (_, fg, _) => Text(
         label,
-        style: TextStyle(
-          fontSize: 14,
-          fontWeight: FontWeight.w600,
-          color: fg,
-        ),
+        style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: fg),
       ),
     );
   }

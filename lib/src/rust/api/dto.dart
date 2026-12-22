@@ -8,7 +8,7 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 import 'package:freezed_annotation/freezed_annotation.dart' hide protected;
 part 'dto.freezed.dart';
 
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 // These functions have error during generation (see debug logs or enable `stop_on_error: true` for more details): `internal`, `invalid_argument`, `new`, `not_found`, `storage`
 
 /// Strongly-typed FFI error payload (replaces raw error strings).
@@ -41,7 +41,6 @@ enum ApiErrorCode {
   unsupportedFormat,
   audioBackend,
   storage,
-  migration,
   permissionDenied,
   cancelled,
   internal,
@@ -164,14 +163,12 @@ class EngineInitReportDto {
   final String coverCacheDir;
   final int schemaVersion;
   final int rootCount;
-  final bool migrationV08Done;
 
   const EngineInitReportDto({
     required this.dbPath,
     required this.coverCacheDir,
     required this.schemaVersion,
     required this.rootCount,
-    required this.migrationV08Done,
   });
 
   @override
@@ -179,8 +176,7 @@ class EngineInitReportDto {
       dbPath.hashCode ^
       coverCacheDir.hashCode ^
       schemaVersion.hashCode ^
-      rootCount.hashCode ^
-      migrationV08Done.hashCode;
+      rootCount.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -190,8 +186,7 @@ class EngineInitReportDto {
           dbPath == other.dbPath &&
           coverCacheDir == other.coverCacheDir &&
           schemaVersion == other.schemaVersion &&
-          rootCount == other.rootCount &&
-          migrationV08Done == other.migrationV08Done;
+          rootCount == other.rootCount;
 }
 
 /// Folder browser entry for Page 2 directory view.
@@ -456,81 +451,6 @@ class M3uImportReportDto {
           name == other.name &&
           matchedTracks == other.matchedTracks &&
           missingEntries == other.missingEntries;
-}
-
-/// Detailed dry-run or execution report for v0.8 legacy migration (doc/08 §6.4).
-class MigrationReportDto {
-  final bool dryRun;
-  final int favoritesFound;
-  final int favoritesImported;
-  final int queueFound;
-  final int queueImported;
-  final bool playbackStateRestored;
-  final int preferencesImported;
-  final List<String> orphanPaths;
-  final List<String> warnings;
-  final String sourceHash;
-
-  const MigrationReportDto({
-    required this.dryRun,
-    required this.favoritesFound,
-    required this.favoritesImported,
-    required this.queueFound,
-    required this.queueImported,
-    required this.playbackStateRestored,
-    required this.preferencesImported,
-    required this.orphanPaths,
-    required this.warnings,
-    required this.sourceHash,
-  });
-
-  @override
-  int get hashCode =>
-      dryRun.hashCode ^
-      favoritesFound.hashCode ^
-      favoritesImported.hashCode ^
-      queueFound.hashCode ^
-      queueImported.hashCode ^
-      playbackStateRestored.hashCode ^
-      preferencesImported.hashCode ^
-      orphanPaths.hashCode ^
-      warnings.hashCode ^
-      sourceHash.hashCode;
-
-  @override
-  bool operator ==(Object other) =>
-      identical(this, other) ||
-      other is MigrationReportDto &&
-          runtimeType == other.runtimeType &&
-          dryRun == other.dryRun &&
-          favoritesFound == other.favoritesFound &&
-          favoritesImported == other.favoritesImported &&
-          queueFound == other.queueFound &&
-          queueImported == other.queueImported &&
-          playbackStateRestored == other.playbackStateRestored &&
-          preferencesImported == other.preferencesImported &&
-          orphanPaths == other.orphanPaths &&
-          warnings == other.warnings &&
-          sourceHash == other.sourceHash;
-}
-
-/// Legacy v0.8 two-phase migration status.
-class MigrationStatusDto {
-  final bool completed;
-  final String? sourceHash;
-
-  const MigrationStatusDto({required this.completed, this.sourceHash});
-
-  @override
-  int get hashCode => completed.hashCode ^ sourceHash.hashCode;
-
-  @override
-  bool operator ==(Object other) =>
-      identical(this, other) ||
-      other is MigrationStatusDto &&
-          runtimeType == other.runtimeType &&
-          completed == other.completed &&
-          sourceHash == other.sourceHash;
 }
 
 /// Lightweight adjacent track preview used by the Mini-Bar horizontal swipe carousel.
@@ -867,7 +787,6 @@ enum ToastCodeDto {
   sleepTimerStopAfterCurrent,
   unsupportedFormatDst,
   scanCompleted,
-  migrationCompleted,
 }
 
 /// Stream 7: Structured toast event codes for Flutter kaomoji copy mapping.

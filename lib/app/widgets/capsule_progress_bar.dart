@@ -24,6 +24,7 @@ class WindChimeCapsuleProgressBar extends StatefulWidget {
     this.onSeekCommit,
     this.onScrubStart,
     this.onScrubUpdate,
+    this.onScrubCancel,
     this.height = 25.0,
     this.showTimeLabels = true,
     this.interactive = true,
@@ -34,6 +35,7 @@ class WindChimeCapsuleProgressBar extends StatefulWidget {
   final ValueChanged<int>? onSeekCommit;
   final VoidCallback? onScrubStart;
   final ValueChanged<int>? onScrubUpdate;
+  final VoidCallback? onScrubCancel;
   final double height;
   final bool showTimeLabels;
   final bool interactive;
@@ -63,6 +65,10 @@ class _WindChimeCapsuleProgressBarState
   @override
   void dispose() {
     _glideTimer?.cancel();
+    if (_dragging) {
+      _dragging = false;
+      widget.onScrubCancel?.call();
+    }
     super.dispose();
   }
 
@@ -113,11 +119,15 @@ class _WindChimeCapsuleProgressBarState
   }
 
   void _cancelDrag() {
+    final wasDragging = _dragging;
     _activePointer = null;
     setState(() {
       _dragging = false;
       _dragRatio = null;
     });
+    if (wasDragging) {
+      widget.onScrubCancel?.call();
+    }
   }
 
   @override

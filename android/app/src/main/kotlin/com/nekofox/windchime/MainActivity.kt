@@ -8,8 +8,15 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.database.ContentObserver
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Color
+import android.graphics.Matrix
+import android.media.AudioAttributes
+import android.media.AudioDeviceCallback
+import android.media.AudioDeviceInfo
 import android.media.AudioManager
+import android.media.ExifInterface
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -17,15 +24,25 @@ import android.os.Environment
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.os.VibrationAttributes
+import android.os.VibrationEffect
+import android.os.Vibrator
+import android.os.VibratorManager
 import android.provider.DocumentsContract
+import android.provider.MediaStore
 import android.provider.Settings
 import android.view.KeyEvent
+import android.view.View
 import android.view.WindowManager
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 import java.io.File
+import java.io.FileOutputStream
+import java.util.concurrent.Executors
+import kotlin.math.abs
+import kotlin.math.min
 
 class MainActivity : FlutterActivity() {
 
@@ -34,26 +51,37 @@ class MainActivity : FlutterActivity() {
         private const val REQ_CODE_PERMISSIONS = 2001
         private const val REQ_CODE_PICK_DIRECTORY = 2002
         private const val REQ_CODE_ALL_FILES_ACCESS = 2003
+        private const val REQ_CODE_PICK_AVATAR = 2004
+        private const val AVATAR_FILE_PREFIX = "settings_avatar_"
+        private const val AVATAR_SRC_PREFIX = "avatar_crop_src_"
     }
 
     private var platformChannel: MethodChannel? = null
     private lateinit var audioManager: AudioManager
+    private var vibrator: Vibrator? = null
     private val mainHandler = Handler(Looper.getMainLooper())
+    private val ioExecutor = Executors.newSingleThreadExecutor()
 
     private var volumeObservationEnabled = false
     private var volumeObserver: ContentObserver? = null
     private var volumeBroadcastReceiver: BroadcastReceiver? = null
+    private var volumeDeviceCallback: AudioDeviceCallback? = null
     private var lastAppVolumeSetMs: Long = 0L
     private var lastEmittedVolumeKey: Triple<Int, Int, Int>? = null
+    private val observedStepUnitsBySpan = HashMap<Int, Int>()
+    private val isMiuiOrHyperOs: Boolean by lazy { detectMiuiOrHyperOs() }
 
     private var pendingPermissionResult: MethodChannel.Result? = null
     private var pendingDirectoryResult: MethodChannel.Result? = null
     private var pendingAllFilesResult: MethodChannel.Result? = null
+    private var pendingAvatarResult: MethodChannel.Result? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         audioManager = getSystemService(AudioManager::class.java)
+        vibrator = resolveSystemVibrator()
         // True full-bleed edge-to-edge so ambient blurred cover fills behind status/nav bars
+        // across Android 7 (API 24) through Android 14+ (API 34+).
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             window.setDecorFitsSystemWindows(false)
         }
@@ -63,8 +91,25 @@ class MainActivity : FlutterActivity() {
         }
         @Suppress("DEPRECATION")
         run {
+            window.addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS)
+            window.clearFlags(WindowManager.LayoutParams.FLAG_TRANSLUCENT_STATUS)
             window.statusBarColor = Color.TRANSPARENT
-            window.navigationBarColor = Color.TRANSPARENT
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+                // Flutter's SystemUiMode.edgeToEdge is a no-op below API 29, and API 24-25
+                // lacks dark nav-bar icons. FLAG_TRANSLUCENT_NAVIGATION makes Android 7-9
+                // render full-bleed blurred glass behind the 3-button nav bar with crisp
+                // contrast while keeping MediaQuery.padding.bottom accurate.
+                window.addFlags(WindowManager.LayoutParams.FLAG_TRANSLUCENT_NAVIGATION)
+            } else {
+                window.clearFlags(WindowManager.LayoutParams.FLAG_TRANSLUCENT_NAVIGATION)
+                window.navigationBarColor = Color.TRANSPARENT
+            }
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
+                window.decorView.systemUiVisibility =
+                    View.SYSTEM_UI_FLAG_LAYOUT_STABLE or
+                    View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or
+                    View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+            }
         }
     }
 
@@ -96,6 +141,7 @@ class MainActivity : FlutterActivity() {
         WindChimePlaybackService.commandListener = null
         platformChannel?.setMethodCallHandler(null)
         platformChannel = null
+        ioExecutor.shutdownNow()
         super.onDestroy()
     }
 
@@ -149,6 +195,40 @@ class MainActivity : FlutterActivity() {
                         "notificationRebuildCount" to WindChimePlaybackService.notificationRebuildCount(),
                     ),
                 )
+            }
+            "getDeviceCapabilities" -> {
+                result.success(
+                    mapOf(
+                        "sdkInt" to Build.VERSION.SDK_INT,
+                        "supportsAAudio" to (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O),
+                        "hasAmplitudeControl" to hasVibratorAmplitudeControl(),
+                    ),
+                )
+            }
+            "triggerHaptic" -> {
+                val durationMs = (call.argument<Number>("durationMs")?.toLong() ?: 16L).coerceIn(5L, 80L)
+                val amplitude = (call.argument<Number>("amplitude")?.toInt() ?: 165).coerceIn(1, 255)
+                triggerNativeHaptic(durationMs, amplitude)
+                result.success(null)
+            }
+            "pickAvatarSourceImage" -> {
+                launchAvatarPicker(result)
+            }
+            "cropAndSaveAvatar" -> {
+                val sourcePath = call.argument<String>("sourcePath") ?: ""
+                val cropLeft = call.argument<Number>("cropLeft")?.toInt() ?: 0
+                val cropTop = call.argument<Number>("cropTop")?.toInt() ?: 0
+                val cropSide = call.argument<Number>("cropSide")?.toInt() ?: 0
+                cropAndSaveAvatarAsync(sourcePath, cropLeft, cropTop, cropSide, result)
+            }
+            "discardAvatarSource" -> {
+                val sourcePath = call.argument<String>("sourcePath") ?: ""
+                discardAvatarSourceFile(sourcePath)
+                result.success(null)
+            }
+            "clearAvatarImage" -> {
+                clearSavedAvatarFiles()
+                result.success(null)
             }
             "setHardwareVolumeObservation" -> {
                 val enabled = call.argument<Boolean>("enabled") ?: false
@@ -237,6 +317,11 @@ class MainActivity : FlutterActivity() {
             putExtra(WindChimePlaybackService.EXTRA_PLAY_MODE, call.argument<String>("playMode") ?: "listLoop")
             putExtra(WindChimePlaybackService.EXTRA_REASON, reason)
         }
+        // If the in-process playback service is already alive, deliver directly so Android 12–14
+        // background ForegroundServiceStartNotAllowedException can NEVER drop resume state!
+        if (WindChimePlaybackService.deliverSyncStateIfRunning(intent)) {
+            return
+        }
         try {
             if (isPlaying && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 startForegroundService(intent)
@@ -244,7 +329,12 @@ class MainActivity : FlutterActivity() {
                 startService(intent)
             }
         } catch (_: Throwable) {
-            // Avoid crashing if OS blocks background foreground-service start while app is backgrounded
+            // Fallback to regular startService if OS temporarily blocks background FGS promotion
+            try {
+                startService(intent)
+            } catch (_: Throwable) {
+                // Safe ignore
+            }
         }
     }
 
@@ -257,13 +347,96 @@ class MainActivity : FlutterActivity() {
     }
 
     /**
-     * Normalizes OEM fine-grained volume tables (e.g. Xiaomi MIUI/HyperOS `0..150` where each
-     * hardware volume key press steps by `+10` across 15 discrete levels, or `0..250`/`0..300`)
-     * into authentic discrete hardware volume steps so UI matches physical keys 1:1 without jitter.
+     * Resolves the real discrete hardware volume step unit following official Android
+     * `AudioManager` volume-index semantics (`getStreamMinVolume` .. `getStreamMaxVolume`):
+     *
+     * - Standard AOSP & Hi-Fi DAPs (including Moondrop MIAD01's 15-step speaker and 100-step
+     *   wired headphone DAC modes): step unit is strictly `1`, honoring every native index 1:1.
+     * - Xiaomi MIUI / HyperOS (`ro.miui.ui.version.code` / `ro.miui.ui.version.name`): `STREAM_MUSIC`
+     *   uses a 10× internal table (`0..150` while each hardware key notch steps by `+10` -> 15 steps).
+     * - Live self-calibration: whenever a physical volume key press triggers `adjustHardwareVolume`,
+     *   the observed real delta `|after - before|` overrides the default for that `rawSpan`.
      */
     private fun detectVolumeStepUnit(rawMin: Int, rawMax: Int): Int {
         val rawSpan = (rawMax - rawMin).coerceAtLeast(1)
-        return if (rawSpan >= 100 && rawSpan % 10 == 0) 10 else 1
+        observedStepUnitsBySpan[rawSpan]?.let { return it }
+        if (isMiuiOrHyperOs && rawSpan >= 150 && rawSpan % 10 == 0) {
+            return 10
+        }
+        return 1
+    }
+
+    private fun detectMiuiOrHyperOs(): Boolean {
+        return try {
+            val sp = Class.forName("android.os.SystemProperties")
+            val get = sp.getMethod("get", String::class.java, String::class.java)
+            val code = (get.invoke(null, "ro.miui.ui.version.code", "") as? String).orEmpty().trim()
+            val name = (get.invoke(null, "ro.miui.ui.version.name", "") as? String).orEmpty().trim()
+            code.isNotEmpty() || name.isNotEmpty()
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
+    private fun resolveSystemVibrator(): Vibrator? {
+        return try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                getSystemService(VibratorManager::class.java)?.defaultVibrator
+            } else {
+                @Suppress("DEPRECATION")
+                getSystemService(Vibrator::class.java)
+            }
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    private fun hasVibratorAmplitudeControl(): Boolean {
+        val vib = vibrator ?: return false
+        return Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && vib.hasAmplitudeControl()
+    }
+
+    private fun triggerNativeHaptic(durationMs: Long, amplitude: Int) {
+        val vib = vibrator ?: return
+        if (!vib.hasVibrator()) return
+        val enabled = try {
+            Settings.System.getInt(contentResolver, Settings.System.HAPTIC_FEEDBACK_ENABLED, 1) != 0
+        } catch (_: Throwable) {
+            true
+        }
+        if (!enabled) return
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                val effectiveAmp = if (vib.hasAmplitudeControl()) {
+                    amplitude
+                } else {
+                    VibrationEffect.DEFAULT_AMPLITUDE
+                }
+                val effect = VibrationEffect.createOneShot(durationMs, effectiveAmp)
+                val attrs = VibrationAttributes.Builder()
+                    .setUsage(VibrationAttributes.USAGE_TOUCH)
+                    .build()
+                vib.vibrate(effect, attrs)
+            } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                val effectiveAmp = if (vib.hasAmplitudeControl()) {
+                    amplitude
+                } else {
+                    VibrationEffect.DEFAULT_AMPLITUDE
+                }
+                val effect = VibrationEffect.createOneShot(durationMs, effectiveAmp)
+                val attrs = AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_ASSISTANCE_SONIFICATION)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                    .build()
+                @Suppress("DEPRECATION")
+                vib.vibrate(effect, attrs)
+            } else {
+                @Suppress("DEPRECATION")
+                vib.vibrate(durationMs)
+            }
+        } catch (_: Throwable) {
+            // Best-effort haptic; never crash UI on restricted OEM power states
+        }
     }
 
     private fun readHardwareVolumeMap(): Map<String, Int> {
@@ -296,11 +469,21 @@ class MainActivity : FlutterActivity() {
     }
 
     private fun adjustHardwareVolume(delta: Int) {
-        // Use Android's native ADJUST_RAISE/LOWER with flags=0 so devices with 15, 30, or 150
-        // (15x10) steps advance by their exact authentic native hardware notch!
+        // Use Android's native ADJUST_RAISE/LOWER with flags=0 so devices with 15, 30, 100, or 150
+        // (15x10) steps advance by their exact authentic native hardware notch, and self-calibrate
+        // `observedStepUnitsBySpan` from the real OS delta!
         lastAppVolumeSetMs = SystemClock.uptimeMillis()
+        val rawMin = streamMinVolume()
+        val rawMax = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(rawMin + 1)
+        val rawSpan = (rawMax - rawMin).coerceAtLeast(1)
+        val rawBefore = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)
         val dir = if (delta >= 0) AudioManager.ADJUST_RAISE else AudioManager.ADJUST_LOWER
         audioManager.adjustStreamVolume(AudioManager.STREAM_MUSIC, dir, 0)
+        val rawAfter = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)
+        val observedDelta = abs(rawAfter - rawBefore)
+        if (observedDelta > 0 && rawSpan % observedDelta == 0) {
+            observedStepUnitsBySpan[rawSpan] = observedDelta
+        }
         emitHardwareVolumeIfChanged(force = true)
     }
 
@@ -344,7 +527,10 @@ class MainActivity : FlutterActivity() {
                     }
                 }
             }
-            val filter = IntentFilter("android.media.VOLUME_CHANGED_ACTION")
+            val filter = IntentFilter().apply {
+                addAction("android.media.VOLUME_CHANGED_ACTION")
+                addAction("android.media.STREAM_DEVICES_CHANGED_ACTION")
+            }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED)
             } else {
@@ -359,6 +545,28 @@ class MainActivity : FlutterActivity() {
                 // Already unregistered
             }
             volumeBroadcastReceiver = null
+        }
+
+        // Track output route changes (e.g. MIAD01 speaker 15-step <-> 3.5mm/4.4mm 100-step switch)
+        if (enabled && volumeDeviceCallback == null) {
+            val cb = object : AudioDeviceCallback() {
+                override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>?) {
+                    mainHandler.postDelayed({ emitHardwareVolumeIfChanged(force = true) }, 120L)
+                }
+
+                override fun onAudioDevicesRemoved(removedDevices: Array<out AudioDeviceInfo>?) {
+                    mainHandler.postDelayed({ emitHardwareVolumeIfChanged(force = true) }, 120L)
+                }
+            }
+            audioManager.registerAudioDeviceCallback(cb, mainHandler)
+            volumeDeviceCallback = cb
+        } else if (!enabled && volumeDeviceCallback != null) {
+            try {
+                audioManager.unregisterAudioDeviceCallback(volumeDeviceCallback!!)
+            } catch (_: Throwable) {
+                // Safe ignore
+            }
+            volumeDeviceCallback = null
         }
     }
 
@@ -454,6 +662,223 @@ class MainActivity : FlutterActivity() {
         }
     }
 
+    private fun launchAvatarPicker(result: MethodChannel.Result) {
+        pendingAvatarResult?.success(null)
+        pendingAvatarResult = result
+        val launched = try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                val photoPicker = Intent(MediaStore.ACTION_PICK_IMAGES).apply {
+                    type = "image/*"
+                }
+                @Suppress("DEPRECATION")
+                startActivityForResult(photoPicker, REQ_CODE_PICK_AVATAR)
+                true
+            } else {
+                false
+            }
+        } catch (_: Throwable) {
+            false
+        }
+        if (launched) return
+
+        try {
+            val fallback = Intent(Intent.ACTION_GET_CONTENT).apply {
+                type = "image/*"
+                addCategory(Intent.CATEGORY_OPENABLE)
+            }
+            @Suppress("DEPRECATION")
+            startActivityForResult(fallback, REQ_CODE_PICK_AVATAR)
+        } catch (_: Throwable) {
+            pendingAvatarResult = null
+            result.success(null)
+        }
+    }
+
+    private fun clearSavedAvatarFiles() {
+        try {
+            filesDir.listFiles()?.forEach { f ->
+                if (f.isFile && f.name.startsWith(AVATAR_FILE_PREFIX)) {
+                    f.delete()
+                }
+            }
+            clearStagedAvatarSources()
+        } catch (_: Throwable) {
+            // Safe ignore
+        }
+    }
+
+    private fun clearStagedAvatarSources() {
+        try {
+            cacheDir.listFiles()?.forEach { f ->
+                if (f.isFile && f.name.startsWith(AVATAR_SRC_PREFIX)) {
+                    f.delete()
+                }
+            }
+        } catch (_: Throwable) {
+            // Safe ignore
+        }
+    }
+
+    private fun discardAvatarSourceFile(sourcePath: String) {
+        if (sourcePath.isBlank()) return
+        try {
+            val target = File(sourcePath).canonicalFile
+            val cacheRoot = cacheDir.canonicalFile
+            if (target.parentFile == cacheRoot && target.name.startsWith(AVATAR_SRC_PREFIX)) {
+                target.delete()
+            }
+        } catch (_: Throwable) {
+            // Safe ignore
+        }
+    }
+
+    private fun stagePickedAvatarSourceAsync(uri: Uri, pending: MethodChannel.Result?) {
+        ioExecutor.execute {
+            val staged = decodeAndStageAvatarSource(uri)
+            mainHandler.post {
+                pending?.success(staged)
+            }
+        }
+    }
+
+    private fun decodeAndStageAvatarSource(uri: Uri): Map<String, Any>? {
+        return try {
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
+            if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+
+            var sampleSize = 1
+            while (bounds.outWidth / sampleSize > 1600 || bounds.outHeight / sampleSize > 1600) {
+                sampleSize *= 2
+            }
+            val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sampleSize }
+            val rawBitmap = contentResolver.openInputStream(uri)?.use {
+                BitmapFactory.decodeStream(it, null, decodeOpts)
+            } ?: return null
+
+            val rotationDegrees = readExifRotationDegrees(uri)
+            val oriented = if (rotationDegrees != 0) {
+                val matrix = Matrix().apply { postRotate(rotationDegrees.toFloat()) }
+                val rotated = Bitmap.createBitmap(
+                    rawBitmap,
+                    0,
+                    0,
+                    rawBitmap.width,
+                    rawBitmap.height,
+                    matrix,
+                    true,
+                )
+                if (rotated !== rawBitmap) rawBitmap.recycle()
+                rotated
+            } else {
+                rawBitmap
+            }
+
+            // Cap largest edge to 1600px preserving exact aspect ratio so Flutter preview stays snappy
+            val maxEdge = maxOf(oriented.width, oriented.height)
+            val stagedBitmap = if (maxEdge > 1600) {
+                val ratio = 1600.0 / maxEdge.toDouble()
+                val dstW = (oriented.width * ratio).toInt().coerceAtLeast(1)
+                val dstH = (oriented.height * ratio).toInt().coerceAtLeast(1)
+                val scaled = Bitmap.createScaledBitmap(oriented, dstW, dstH, true)
+                if (scaled !== oriented) oriented.recycle()
+                scaled
+            } else {
+                oriented
+            }
+
+            val width = stagedBitmap.width
+            val height = stagedBitmap.height
+            clearStagedAvatarSources()
+            val outFile = File(cacheDir, "${AVATAR_SRC_PREFIX}${System.currentTimeMillis()}.jpg")
+            FileOutputStream(outFile).use { fos ->
+                stagedBitmap.compress(Bitmap.CompressFormat.JPEG, 94, fos)
+            }
+            stagedBitmap.recycle()
+            mapOf(
+                "path" to outFile.absolutePath,
+                "width" to width,
+                "height" to height,
+            )
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    private fun cropAndSaveAvatarAsync(
+        sourcePath: String,
+        cropLeft: Int,
+        cropTop: Int,
+        cropSide: Int,
+        result: MethodChannel.Result,
+    ) {
+        ioExecutor.execute {
+            val savedPath = cropAndSaveAvatarSync(sourcePath, cropLeft, cropTop, cropSide)
+            mainHandler.post {
+                result.success(savedPath)
+            }
+        }
+    }
+
+    private fun cropAndSaveAvatarSync(
+        sourcePath: String,
+        cropLeft: Int,
+        cropTop: Int,
+        cropSide: Int,
+    ): String? {
+        if (sourcePath.isBlank()) return null
+        return try {
+            val srcFile = File(sourcePath).canonicalFile
+            if (!srcFile.isFile) return null
+            val srcBitmap = BitmapFactory.decodeFile(srcFile.absolutePath) ?: return null
+            val maxSide = min(srcBitmap.width, srcBitmap.height).coerceAtLeast(1)
+            val side = if (cropSide > 0) cropSide.coerceIn(1, maxSide) else maxSide
+            val left = cropLeft.coerceIn(0, (srcBitmap.width - side).coerceAtLeast(0))
+            val top = cropTop.coerceIn(0, (srcBitmap.height - side).coerceAtLeast(0))
+
+            val squared = Bitmap.createBitmap(srcBitmap, left, top, side, side)
+            if (squared !== srcBitmap) srcBitmap.recycle()
+
+            val targetDim = min(side, 512)
+            val scaled = if (side > targetDim) {
+                val out = Bitmap.createScaledBitmap(squared, targetDim, targetDim, true)
+                if (out !== squared) squared.recycle()
+                out
+            } else {
+                squared
+            }
+
+            clearSavedAvatarFiles()
+            val outFile = File(filesDir, "${AVATAR_FILE_PREFIX}${System.currentTimeMillis()}.jpg")
+            FileOutputStream(outFile).use { fos ->
+                scaled.compress(Bitmap.CompressFormat.JPEG, 92, fos)
+            }
+            scaled.recycle()
+            outFile.absolutePath
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    private fun readExifRotationDegrees(uri: Uri): Int {
+        return try {
+            val orientation = contentResolver.openInputStream(uri)?.use { stream ->
+                ExifInterface(stream).getAttributeInt(
+                    ExifInterface.TAG_ORIENTATION,
+                    ExifInterface.ORIENTATION_NORMAL,
+                )
+            } ?: ExifInterface.ORIENTATION_NORMAL
+            when (orientation) {
+                ExifInterface.ORIENTATION_ROTATE_90 -> 90
+                ExifInterface.ORIENTATION_ROTATE_180 -> 180
+                ExifInterface.ORIENTATION_ROTATE_270 -> 270
+                else -> 0
+            }
+        } catch (_: Throwable) {
+            0
+        }
+    }
+
     private fun launchDirectoryPicker(result: MethodChannel.Result) {
         pendingDirectoryResult?.success(null)
         pendingDirectoryResult = result
@@ -461,8 +886,13 @@ class MainActivity : FlutterActivity() {
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             addFlags(Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)
         }
-        @Suppress("DEPRECATION")
-        startActivityForResult(intent, REQ_CODE_PICK_DIRECTORY)
+        try {
+            @Suppress("DEPRECATION")
+            startActivityForResult(intent, REQ_CODE_PICK_DIRECTORY)
+        } catch (_: Throwable) {
+            pendingDirectoryResult = null
+            result.success(null)
+        }
     }
 
     private fun collectSuggestedMusicDirs(): List<Map<String, String>> {
@@ -485,13 +915,24 @@ class MainActivity : FlutterActivity() {
     private fun resolveTreeUriToFilePath(treeUri: Uri): String? {
         return try {
             val docId = DocumentsContract.getTreeDocumentId(treeUri)
+            if (docId.startsWith("raw:", ignoreCase = true)) {
+                return docId.substring(4).ifBlank { null }
+            }
             val parts = docId.split(":", limit = 2)
             val volume = parts.getOrNull(0) ?: return null
             val relPath = parts.getOrNull(1)?.trim('/') ?: ""
-            val base = if (volume.equals("primary", ignoreCase = true)) {
-                Environment.getExternalStorageDirectory().absolutePath
-            } else {
-                "/storage/$volume"
+            val base = when {
+                volume.equals("primary", ignoreCase = true) -> {
+                    @Suppress("DEPRECATION")
+                    Environment.getExternalStorageDirectory().absolutePath
+                }
+                volume.equals("home", ignoreCase = true) -> {
+                    @Suppress("DEPRECATION")
+                    Environment.getExternalStoragePublicDirectory(
+                        Environment.DIRECTORY_DOCUMENTS,
+                    ).absolutePath
+                }
+                else -> "/storage/$volume"
             }
             if (relPath.isEmpty()) base else "$base/$relPath"
         } catch (_: Throwable) {
@@ -537,6 +978,16 @@ class MainActivity : FlutterActivity() {
             REQ_CODE_ALL_FILES_ACCESS -> {
                 pendingAllFilesResult?.success(readPermissionsMap())
                 pendingAllFilesResult = null
+            }
+            REQ_CODE_PICK_AVATAR -> {
+                val pending = pendingAvatarResult
+                pendingAvatarResult = null
+                val uri = if (resultCode == Activity.RESULT_OK) data?.data else null
+                if (uri != null) {
+                    stagePickedAvatarSourceAsync(uri, pending)
+                } else {
+                    pending?.success(null)
+                }
             }
         }
     }

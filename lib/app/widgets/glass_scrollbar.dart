@@ -208,7 +208,7 @@ class _WindChimeGlassScrollbarState extends State<WindChimeGlassScrollbar> {
   void _onPointerDown(PointerDownEvent _) {
     if (!_visible) return;
     _fadeOutTimer?.cancel();
-    WindChimeHaptics.selectionClick();
+    WindChimeHaptics.tick();
     if (!_pressed && mounted) {
       setState(() => _pressed = true);
     }
@@ -232,7 +232,7 @@ class _WindChimeGlassScrollbarState extends State<WindChimeGlassScrollbar> {
     _fadeOutTimer?.cancel();
     _backdropUnmountTimer?.cancel();
     if (!_pressed) {
-      WindChimeHaptics.selectionClick();
+      WindChimeHaptics.tick();
     }
     _dragStartLocalY = details.localPosition.dy;
     _dragStartPixels = pos.pixels;

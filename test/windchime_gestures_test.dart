@@ -1,15 +1,23 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:windchime/app/platform/platform_bridge.dart';
+import 'package:windchime/app/platform/windchime_haptics.dart';
 import 'package:windchime/app/shell/main_shell_page.dart';
 import 'package:windchime/app/shell/navigation_state.dart';
 import 'package:windchime/app/state/windchime_state.dart';
 import 'package:windchime/app/theme/windchime_glass_theme.dart';
+import 'package:windchime/app/widgets/capsule_progress_bar.dart';
+import 'package:windchime/app/widgets/tactile_glass_button.dart';
 import 'package:windchime/app/widgets/windchime_icons.dart';
+import 'package:windchime/app/widgets/windchime_toast.dart';
+import 'package:windchime/features/library/tab_editor_modal.dart';
 import 'package:windchime/features/onboarding/onboarding_overlay.dart';
 import 'package:windchime/features/player/play_pause_morph_icon.dart';
 import 'package:windchime/features/player/vinyl_cover_disc.dart';
 import 'package:windchime/features/queue/queue_page.dart';
+import 'package:windchime/features/settings/avatar_crop_modal.dart';
+import 'package:windchime/features/settings/settings_page.dart';
 import 'package:windchime/src/rust/api/dto.dart';
 
 void main() {
@@ -305,6 +313,541 @@ void main() {
         await tester.tap(find.text('开始使用'));
         await tester.pumpAndSettle();
         expect(finished, isTrue);
+      },
+    );
+  });
+
+  group('Progress Bar Pointer Cancel Safety', () {
+    testWidgets(
+      'onPointerCancel invokes onScrubCancel so incoming call/overlay never freezes progress bar',
+      (tester) async {
+        bool scrubbing = false;
+        int cancelCount = 0;
+
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: buildWindChimeThemeData(WindChimeGlassTheme.fromState()),
+            home: Scaffold(
+              body: Center(
+                child: SizedBox(
+                  width: 300,
+                  child: WindChimeCapsuleProgressBar(
+                    positionMs: 30000,
+                    durationMs: 180000,
+                    onScrubStart: () => scrubbing = true,
+                    onScrubUpdate: (_) => scrubbing = true,
+                    onScrubCancel: () {
+                      scrubbing = false;
+                      cancelCount++;
+                    },
+                    onSeekCommit: (_) => scrubbing = false,
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+
+        final center = tester.getCenter(
+          find.byType(WindChimeCapsuleProgressBar),
+        );
+        final gesture = await tester.startGesture(center);
+        await tester.pump();
+        expect(scrubbing, isTrue);
+
+        // Simulate incoming call / system overlay cancelling touch mid-drag
+        await gesture.cancel();
+        await tester.pumpAndSettle();
+
+        expect(scrubbing, isFalse);
+        expect(cancelCount, 1);
+      },
+    );
+  });
+
+  group('Android 7 (API 24-25) AAudio Disabled & OpenSL ES Fallback', () {
+    test('UiPrefsNotifier locks backend to OpenSL ES when supportsAAudio is false', () async {
+      final container = ProviderContainer();
+      addTearDown(container.dispose);
+
+      final notifier = container.read(uiPrefsProvider.notifier);
+      notifier.setDeviceCapabilities(
+        const DeviceCapabilities(sdkInt: 25, supportsAAudio: false),
+      );
+      expect(
+        container.read(uiPrefsProvider).audioBackendPref,
+        AudioBackendPreferenceDto.openSlEs,
+      );
+
+      // Hydrating a saved "aaudio" setting still stays coerced to OpenSL ES
+      notifier.hydrateFromSettings([
+        const SettingEntryDto(key: 'audio.backend_preference', value: 'aaudio'),
+      ]);
+      expect(
+        container.read(uiPrefsProvider).audioBackendPref,
+        AudioBackendPreferenceDto.openSlEs,
+      );
+
+      // Attempting to switch to AAudio is ignored on Android 7
+      await notifier.setAudioBackendPreference(AudioBackendPreferenceDto.aAudio);
+      expect(
+        container.read(uiPrefsProvider).audioBackendPref,
+        AudioBackendPreferenceDto.openSlEs,
+      );
+
+      // Reset to defaults preserves Android 7 device capability lock
+      notifier.resetToDefaults(showOnboarding: true);
+      expect(container.read(uiPrefsProvider).supportsAAudio, isFalse);
+      expect(
+        container.read(uiPrefsProvider).audioBackendPref,
+        AudioBackendPreferenceDto.openSlEs,
+      );
+    });
+
+    testWidgets(
+      'Settings Audio page & Onboarding Step 3 grey out AAudio on Android 7',
+      (tester) async {
+        tester.view.physicalSize = const Size(412, 915);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.reset);
+
+        final container = ProviderContainer();
+        addTearDown(container.dispose);
+
+        container.read(uiPrefsProvider.notifier).setDeviceCapabilities(
+          const DeviceCapabilities(sdkInt: 25, supportsAAudio: false),
+        );
+        container
+            .read(shellNavigationProvider.notifier)
+            .openSettingsSubPage(SettingsSubPage.audioDiagnostics);
+
+        await tester.pumpWidget(
+          UncontrolledProviderScope(
+            container: container,
+            child: MaterialApp(
+              theme: buildWindChimeThemeData(WindChimeGlassTheme.fromState()),
+              home: const Scaffold(body: WindChimeSettingsPage()),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(find.text('AAudio'), findsOneWidget);
+        expect(find.text('仅支持 Android 8.0 及以上'), findsOneWidget);
+
+        final aaudioBtn = tester.widget<WindChimeTactileButton>(
+          find.ancestor(
+            of: find.text('AAudio'),
+            matching: find.byType(WindChimeTactileButton),
+          ),
+        );
+        expect(aaudioBtn.onTap, isNull);
+        expect(aaudioBtn.isActive, isFalse);
+
+        final aaudioOpacity = tester.widget<Opacity>(
+          find
+              .ancestor(
+                of: find.text('AAudio'),
+                matching: find.byType(Opacity),
+              )
+              .first,
+        );
+        expect(aaudioOpacity.opacity, closeTo(0.42, 0.01));
+
+        final openSlBtn = tester.widget<WindChimeTactileButton>(
+          find.ancestor(
+            of: find.text('OpenSL ES'),
+            matching: find.byType(WindChimeTactileButton),
+          ),
+        );
+        expect(openSlBtn.onTap, isNotNull);
+        expect(openSlBtn.isActive, isTrue);
+
+        // Also check Onboarding Step 3 greys out AAudio cleanly
+        await tester.pumpWidget(
+          UncontrolledProviderScope(
+            container: container,
+            child: MaterialApp(
+              theme: buildWindChimeThemeData(WindChimeGlassTheme.fromState()),
+              home: Scaffold(
+                body: Stack(
+                  children: [
+                    WindChimeOnboardingOverlay(onFinished: () {}),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('欢迎'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('稍后选择'));
+        await tester.pumpAndSettle();
+
+        expect(find.text('仅支持 Android 8.0 及以上'), findsOneWidget);
+        final onboardingAAudioBtn = tester.widget<WindChimeTactileButton>(
+          find.ancestor(
+            of: find.text('AAudio'),
+            matching: find.byType(WindChimeTactileButton),
+          ),
+        );
+        expect(onboardingAAudioBtn.onTap, isNull);
+        expect(onboardingAAudioBtn.isActive, isFalse);
+
+        final onboardingOpenSlBtn = tester.widget<WindChimeTactileButton>(
+          find.ancestor(
+            of: find.text('OpenSL ES'),
+            matching: find.byType(WindChimeTactileButton),
+          ),
+        );
+        expect(onboardingOpenSlBtn.isActive, isTrue);
+      },
+    );
+  });
+
+  group('UI Polish: Fixed White/Black Toast, Tab Editor Highlight & Settings Avatar', () {
+    testWidgets(
+      'Toast always renders white frosted card with dark text on both light and dark covers',
+      (tester) async {
+        for (final isLight in [true, false]) {
+          await tester.pumpWidget(
+            MaterialApp(
+              theme: buildWindChimeThemeData(
+                WindChimeGlassTheme.fromState(isLightCover: isLight),
+              ),
+              home: const Scaffold(
+                body: Stack(
+                  children: [
+                    WindChimeToastOverlay(message: '列表循环', visible: true),
+                  ],
+                ),
+              ),
+            ),
+          );
+          await tester.pumpAndSettle();
+
+          final text = tester.widget<Text>(find.text('列表循环'));
+          expect(text.style?.color, const Color(0xFF1C1C1E));
+        }
+      },
+    );
+
+    testWidgets(
+      'Tab editor scales dragged row with accent highlight and 10px horizontal safe inset',
+      (tester) async {
+        tester.view.physicalSize = const Size(412, 915);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.reset);
+
+        await tester.pumpWidget(
+          ProviderScope(
+            child: MaterialApp(
+              theme: buildWindChimeThemeData(WindChimeGlassTheme.fromState()),
+              home: Scaffold(
+                body: SizedBox(
+                  width: 370,
+                  height: 540,
+                  child: WindChimeTabEditorContent(onBack: () {}),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        final firstRow = tester.widget<AnimatedPositioned>(
+          find.byKey(const ValueKey<LibraryTabId>(LibraryTabId.all)),
+        );
+        expect(firstRow.left, 10.0);
+        expect(firstRow.right, 10.0);
+
+        // Press drag handle of first row -> scales to 1.025 and highlights label with accentColor
+        final handleFinder = find.byWidgetPredicate(
+          (w) => w is WindChimeIcon && w.icon == WindChimeIconData.dragHandle,
+        );
+        final drag = await tester.startGesture(
+          tester.getCenter(handleFinder.first),
+        );
+        await tester.pump(const Duration(milliseconds: 220));
+
+        final labelStyle = tester.widget<AnimatedDefaultTextStyle>(
+          find
+              .ancestor(
+                of: find.text('所有歌曲'),
+                matching: find.byType(AnimatedDefaultTextStyle),
+              )
+              .first,
+        );
+        expect(labelStyle.style.color, kWindChimeSakuraPink);
+
+        await drag.up();
+        await tester.pumpAndSettle();
+      },
+    );
+
+    test('UiPrefsNotifier hydrates and resets settingsAvatarPath cleanly', () {
+      final container = ProviderContainer();
+      addTearDown(container.dispose);
+
+      final notifier = container.read(uiPrefsProvider.notifier);
+      notifier.hydrateFromSettings([
+        const SettingEntryDto(
+          key: 'ui.settings_avatar_path',
+          value: '/data/user/0/com.nekofox.windchime/files/settings_avatar_1.jpg',
+        ),
+      ]);
+      expect(
+        container.read(uiPrefsProvider).settingsAvatarPath,
+        '/data/user/0/com.nekofox.windchime/files/settings_avatar_1.jpg',
+      );
+
+      notifier.resetToDefaults();
+      expect(container.read(uiPrefsProvider).settingsAvatarPath, isNull);
+    });
+
+    test('WindChimeHaptics scales duration & amplitude monotonically and UiPrefsNotifier syncs toggle/strength', () {
+      // Exact baseline values at defaultStrength (0.75)
+      expect(
+        WindChimeHaptics.resolveDurationMs(
+          WindChimeHaptics.tapDurationMs,
+          WindChimeHaptics.defaultStrength,
+        ),
+        WindChimeHaptics.tapDurationMs,
+      );
+      expect(
+        WindChimeHaptics.resolveAmplitude(
+          WindChimeHaptics.tapAmplitude,
+          WindChimeHaptics.defaultStrength,
+        ),
+        WindChimeHaptics.tapAmplitude,
+      );
+
+      // Monotonic increase from 10% -> 75% -> 100%
+      final lowMs = WindChimeHaptics.resolveDurationMs(22, 0.10);
+      final midMs = WindChimeHaptics.resolveDurationMs(22, 0.75);
+      final highMs = WindChimeHaptics.resolveDurationMs(22, 1.00);
+      expect(lowMs, lessThan(midMs));
+      expect(midMs, lessThan(highMs));
+
+      final lowAmp = WindChimeHaptics.resolveAmplitude(175, 0.10);
+      final midAmp = WindChimeHaptics.resolveAmplitude(175, 0.75);
+      final highAmp = WindChimeHaptics.resolveAmplitude(175, 1.00);
+      expect(lowAmp, lessThan(midAmp));
+      expect(midAmp, lessThan(highAmp));
+
+      final container = ProviderContainer();
+      addTearDown(container.dispose);
+      final notifier = container.read(uiPrefsProvider.notifier);
+
+      notifier.hydrateFromSettings([
+        const SettingEntryDto(key: 'ui.haptic_enabled', value: 'false'),
+        const SettingEntryDto(key: 'ui.haptic_strength', value: '90'),
+      ]);
+      expect(container.read(uiPrefsProvider).hapticEnabled, isFalse);
+      expect(container.read(uiPrefsProvider).hapticStrength, closeTo(0.90, 0.001));
+      expect(WindChimeHaptics.enabled, isFalse);
+      expect(WindChimeHaptics.strength, closeTo(0.90, 0.001));
+
+      notifier.resetToDefaults();
+      expect(container.read(uiPrefsProvider).hapticEnabled, isTrue);
+      expect(
+        container.read(uiPrefsProvider).hapticStrength,
+        closeTo(WindChimeHaptics.defaultStrength, 0.001),
+      );
+      expect(WindChimeHaptics.enabled, isTrue);
+    });
+
+    testWidgets(
+      'Settings UI Appearance displays Haptic toggle and collapsible strength slider',
+      (tester) async {
+        tester.view.physicalSize = const Size(412, 915);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.reset);
+
+        final container = ProviderContainer();
+        addTearDown(container.dispose);
+        container
+            .read(shellNavigationProvider.notifier)
+            .openSettingsSubPage(SettingsSubPage.uiAppearance);
+
+        await tester.pumpWidget(
+          UncontrolledProviderScope(
+            container: container,
+            child: MaterialApp(
+              theme: buildWindChimeThemeData(WindChimeGlassTheme.fromState()),
+              home: const Scaffold(body: WindChimeSettingsPage()),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(find.text('触感震动'), findsOneWidget);
+        expect(find.text('75%'), findsOneWidget);
+        expect(find.text('轻'), findsOneWidget);
+        expect(find.text('强'), findsOneWidget);
+
+        // Turning haptic toggle OFF hides inline strength slider cleanly
+        await container.read(uiPrefsProvider.notifier).setHapticEnabled(false);
+        await tester.pumpAndSettle();
+        expect(find.text('75%'), findsNothing);
+        expect(find.text('已关闭点击与滑动震动反馈'), findsOneWidget);
+
+        // Turning back ON restores slider
+        await container.read(uiPrefsProvider.notifier).setHapticEnabled(true);
+        await tester.pumpAndSettle();
+        expect(find.text('75%'), findsOneWidget);
+      },
+    );
+
+    test('AvatarCropGeometry computes exact 1:1 pixel rects for landscape, portrait, pan, and zoom', () {
+      // 1. Landscape 1600x1200 centered at scale 1.0 -> [200..1400, 0..1200]
+      const landscape = AvatarCropGeometry(imageWidth: 1600, imageHeight: 1200);
+      final centerRect = landscape.computePixelCropRect(
+        scale: 1.0,
+        offset: Offset.zero,
+        cropViewSize: 300.0,
+      );
+      expect(centerRect.side, 1200);
+      expect(centerRect.left, 200);
+      expect(centerRect.top, 0);
+
+      // 2. Over-panning far right clamps cleanly to left edge (left == 0)
+      final pannedLeftEdge = landscape.computePixelCropRect(
+        scale: 1.0,
+        offset: const Offset(9999.0, 9999.0),
+        cropViewSize: 300.0,
+      );
+      expect(pannedLeftEdge.left, 0);
+      expect(pannedLeftEdge.top, 0);
+      expect(pannedLeftEdge.side, 1200);
+
+      // 3. Zooming 2.0x centered -> side halves to 600, centered at (500, 300)
+      final zoomedCenter = landscape.computePixelCropRect(
+        scale: 2.0,
+        offset: Offset.zero,
+        cropViewSize: 300.0,
+      );
+      expect(zoomedCenter.side, 600);
+      expect(zoomedCenter.left, 500);
+      expect(zoomedCenter.top, 300);
+
+      // 4. Portrait 1000x2000 centered at scale 1.0 -> [0..1000, 500..1500]
+      const portrait = AvatarCropGeometry(imageWidth: 1000, imageHeight: 2000);
+      final portraitRect = portrait.computePixelCropRect(
+        scale: 1.0,
+        offset: Offset.zero,
+        cropViewSize: 300.0,
+      );
+      expect(portraitRect.side, 1000);
+      expect(portraitRect.left, 0);
+      expect(portraitRect.top, 500);
+    });
+
+    testWidgets(
+      'AvatarCropModal opens via ShellNavigation, hides Taskbar, and consumes Back cleanly',
+      (tester) async {
+        tester.view.physicalSize = const Size(412, 915);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.reset);
+
+        final container = ProviderContainer();
+        addTearDown(container.dispose);
+
+        container.read(shellNavigationProvider.notifier).openAvatarCrop(
+          const AvatarSourceImage(
+            path: '/tmp/nonexistent_avatar_crop_test.jpg',
+            width: 1600,
+            height: 1200,
+          ),
+        );
+        expect(
+          container.read(shellNavigationProvider).taskbarMode,
+          TaskbarMode.hidden,
+        );
+
+        await tester.pumpWidget(
+          UncontrolledProviderScope(
+            container: container,
+            child: MaterialApp(
+              theme: buildWindChimeThemeData(WindChimeGlassTheme.fromState()),
+              home: const WindChimeMainShellPage(autoStartEngine: false),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(find.text('裁切头像 (1:1)'), findsOneWidget);
+        expect(find.text('完成裁切'), findsOneWidget);
+        expect(find.text('1.0×'), findsNWidgets(2));
+
+        // System Back gesture dismisses AvatarCropModal cleanly
+        expect(
+          container.read(shellNavigationProvider.notifier).consumeBack(),
+          isTrue,
+        );
+        await tester.pumpAndSettle();
+        expect(
+          container.read(shellNavigationProvider).activeModal,
+          ActiveModalKind.none,
+        );
+      },
+    );
+
+    testWidgets(
+      'AvatarCropModal preserves exact aspect ratio for tall photos and scales unconstrained up to 5.0x',
+      (tester) async {
+        tester.view.physicalSize = const Size(360, 760);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.reset);
+
+        await tester.pumpWidget(
+          ProviderScope(
+            child: MaterialApp(
+              theme: buildWindChimeThemeData(WindChimeGlassTheme.fromState()),
+              home: const Scaffold(
+                body: WindChimeAvatarCropModal(
+                  source: AvatarSourceImage(
+                    path: '/tmp/nonexistent_tall_crop_test.jpg',
+                    width: 720,
+                    height: 1600,
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        final boxFinder = find.byKey(
+          const ValueKey<String>('avatar_crop_image_box'),
+        );
+        final renderedSize = tester.getSize(boxFinder);
+        // Must preserve exact 720:1600 = 0.45 aspect ratio WITHOUT viewport height clamping!
+        expect(renderedSize.width / renderedSize.height, closeTo(720 / 1600, 0.002));
+        expect(renderedSize.height, greaterThan(600.0));
+
+        // Tap right end of zoom slider (5.0x) -> uniform scale reaches 5.0× cleanly
+        final sliderBar = find.ancestor(
+          of: find.text('5.0×'),
+          matching: find.byType(GestureDetector),
+        ).first;
+        final rect = tester.getRect(sliderBar);
+        await tester.tapAt(Offset(rect.right - 2, rect.center.dy));
+        await tester.pumpAndSettle();
+
+        expect(find.text('5.0×'), findsNWidgets(2));
+        final scaleTransform = tester.widget<Transform>(
+          find.ancestor(
+            of: boxFinder,
+            matching: find.byType(Transform),
+          ).first,
+        );
+        expect(scaleTransform.transform.entry(0, 0), greaterThan(4.9));
+        expect(
+          scaleTransform.transform.entry(0, 0),
+          closeTo(scaleTransform.transform.entry(1, 1), 0.0001),
+        );
       },
     );
   });

@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:windchime/app/platform/platform_bridge.dart';
+import 'package:windchime/app/platform/windchime_haptics.dart';
 import 'package:windchime/app/shell/navigation_state.dart';
 import 'package:windchime/app/theme/windchime_copywriting.dart';
 import 'package:windchime/app/theme/windchime_glass_theme.dart';
@@ -386,11 +387,17 @@ class UiPrefsState {
     this.accentColor = kWindChimeSakuraPink,
     this.blurIntensity = 50.0,
     this.buttonHighlightEnabled = true,
+    this.hapticEnabled = true,
+    this.hapticStrength = WindChimeHaptics.defaultStrength,
     this.tabs = defaultTabs,
     this.audioBackendPref = AudioBackendPreferenceDto.aAudio,
     this.onboardingDone = true,
     this.language = WindChimeLanguage.zh,
     this.sleepStopAfterCurrent = false,
+    this.supportsAAudio = true,
+    this.androidSdkInt = 34,
+    this.hasAmplitudeControl = false,
+    this.settingsAvatarPath,
   });
 
   static const List<LibraryTabEntry> defaultTabs = [
@@ -410,11 +417,17 @@ class UiPrefsState {
   final Color accentColor;
   final double blurIntensity;
   final bool buttonHighlightEnabled;
+  final bool hapticEnabled;
+  final double hapticStrength;
   final List<LibraryTabEntry> tabs;
   final AudioBackendPreferenceDto audioBackendPref;
   final bool onboardingDone;
   final WindChimeLanguage language;
   final bool sleepStopAfterCurrent;
+  final bool supportsAAudio;
+  final int androidSdkInt;
+  final bool hasAmplitudeControl;
+  final String? settingsAvatarPath;
 
   List<LibraryTabId> get visibleTabs =>
       tabs.where((t) => t.enabled).map((t) => t.id).toList(growable: false);
@@ -423,23 +436,38 @@ class UiPrefsState {
     Color? accentColor,
     double? blurIntensity,
     bool? buttonHighlightEnabled,
+    bool? hapticEnabled,
+    double? hapticStrength,
     List<LibraryTabEntry>? tabs,
     AudioBackendPreferenceDto? audioBackendPref,
     bool? onboardingDone,
     WindChimeLanguage? language,
     bool? sleepStopAfterCurrent,
+    bool? supportsAAudio,
+    int? androidSdkInt,
+    bool? hasAmplitudeControl,
+    String? settingsAvatarPath,
+    bool clearSettingsAvatarPath = false,
   }) {
     return UiPrefsState(
       accentColor: accentColor ?? this.accentColor,
       blurIntensity: blurIntensity ?? this.blurIntensity,
       buttonHighlightEnabled:
           buttonHighlightEnabled ?? this.buttonHighlightEnabled,
+      hapticEnabled: hapticEnabled ?? this.hapticEnabled,
+      hapticStrength: hapticStrength ?? this.hapticStrength,
       tabs: tabs ?? this.tabs,
       audioBackendPref: audioBackendPref ?? this.audioBackendPref,
       onboardingDone: onboardingDone ?? this.onboardingDone,
       language: language ?? this.language,
       sleepStopAfterCurrent:
           sleepStopAfterCurrent ?? this.sleepStopAfterCurrent,
+      supportsAAudio: supportsAAudio ?? this.supportsAAudio,
+      androidSdkInt: androidSdkInt ?? this.androidSdkInt,
+      hasAmplitudeControl: hasAmplitudeControl ?? this.hasAmplitudeControl,
+      settingsAvatarPath: clearSettingsAvatarPath
+          ? null
+          : (settingsAvatarPath ?? this.settingsAvatarPath),
     );
   }
 }
@@ -985,17 +1013,39 @@ final toastProvider = NotifierProvider<ToastNotifier, ToastViewState>(
 
 class UiPrefsNotifier extends Notifier<UiPrefsState> {
   @override
-  UiPrefsState build() => const UiPrefsState();
+  UiPrefsState build() {
+    const initial = UiPrefsState();
+    WindChimeHaptics.configure(
+      enabled: initial.hapticEnabled,
+      strength: initial.hapticStrength,
+    );
+    return initial;
+  }
+
+  /// Applies runtime Android SDK capabilities; locks backend to OpenSL ES on Android 7 (API < 26).
+  void setDeviceCapabilities(DeviceCapabilities caps) {
+    state = state.copyWith(
+      supportsAAudio: caps.supportsAAudio,
+      androidSdkInt: caps.sdkInt,
+      hasAmplitudeControl: caps.hasAmplitudeControl,
+      audioBackendPref: caps.supportsAAudio
+          ? state.audioBackendPref
+          : AudioBackendPreferenceDto.openSlEs,
+    );
+  }
 
   void hydrateFromSettings(List<SettingEntryDto> entries) {
     Color accent = state.accentColor;
     double blur = state.blurIntensity;
     bool highlight = state.buttonHighlightEnabled;
+    bool hapticEnabled = state.hapticEnabled;
+    double hapticStrength = state.hapticStrength;
     List<LibraryTabEntry> tabs = state.tabs;
     AudioBackendPreferenceDto backend = state.audioBackendPref;
     bool onboardingDone = false;
     WindChimeLanguage language = state.language;
     bool sleepStopAfterCurrent = state.sleepStopAfterCurrent;
+    String? settingsAvatarPath = state.settingsAvatarPath;
 
     for (final entry in entries) {
       switch (entry.key) {
@@ -1012,6 +1062,19 @@ class UiPrefsNotifier extends Notifier<UiPrefsState> {
         case 'ui.button_highlight':
         case 'highlight':
           highlight = entry.value == 'true' || entry.value == '1';
+          break;
+        case 'ui.haptic_enabled':
+          hapticEnabled = entry.value == 'true' || entry.value == '1';
+          break;
+        case 'ui.haptic_strength':
+          final parsed = double.tryParse(entry.value);
+          if (parsed != null) {
+            final normalized = parsed > 1.0 ? parsed / 100.0 : parsed;
+            hapticStrength = normalized.clamp(
+              WindChimeHaptics.minStrength,
+              WindChimeHaptics.maxStrength,
+            );
+          }
           break;
         case 'ui.library_tabs':
           final parsed = _parseTabsConfig(entry.value);
@@ -1030,18 +1093,35 @@ class UiPrefsNotifier extends Notifier<UiPrefsState> {
         case 'sleep.stop_after_current':
           sleepStopAfterCurrent = entry.value == 'true' || entry.value == '1';
           break;
+        case 'ui.settings_avatar_path':
+          final trimmed = entry.value.trim();
+          settingsAvatarPath = trimmed.isEmpty ? null : trimmed;
+          break;
       }
     }
+
+    if (!state.supportsAAudio) {
+      backend = AudioBackendPreferenceDto.openSlEs;
+    }
+
+    WindChimeHaptics.configure(
+      enabled: hapticEnabled,
+      strength: hapticStrength,
+    );
 
     state = state.copyWith(
       accentColor: accent,
       blurIntensity: blur,
       buttonHighlightEnabled: highlight,
+      hapticEnabled: hapticEnabled,
+      hapticStrength: hapticStrength,
       tabs: tabs,
       audioBackendPref: backend,
       onboardingDone: onboardingDone,
       language: language,
       sleepStopAfterCurrent: sleepStopAfterCurrent,
+      settingsAvatarPath: settingsAvatarPath,
+      clearSettingsAvatarPath: settingsAvatarPath == null,
     );
   }
 
@@ -1060,9 +1140,63 @@ class UiPrefsNotifier extends Notifier<UiPrefsState> {
     await _persistSetting('ui.language', language.code);
   }
 
-  /// Resets all UI preferences back to fresh-install defaults (Sakura Pink, 50px blur, zh, AAudio).
+  Future<void> setSettingsAvatarPath(String? path) async {
+    final trimmed = path?.trim();
+    final effective = (trimmed == null || trimmed.isEmpty) ? null : trimmed;
+    state = state.copyWith(
+      settingsAvatarPath: effective,
+      clearSettingsAvatarPath: effective == null,
+    );
+    await _persistSetting('ui.settings_avatar_path', effective ?? '');
+  }
+
+  /// Resets all UI preferences back to fresh-install defaults (Sakura Pink, 50px blur, zh, AAudio/OpenSL ES).
   void resetToDefaults({bool showOnboarding = false}) {
-    state = UiPrefsState(onboardingDone: !showOnboarding);
+    final next = UiPrefsState(
+      onboardingDone: !showOnboarding,
+      supportsAAudio: state.supportsAAudio,
+      androidSdkInt: state.androidSdkInt,
+      hasAmplitudeControl: state.hasAmplitudeControl,
+      audioBackendPref: state.supportsAAudio
+          ? AudioBackendPreferenceDto.aAudio
+          : AudioBackendPreferenceDto.openSlEs,
+    );
+    WindChimeHaptics.configure(
+      enabled: next.hapticEnabled,
+      strength: next.hapticStrength,
+    );
+    state = next;
+  }
+
+  Future<void> setHapticEnabled(bool enabled) async {
+    WindChimeHaptics.configure(enabled: enabled);
+    state = state.copyWith(hapticEnabled: enabled);
+    if (enabled) {
+      WindChimeHaptics.tap();
+    }
+    await _persistSetting('ui.haptic_enabled', enabled ? 'true' : 'false');
+  }
+
+  void setHapticStrengthPreview(double strength) {
+    final clamped = strength.clamp(
+      WindChimeHaptics.minStrength,
+      WindChimeHaptics.maxStrength,
+    );
+    WindChimeHaptics.configure(strength: clamped);
+    state = state.copyWith(hapticStrength: clamped);
+  }
+
+  Future<void> commitHapticStrength(double strength) async {
+    final clamped = strength.clamp(
+      WindChimeHaptics.minStrength,
+      WindChimeHaptics.maxStrength,
+    );
+    WindChimeHaptics.configure(strength: clamped);
+    state = state.copyWith(hapticStrength: clamped);
+    await _persistSetting(
+      'ui.haptic_strength',
+      (clamped * 100).round().toString(),
+    );
   }
 
   Future<void> markOnboardingDone() async {
@@ -1121,7 +1255,8 @@ class UiPrefsNotifier extends Notifier<UiPrefsState> {
   }
 
   Future<void> setAudioBackendPreference(AudioBackendPreferenceDto pref) async {
-    final normalized = pref == AudioBackendPreferenceDto.openSlEs
+    final normalized =
+        (!state.supportsAAudio || pref == AudioBackendPreferenceDto.openSlEs)
         ? AudioBackendPreferenceDto.openSlEs
         : AudioBackendPreferenceDto.aAudio;
     state = state.copyWith(audioBackendPref: normalized);
@@ -1227,6 +1362,15 @@ class WindChimeEngineController {
     _subs.add(
       WindChimePlatformBridge.instance.mediaCommands.listen(_handleHostCommand),
     );
+
+    try {
+      final caps = await WindChimePlatformBridge.instance
+          .getDeviceCapabilities()
+          .timeout(const Duration(seconds: 2));
+      _ref.read(uiPrefsProvider.notifier).setDeviceCapabilities(caps);
+    } catch (_) {
+      // Safe fallback to defaults if host channel times out during cold boot
+    }
 
     try {
       final supportDir = await getApplicationSupportDirectory();
@@ -1464,6 +1608,7 @@ class WindChimeEngineController {
   /// then exits cleanly so the next launch enters the fresh-install Welcome flow.
   Future<void> resetAppData() async {
     await rust_app.resetAppData();
+    await WindChimePlatformBridge.instance.clearAvatarImage();
     PaintingBinding.instance.imageCache.clear();
     PaintingBinding.instance.imageCache.clearLiveImages();
     _ref.read(uiPrefsProvider.notifier).resetToDefaults(showOnboarding: true);

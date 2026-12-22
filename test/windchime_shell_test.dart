@@ -108,11 +108,14 @@ void main() {
       expect(find.text('重置软件'), findsOneWidget);
       expect(find.text('关于铃音'), findsOneWidget);
       expect(find.text(WindChimeCopy.appVersion), findsOneWidget);
-      expect(find.text('迁移旧版 v0.8 数据'), findsNothing);
       expect(find.text('手势交互小课堂'), findsNothing);
 
-      // Trigger About Easter Egg (`ヽ(=^･ω･^=)丿` + 4-line ASCII cat + credits + actions)
+      // Trigger About Easter Egg: entering About MUST NOT prematurely flip `关于铃音`
+      // into kaomoji while the root page is still sliding away; it appears ONLY upon returning!
       await tester.tap(find.text('关于铃音'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 60));
+      expect(find.text(WindChimeCopy.menuAboutEasterEgg), findsNothing);
       await settleFrames();
       expect(find.text(WindChimeCopy.asciiCat), findsOneWidget);
       expect(find.text(WindChimeCopy.pageAboutSlogan), findsOneWidget);
@@ -168,5 +171,42 @@ void main() {
       expect(find.text('列表选项'), findsOneWidget);
       expect(find.text('快速扫描'), findsOneWidget);
     });
+
+    testWidgets(
+      'First launch pre-booted with onboarding renders Welcome immediately on Frame 1 without flashing Player',
+      (tester) async {
+        tester.view.physicalSize = const Size(412, 915);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.reset);
+
+        // Simulate `main()` pre-bootstrap on fresh install (empty settings -> onboarding open)
+        final container = ProviderContainer();
+        addTearDown(container.dispose);
+        container.read(uiPrefsProvider.notifier).hydrateFromSettings(const []);
+        expect(container.read(uiPrefsProvider).onboardingDone, isFalse);
+        container
+            .read(shellNavigationProvider.notifier)
+            .openModal(ActiveModalKind.onboarding);
+
+        await tester.pumpWidget(
+          WindChimeApp(container: container, autoStartEngine: false),
+        );
+        // Frame 1 (zero animation frames pumped yet!): Onboarding is ALREADY at full opacity 1.0!
+        expect(find.text('欢迎'), findsOneWidget);
+        final modalOpacity = tester.widget<Opacity>(
+          find
+              .ancestor(
+                of: find.text('欢迎'),
+                matching: find.byType(Opacity),
+              )
+              .first,
+        );
+        expect(modalOpacity.opacity, 1.0);
+        expect(
+          container.read(shellNavigationProvider).taskbarMode,
+          TaskbarMode.hidden,
+        );
+      },
+    );
   });
 }

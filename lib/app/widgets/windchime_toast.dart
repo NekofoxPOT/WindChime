@@ -1,5 +1,4 @@
 import 'package:material_ui/material_ui.dart';
-import 'package:windchime/app/theme/windchime_glass_theme.dart';
 import 'package:windchime/app/theme/windchime_motion.dart';
 import 'package:windchime/app/widgets/glass_container.dart';
 
@@ -68,14 +67,12 @@ class _WindChimeToastOverlayState extends State<WindChimeToastOverlay>
         if (_controller.isDismissed || _renderedMessage == null) {
           return const SizedBox.shrink();
         }
-        final glass = WindChimeGlassTheme.of(context);
         final topInset = MediaQuery.paddingOf(context).top;
         final slideT = WindChimeMotion.jelly.transform(_controller.value);
         final opacityT = Curves.ease.transform(_controller.value).clamp(0.0, 1.0);
-        // High-legibility frosted glass tint matching native HarmonyOS toast clarity
-        final frostedTint = glass.isLightCover
-            ? const Color.fromRGBO(255, 255, 255, 0.80)
-            : const Color.fromRGBO(28, 28, 34, 0.82);
+        // Fixed high-contrast white frosted card with dark text regardless of cover brightness
+        const Color fixedSurface = Color.fromRGBO(255, 255, 255, 0.92);
+        const Color fixedTextColor = Color(0xFF1C1C1E);
 
         return Positioned(
           top: topInset + 18,
@@ -87,23 +84,35 @@ class _WindChimeToastOverlayState extends State<WindChimeToastOverlay>
                 offset: Offset(0, (1.0 - slideT) * -28.0),
                 child: Opacity(
                   opacity: opacityT,
-                  child: WindChimeGlassContainer(
-                    forceBackdropBlur: true,
-                    backdropSigma: 12,
-                    surfaceTint: frostedTint,
-                    borderRadius: BorderRadius.circular(22),
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 20,
-                      vertical: 11,
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      borderRadius: BorderRadius.circular(22),
+                      boxShadow: const [
+                        BoxShadow(
+                          color: Color.fromRGBO(0, 0, 0, 0.14),
+                          blurRadius: 16,
+                          offset: Offset(0, 6),
+                        ),
+                      ],
                     ),
-                    child: Text(
-                      _renderedMessage!,
-                      maxLines: 2,
-                      textAlign: TextAlign.center,
-                      style: TextStyle(
-                        fontSize: 13.5,
-                        fontWeight: FontWeight.w600,
-                        color: glass.foregroundStrongColor,
+                    child: WindChimeGlassContainer(
+                      forceBackdropBlur: true,
+                      backdropSigma: 12,
+                      surfaceTint: fixedSurface,
+                      borderRadius: BorderRadius.circular(22),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 20,
+                        vertical: 11,
+                      ),
+                      child: Text(
+                        _renderedMessage!,
+                        maxLines: 2,
+                        textAlign: TextAlign.center,
+                        style: const TextStyle(
+                          fontSize: 13.5,
+                          fontWeight: FontWeight.w600,
+                          color: fixedTextColor,
+                        ),
                       ),
                     ),
                   ),

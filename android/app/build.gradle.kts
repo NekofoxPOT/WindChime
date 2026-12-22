@@ -21,7 +21,7 @@ if (hasReleaseKeystore) {
 
 android {
     namespace = "com.nekofox.windchime"
-    // Flutter 3.50.2 / AndroidX 编译期要求 compileSdk >= 36；运行时目标与最低支持保持 API 31 (Android 12)
+    // Flutter 3.50.2 / AndroidX 编译期要求 compileSdk >= 36；最低兼容 Android 7 (API 24)，目标 Android 14 (API 34)
     compileSdk = 36
     ndkVersion = System.getenv("ANDROID_NDK_VERSION") ?: "30.0.16248370"
 
@@ -32,9 +32,13 @@ android {
 
     defaultConfig {
         applicationId = "com.nekofox.windchime"
-        // 主干目标平台为 Android 12 (API 31)；架构层预留未来 Android 7 (API 24) 分支退路
-        minSdk = 31
-        targetSdk = 31
+        // 最低支持 Android 7.0 (API 24，AAudio 运行时 dlopen 并自动回退 OpenSL ES)，目标平台 Android 14 (API 34)
+        minSdk = 24
+        targetSdk = 34
+        // 仅打包 64 位 arm64-v8a，不构建/打包 32 位 armeabi-v7a
+        ndk {
+            abiFilters += listOf("arm64-v8a")
+        }
         // Uses the version code from pubspec.yaml. When using split APKs, 1000 * ABI_VERSION
         // is added automatically by Flutter. (https://developer.android.com/studio/build/configure-apk-splits#configure-APK-versions)
         // You can force using the value of versionCode by specifying the `-P force-version-code-ignoring-abi=true`
@@ -80,8 +84,20 @@ android {
     }
 
     lint {
-        // 本项目为独立分发且明确以 Android 12 (API 31) 为目标平台，不受 Google Play targetSdk 门槛限制
+        // 本项目为独立分发且目标平台为 Android 14 (API 34)，不受 Google Play 商店 targetSdk 门槛限制
         disable += "ExpiredTargetSdkVersion"
+    }
+
+    packaging {
+        jniLibs {
+            // 仅保留 64 位 arm64-v8a，剥离三方插件（如 jni/libdartjni.so）自带的 32 位与 x86 产物
+            excludes += setOf(
+                "**/armeabi-v7a/**",
+                "**/armeabi/**",
+                "**/x86/**",
+                "**/x86_64/**",
+            )
+        }
     }
 }
 

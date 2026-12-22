@@ -319,7 +319,7 @@ class _WindChimeQueuePageState extends ConsumerState<WindChimeQueuePage>
               semanticLabel: l10n.locatePlayingTrack,
               onTap: total > 0
                   ? () {
-                      WindChimeHaptics.selectionClick();
+                      WindChimeHaptics.tap();
                       _scrollToCurrentTrack(animate: true);
                     }
                   : null,
@@ -521,7 +521,7 @@ class _QueueItemRowState extends State<_QueueItemRow>
       final clamped = delta.dx.clamp(-140.0, 0.0);
       final crossed = clamped.abs() >= _deleteThresholdPx;
       if (crossed != _crossedDeleteThreshold) {
-        WindChimeHaptics.mediumImpact();
+        WindChimeHaptics.heavy();
         _crossedDeleteThreshold = crossed;
       }
       setState(() {
@@ -540,7 +540,7 @@ class _QueueItemRowState extends State<_QueueItemRow>
         if (target >= 0 && target < widget.totalCount) {
           _lastSwapTime = now;
           _slotAnchorY += dir * _WindChimeQueuePageState._rowExtent;
-          WindChimeHaptics.selectionClick();
+          WindChimeHaptics.tick();
           widget.onSwapAdjacent(fromIdx, target);
         }
       }

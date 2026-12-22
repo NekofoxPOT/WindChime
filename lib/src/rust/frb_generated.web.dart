@@ -8,7 +8,6 @@
 
 import 'api/commands/app.dart';
 import 'api/commands/library.dart';
-import 'api/commands/migrate.dart';
 import 'api/commands/playback.dart';
 import 'api/commands/settings.dart';
 import 'api/dto.dart';
@@ -191,12 +190,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   M3uImportReportDto dco_decode_m_3_u_import_report_dto(dynamic raw);
-
-  @protected
-  MigrationReportDto dco_decode_migration_report_dto(dynamic raw);
-
-  @protected
-  MigrationStatusDto dco_decode_migration_status_dto(dynamic raw);
 
   @protected
   MiniTrackPreviewDto dco_decode_mini_track_preview_dto(dynamic raw);
@@ -496,16 +489,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   M3uImportReportDto sse_decode_m_3_u_import_report_dto(
-    SseDeserializer deserializer,
-  );
-
-  @protected
-  MigrationReportDto sse_decode_migration_report_dto(
-    SseDeserializer deserializer,
-  );
-
-  @protected
-  MigrationStatusDto sse_decode_migration_status_dto(
     SseDeserializer deserializer,
   );
 
@@ -880,18 +863,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_m_3_u_import_report_dto(
     M3uImportReportDto self,
-    SseSerializer serializer,
-  );
-
-  @protected
-  void sse_encode_migration_report_dto(
-    MigrationReportDto self,
-    SseSerializer serializer,
-  );
-
-  @protected
-  void sse_encode_migration_status_dto(
-    MigrationStatusDto self,
     SseSerializer serializer,
   );
 
