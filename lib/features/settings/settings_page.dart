@@ -924,6 +924,7 @@ class _WindChimeSettingsPageState extends ConsumerState<WindChimeSettingsPage> {
     WindChimeL10n l10n,
     UiPrefsState prefs,
   ) {
+    final bool isOhos = WindChimePlatformBridge.instance.isOhosHost;
     final strengthPercent = (prefs.hapticStrength * 100).round().clamp(10, 100);
     final fillRatio =
         ((prefs.hapticStrength - WindChimeHaptics.minStrength) /
@@ -958,10 +959,18 @@ class _WindChimeSettingsPageState extends ConsumerState<WindChimeSettingsPage> {
                       ),
                     ),
                     Text(
-                      l10n.hapticFeedbackSubtitle(
-                        enabled: prefs.hapticEnabled,
-                        percent: strengthPercent,
-                      ),
+                      isOhos
+                          ? (prefs.hapticEnabled
+                                ? (l10n.isEn
+                                      ? 'Tap & swipe feedback enabled'
+                                      : '已开启点击与滑动震动反馈')
+                                : (l10n.isEn
+                                      ? 'Interaction vibration disabled'
+                                      : '已关闭点击与滑动震动反馈'))
+                          : l10n.hapticFeedbackSubtitle(
+                              enabled: prefs.hapticEnabled,
+                              percent: strengthPercent,
+                            ),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
@@ -985,7 +994,7 @@ class _WindChimeSettingsPageState extends ConsumerState<WindChimeSettingsPage> {
             duration: WindChimeMotion.medium,
             curve: WindChimeMotion.jelly,
             alignment: Alignment.topCenter,
-            child: prefs.hapticEnabled
+            child: (!isOhos && prefs.hapticEnabled)
                 ? Padding(
                     padding: const EdgeInsets.only(top: 12),
                     child: LayoutBuilder(
