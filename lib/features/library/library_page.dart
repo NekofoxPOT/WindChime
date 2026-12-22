@@ -1469,12 +1469,16 @@ class _LibraryTabCardState extends ConsumerState<_LibraryTabCard>
         child: Stack(
           children: [
             Center(
-              child: Text(
-                l10n.noFiles,
-                style: TextStyle(
-                  fontSize: 13.6,
-                  fontWeight: FontWeight.w600,
-                  color: glass.foregroundMutedColor,
+              child: FractionallySizedBox(
+                widthFactor: 0.8,
+                child: Text(
+                  l10n.noFiles,
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    fontSize: 13.6,
+                    fontWeight: FontWeight.w600,
+                    color: glass.foregroundColor,
+                  ),
                 ),
               ),
             ),
