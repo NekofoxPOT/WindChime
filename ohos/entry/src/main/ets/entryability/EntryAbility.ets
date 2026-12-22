@@ -8,6 +8,7 @@ import picker from '@ohos.file.picker';
 import { fileIo as fs, fileUri } from '@kit.CoreFileKit';
 import promptAction from '@ohos.promptAction';
 import { audio } from '@kit.AudioKit';
+import { vibrator } from '@kit.SensorServiceKit';
 
 const PLATFORM_CHANNEL = 'com.nekofox.windchime/platform';
 
@@ -62,6 +63,12 @@ export default class EntryAbility extends FlutterAbility {
             break;
           case 'pickAvatar':
             this.pickAvatar(result);
+            break;
+          case 'setVolumePanelVisible':
+            this.setVolumePanelVisible(call, result);
+            break;
+          case 'vibrate':
+            this.vibrate(result);
             break;
           default:
             result.notImplemented();
@@ -271,6 +278,11 @@ export default class EntryAbility extends FlutterAbility {
               return;
             }
             this.readVolume(audio.AudioVolumeType.MEDIA).then((values) => {
+              AppStorage.setOrCreate('systemVolumeLevel', values[1]);
+              AppStorage.setOrCreate('volumePanelVisible', true);
+              setTimeout(() => {
+                AppStorage.setOrCreate('volumePanelVisible', false);
+              }, 600);
               this.platformChannel?.invokeMethod('onHardwareVolumeChanged', {
                 min: values[0],
                 current: values[1],
@@ -310,6 +322,26 @@ export default class EntryAbility extends FlutterAbility {
       result.success(dest);
     } catch (error) {
       result.error('AVATAR_FAILED', `${error}`, null);
+    }
+  }
+
+  private setVolumePanelVisible(call: MethodCall, result: MethodResult): void {
+    const rawVisible = `${call.argument('visible')}`;
+    AppStorage.setOrCreate('volumePanelVisible', rawVisible === 'true');
+    this.readVolume(audio.AudioVolumeType.MEDIA)
+      .then((values) => AppStorage.setOrCreate('systemVolumeLevel', values[1]))
+      .catch(() => {});
+    result.success(null);
+  }
+
+  private vibrate(result: MethodResult): void {
+    try {
+      vibrator.startVibration(
+        { type: 'preset', effectId: 'haptic.common.click', count: 1 },
+        { usage: 'touch' }
+      ).then(() => result.success(null)).catch(() => result.success(null));
+    } catch (error) {
+      result.success(null);
     }
   }
 }

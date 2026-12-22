@@ -362,6 +362,29 @@ class WindChimePlatformBridge {
     }
   }
 
+  /// Mounts/unmounts an off-screen `AVVolumePanel` so the system volume panel
+  /// stays hidden while the app's own volume capsule is open.
+  Future<void> setVolumePanelVisible(bool visible) async {
+    if (!isOhosHost) return;
+    try {
+      await _channel.invokeMethod<void>('setVolumePanelVisible', {
+        'visible': visible,
+      });
+    } on MissingPluginException {
+      // Safe no-op
+    }
+  }
+
+  /// HarmonyOS native haptic click.
+  Future<void> vibrate() async {
+    if (!isOhosHost) return;
+    try {
+      await _channel.invokeMethod<void>('vibrate');
+    } on MissingPluginException {
+      // Safe no-op
+    }
+  }
+
   /// HarmonyOS photo picker: saves the chosen image as the local avatar and returns
   /// its sandbox path (`filesDir/avatar.img`), or an empty string when cancelled.
   Future<String?> pickAvatar() async {

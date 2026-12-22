@@ -1,10 +1,10 @@
 import 'dart:async';
 import 'dart:ui';
 
-import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge.dart' show Int64List;
 import 'package:material_ui/material_ui.dart';
+import 'package:windchime/app/platform/windchime_haptics.dart';
 import 'package:windchime/app/shell/navigation_state.dart';
 import 'package:windchime/app/platform/platform_bridge.dart';
 import 'package:windchime/app/state/windchime_state.dart';
@@ -153,7 +153,7 @@ class _WindChimeLibraryPageState extends ConsumerState<WindChimeLibraryPage> {
   Future<void> _importExternalSongs() async {
     ref.read(shellNavigationProvider.notifier).closeModal();
     final l10n = ref.read(windChimeL10nProvider);
-    HapticFeedback.lightImpact();
+    WindChimeHaptics.lightImpact();
     try {
       final paths = await WindChimePlatformBridge.instance.pickExternalSongs();
       if (paths.isEmpty) {
@@ -176,7 +176,7 @@ class _WindChimeLibraryPageState extends ConsumerState<WindChimeLibraryPage> {
     final sync = ref.read(librarySyncProvider);
     if (sync.scanning) return;
     final l10n = ref.read(windChimeL10nProvider);
-    HapticFeedback.lightImpact();
+    WindChimeHaptics.lightImpact();
     try {
       await rust_lib.startScan(fullRescan: false);
     } catch (e) {
@@ -343,7 +343,7 @@ class _WindChimeLibraryPageState extends ConsumerState<WindChimeLibraryPage> {
                               selected: selected,
                               glass: glass,
                               onTap: () {
-                                HapticFeedback.selectionClick();
+                                WindChimeHaptics.selectionClick();
                                 ref
                                     .read(shellNavigationProvider.notifier)
                                     .selectLibraryTab(tab);
@@ -900,7 +900,7 @@ class _LibraryTabCardState extends ConsumerState<_LibraryTabCard>
     required List<TrackSummaryDto> fallbackList,
     required int fallbackIndex,
   }) async {
-    HapticFeedback.selectionClick();
+    WindChimeHaptics.selectionClick();
     final tab = widget.tab;
     if (tab == LibraryTabId.folders && drill?.groupId == null) {
       final dirPath =
@@ -1464,31 +1464,47 @@ class _LibraryTabCardState extends ConsumerState<_LibraryTabCard>
     late final bool showAddFolderAction;
 
     if (tab == LibraryTabId.externalTracks) {
-      return Center(
-        child: WindChimeTactileButton(
-          useGlassContainer: true,
-          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
-          borderRadius: BorderRadius.circular(24),
-          onTap: () => unawaited(_importExternalFromTab()),
-          builder: (_, fg, _) => Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(Icons.add_rounded, size: 18, color: fg),
-              const SizedBox(width: 6),
-              Text(
-                l10n.addExternalSongs,
-                style: TextStyle(
-                  fontSize: 13.5,
-                  fontWeight: FontWeight.w700,
-                  color: fg,
-                ),
+      return Padding(
+        padding: const EdgeInsets.fromLTRB(16, 18, 16, 18),
+        child: Column(
+          children: [
+            const Spacer(),
+            Text(
+              l10n.noFiles,
+              style: TextStyle(
+                fontSize: 13,
+                color: glass.foregroundMutedColor,
               ),
-            ],
-          ),
+            ),
+            const Spacer(),
+            WindChimeTactileButton(
+              onTap: () => unawaited(_importExternalFromTab()),
+              builder: (_, fg, _) => Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  WindChimeGlassContainer(
+                    width: 40,
+                    height: 40,
+                    borderRadius: BorderRadius.circular(20),
+                    alignment: Alignment.center,
+                    child: Icon(Icons.add_rounded, size: 20, color: fg),
+                  ),
+                  const SizedBox(width: 10),
+                  Text(
+                    l10n.addExternalSongs,
+                    style: TextStyle(
+                      fontSize: 13.5,
+                      fontWeight: FontWeight.w700,
+                      color: fg,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
         ),
       );
     }
-
     if (tab == LibraryTabId.favorites) {
       title = l10n.noFavoritesTitle;
       hint = l10n.noFavoritesHint;

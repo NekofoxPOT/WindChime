@@ -1,8 +1,8 @@
 import 'dart:async';
 
-import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:windchime/app/platform/windchime_haptics.dart';
 import 'package:windchime/app/shell/navigation_state.dart';
 import 'package:windchime/app/state/windchime_state.dart';
 import 'package:windchime/app/theme/windchime_glass_theme.dart';
@@ -79,7 +79,7 @@ class _WindChimeTabEditorContentState
     );
     if (targetIndex != currentIndex) {
       _lastSwapTime = now;
-      HapticFeedback.selectionClick();
+      WindChimeHaptics.selectionClick();
       // Single-step swap toward targetIndex keeps FLIP motion smooth and natural
       final stepTarget = targetIndex > currentIndex
           ? currentIndex + 1

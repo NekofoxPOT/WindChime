@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:windchime/app/platform/windchime_haptics.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:windchime/app/platform/platform_bridge.dart';
 import 'package:windchime/app/shell/navigation_state.dart';
@@ -135,7 +136,7 @@ class _WindChimeSettingsPageState extends ConsumerState<WindChimeSettingsPage> {
     final sync = ref.read(librarySyncProvider);
     if (sync.scanning) return;
     final l10n = ref.read(windChimeL10nProvider);
-    HapticFeedback.lightImpact();
+    WindChimeHaptics.lightImpact();
     try {
       await rust_lib.startScan(fullRescan: fullRescan);
     } catch (e) {
@@ -187,7 +188,7 @@ class _WindChimeSettingsPageState extends ConsumerState<WindChimeSettingsPage> {
   /// HarmonyOS import entry (no arbitrary folder filtering on HarmonyOS).
   Future<void> _scanDownloadOnOhos() async {
     final l10n = ref.read(windChimeL10nProvider);
-    HapticFeedback.selectionClick();
+    WindChimeHaptics.selectionClick();
     try {
       await _startScan(fullRescan: false);
       ref.read(toastProvider.notifier).show(l10n.scanStartedToast);
@@ -198,7 +199,7 @@ class _WindChimeSettingsPageState extends ConsumerState<WindChimeSettingsPage> {
 
   Future<void> _importExternalOnOhos() async {
     final l10n = ref.read(windChimeL10nProvider);
-    HapticFeedback.selectionClick();
+    WindChimeHaptics.selectionClick();
     try {
       final paths = await WindChimePlatformBridge.instance.pickExternalSongs();
       if (paths.isEmpty) {
@@ -223,7 +224,7 @@ class _WindChimeSettingsPageState extends ConsumerState<WindChimeSettingsPage> {
     required String clipboardText,
     required String failureToast,
   }) async {
-    HapticFeedback.selectionClick();
+    WindChimeHaptics.selectionClick();
     final opened = await WindChimePlatformBridge.instance.openExternalUrl(
       url,
       fallbackUrl: fallbackUrl,
@@ -237,7 +238,7 @@ class _WindChimeSettingsPageState extends ConsumerState<WindChimeSettingsPage> {
 
   Future<void> _performResetApp() async {
     final l10n = ref.read(windChimeL10nProvider);
-    HapticFeedback.mediumImpact();
+    WindChimeHaptics.mediumImpact();
     try {
       await ref.read(engineControllerProvider).resetAppData();
       if (!mounted) return;
@@ -635,7 +636,7 @@ class _WindChimeSettingsPageState extends ConsumerState<WindChimeSettingsPage> {
                         isActive: currentLang == lang,
                         pressedScale: WindChimeMotion.scaleButtonPress,
                         onTap: () {
-                          HapticFeedback.selectionClick();
+                          WindChimeHaptics.selectionClick();
                           unawaited(
                             ref
                                 .read(uiPrefsProvider.notifier)
@@ -1053,7 +1054,7 @@ class _WindChimeSettingsPageState extends ConsumerState<WindChimeSettingsPage> {
                             isActive: isSelected,
                             onTap: () {
                               if (isSelected) return;
-                              HapticFeedback.selectionClick();
+                              WindChimeHaptics.selectionClick();
                               unawaited(
                                 ref
                                     .read(uiPrefsProvider.notifier)
@@ -1938,7 +1939,7 @@ class _WindChimeSettingsPageState extends ConsumerState<WindChimeSettingsPage> {
                   icon: Icons.volunteer_activism_outlined,
                   title: l10n.donateSnackLabel,
                   onTap: () {
-                    HapticFeedback.selectionClick();
+                    WindChimeHaptics.selectionClick();
                     ref
                         .read(shellNavigationProvider.notifier)
                         .openConfirmDialog(

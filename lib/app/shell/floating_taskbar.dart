@@ -2,9 +2,9 @@ import 'dart:async';
 import 'dart:math' as math;
 import 'dart:ui';
 
-import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:windchime/app/platform/windchime_haptics.dart';
 import 'package:windchime/app/shell/navigation_state.dart';
 import 'package:windchime/app/state/windchime_state.dart';
 import 'package:windchime/app/theme/windchime_glass_theme.dart';
@@ -164,7 +164,7 @@ class _WindChimeFloatingTaskbarState
     _lensFocusTimer?.cancel();
     _lensFocusTimer = Timer(const Duration(milliseconds: 100), () {
       if (!mounted || !_navPressed) return;
-      HapticFeedback.selectionClick();
+      WindChimeHaptics.selectionClick();
       setState(() => _lensFocused = true);
     });
     _snapToNavIndex(targetIndex, emitHaptic: false);
@@ -191,7 +191,7 @@ class _WindChimeFloatingTaskbarState
     }
     if (targetIndex != currentPage) {
       if (emitHaptic) {
-        HapticFeedback.selectionClick();
+        WindChimeHaptics.selectionClick();
       }
       widget.onSelectPage(targetIndex);
     }
@@ -298,7 +298,7 @@ class _WindChimeFloatingTaskbarState
             ? latestPos.durationMs
             : ref.read(playbackProvider).durationMs;
         if (latestDur <= 0) return;
-        HapticFeedback.mediumImpact();
+        WindChimeHaptics.mediumImpact();
         ref
             .read(playbackPositionProvider.notifier)
             .setScrubbing(true, previewPositionMs: latestPos.positionMs);
@@ -350,7 +350,7 @@ class _WindChimeFloatingTaskbarState
         nextOffset = combinedDx.clamp(-_miniSlotWidth, _miniSlotWidth);
         if (!_miniThresholdCrossed && nextOffset.abs() >= _switchThresholdPx) {
           _miniThresholdCrossed = true;
-          HapticFeedback.selectionClick();
+          WindChimeHaptics.selectionClick();
         } else if (_miniThresholdCrossed &&
             nextOffset.abs() < _switchThresholdPx - 5.0) {
           _miniThresholdCrossed = false;
@@ -459,7 +459,7 @@ class _WindChimeFloatingTaskbarState
     required bool goNext,
     required MiniTrackPreviewDto targetPreview,
   }) {
-    HapticFeedback.lightImpact();
+    WindChimeHaptics.lightImpact();
     _miniCommitting = true;
     final sourceId = _frozenCurrentTrackId;
     final targetOffset = goNext ? -_miniSlotWidth : _miniSlotWidth;

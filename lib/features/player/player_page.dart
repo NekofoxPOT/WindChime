@@ -1,9 +1,9 @@
 import 'dart:async';
 import 'dart:math' as math;
 
-import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:windchime/app/platform/windchime_haptics.dart';
 import 'package:windchime/app/platform/platform_bridge.dart';
 import 'package:windchime/app/shell/navigation_state.dart';
 import 'package:windchime/app/state/windchime_state.dart';
@@ -74,7 +74,7 @@ class _WindChimePlayerPageState extends ConsumerState<WindChimePlayerPage> {
           snap.min == _hwVolume.min) {
         return;
       }
-      HapticFeedback.selectionClick();
+      WindChimeHaptics.selectionClick();
       setState(() => _hwVolume = snap);
     });
     unawaited(_syncInitialVolume());
@@ -133,7 +133,7 @@ class _WindChimePlayerPageState extends ConsumerState<WindChimePlayerPage> {
   }
 
   Future<void> _cyclePlayMode(PlayModeDto current, WindChimeL10n l10n) async {
-    HapticFeedback.selectionClick();
+    WindChimeHaptics.selectionClick();
     // Exact original `play_taskbar_index.html:173-176` cycle order & toast strings
     final next = switch (current) {
       PlayModeDto.listLoop => PlayModeDto.singleLoop,
@@ -432,7 +432,7 @@ class _WindChimePlayerPageState extends ConsumerState<WindChimePlayerPage> {
           .clamp(minStep, maxStep);
       _lastLocalVolumeEditAt = DateTime.now();
       if (nextLevel != _hwVolume.current) {
-        HapticFeedback.selectionClick();
+        WindChimeHaptics.selectionClick();
         setState(
           () => _hwVolume = HardwareVolumeSnapshot(
             min: minStep,
@@ -649,7 +649,7 @@ class _WindChimePlayerPageState extends ConsumerState<WindChimePlayerPage> {
                 semanticLabel: l10n.prevTrack,
                 onTap: () {
                   if (!hasTrack) return;
-                  HapticFeedback.lightImpact();
+                  WindChimeHaptics.lightImpact();
                   unawaited(rust_pb.prevTrack());
                 },
                 builder: (_, fg, _) => WindChimeIcon(
@@ -701,7 +701,7 @@ class _WindChimePlayerPageState extends ConsumerState<WindChimePlayerPage> {
                 semanticLabel: l10n.nextTrack,
                 onTap: () {
                   if (!hasTrack) return;
-                  HapticFeedback.lightImpact();
+                  WindChimeHaptics.lightImpact();
                   unawaited(rust_pb.nextTrack());
                 },
                 builder: (_, fg, _) => WindChimeIcon(

@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:windchime/app/platform/windchime_haptics.dart';
 import 'package:windchime/app/platform/platform_bridge.dart';
 import 'package:windchime/app/state/windchime_state.dart';
 import 'package:windchime/app/theme/windchime_glass_theme.dart';
@@ -65,7 +66,7 @@ class _WindChimeOnboardingOverlayState
   }
 
   Future<void> _scanDownload(WindChimeL10n l10n) async {
-    HapticFeedback.selectionClick();
+    WindChimeHaptics.selectionClick();
     try {
       await rust_lib.startScan(fullRescan: false);
       if (!mounted) return;
@@ -77,7 +78,7 @@ class _WindChimeOnboardingOverlayState
   }
 
   Future<void> _importExternalSongs(WindChimeL10n l10n) async {
-    HapticFeedback.selectionClick();
+    WindChimeHaptics.selectionClick();
     try {
       final paths = await WindChimePlatformBridge.instance.pickExternalSongs();
       if (!mounted) return;
@@ -97,7 +98,7 @@ class _WindChimeOnboardingOverlayState
   }
 
   Future<void> _finishAndMaybeScan() async {
-    HapticFeedback.lightImpact();
+    WindChimeHaptics.lightImpact();
     await ref.read(uiPrefsProvider.notifier).markOnboardingDone();
     widget.onFinished();
   }
@@ -308,7 +309,7 @@ class _WindChimeOnboardingOverlayState
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
       onTap: () {
-        HapticFeedback.selectionClick();
+        WindChimeHaptics.selectionClick();
         onTap();
       },
       child: AnimatedContainer(
@@ -396,7 +397,7 @@ class _WindChimeOnboardingOverlayState
           width: 184,
           height: 54,
           onTap: () {
-            HapticFeedback.selectionClick();
+            WindChimeHaptics.selectionClick();
             setState(() => _step = 1);
           },
         ),
@@ -590,7 +591,7 @@ class _WindChimeOnboardingOverlayState
               label: l10n.onboardingPrevStep,
               glass: glass,
               onTap: () {
-                HapticFeedback.selectionClick();
+                WindChimeHaptics.selectionClick();
                 setState(() => _step = 0);
               },
             ),
@@ -599,7 +600,7 @@ class _WindChimeOnboardingOverlayState
               label: l10n.onboardingChooseLater,
               glass: glass,
               onTap: () {
-                HapticFeedback.selectionClick();
+                WindChimeHaptics.selectionClick();
                 setState(() => _step = 2);
               },
             ),
@@ -752,7 +753,7 @@ class _WindChimeOnboardingOverlayState
                               color: swatch,
                               selected: swatch.toARGB32() == accent.toARGB32(),
                               onTap: () {
-                                HapticFeedback.selectionClick();
+                                WindChimeHaptics.selectionClick();
                                 unawaited(
                                   ref
                                       .read(uiPrefsProvider.notifier)
@@ -806,7 +807,7 @@ class _WindChimeOnboardingOverlayState
               label: l10n.onboardingPrevStep,
               glass: glass,
               onTap: () {
-                HapticFeedback.selectionClick();
+                WindChimeHaptics.selectionClick();
                 setState(() => _step = 1);
               },
             ),
@@ -818,7 +819,7 @@ class _WindChimeOnboardingOverlayState
               width: 148,
               height: 48,
               onTap: () {
-                HapticFeedback.selectionClick();
+                WindChimeHaptics.selectionClick();
                 setState(() => _step = 3);
               },
             ),
@@ -855,7 +856,7 @@ class _WindChimeOnboardingOverlayState
       pressedScale: WindChimeMotion.scaleContainerPress,
       isActive: selected,
       onTap: () {
-        HapticFeedback.selectionClick();
+        WindChimeHaptics.selectionClick();
         unawaited(
           ref.read(uiPrefsProvider.notifier).setAudioBackendPreference(opt),
         );
@@ -992,7 +993,7 @@ class _WindChimeOnboardingOverlayState
               label: l10n.onboardingPrevStep,
               glass: glass,
               onTap: () {
-                HapticFeedback.selectionClick();
+                WindChimeHaptics.selectionClick();
                 setState(() => _step = 2);
               },
             ),

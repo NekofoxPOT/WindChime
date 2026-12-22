@@ -319,6 +319,7 @@ class WindChimeL10n {
   String get importSongs => isEn ? 'Import Songs' : '导入歌曲';
   String get importExternalSongs =>
       isEn ? 'Import External Songs' : '导入外部歌曲';
+  String get noFiles => isEn ? 'No files' : '无文件';
   String get scanDownloadFolder =>
       isEn ? 'Scan "Download" folder' : '扫描“下载”文件夹';
   String get scanStartedToast =>
