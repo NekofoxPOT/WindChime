@@ -588,10 +588,12 @@ class WindChimePlatformBridge {
   }
 
   /// HarmonyOS native haptic click.
-  Future<void> vibrate() async {
+  Future<void> vibrate({int durationMs = 16}) async {
     if (!isOhosHost) return;
     try {
-      await _channel.invokeMethod<void>('vibrate');
+      await _channel.invokeMethod<void>('vibrate', {
+        'durationMs': durationMs,
+      });
     } on MissingPluginException {
       // Safe no-op
     }

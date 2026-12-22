@@ -116,7 +116,9 @@ abstract final class WindChimeHaptics {
     if (!_enabled) return;
     final bridge = WindChimePlatformBridge.instance;
     if (bridge.isOhosHost) {
-      unawaited(bridge.vibrate());
+      unawaited(
+        bridge.vibrate(durationMs: resolveDurationMs(durationMs, _strength)),
+      );
     } else if (bridge.isAndroidHost) {
       unawaited(
         bridge.triggerHaptic(

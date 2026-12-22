@@ -9,6 +9,7 @@ import { fileIo as fs, fileUri } from '@kit.CoreFileKit';
 import promptAction from '@ohos.promptAction';
 import { audio } from '@kit.AudioKit';
 import { vibrator } from '@kit.SensorServiceKit';
+import { BusinessError } from '@kit.BasicServicesKit';
 
 const PLATFORM_CHANNEL = 'com.nekofox.windchime/platform';
 
@@ -68,7 +69,7 @@ export default class EntryAbility extends FlutterAbility {
             this.setVolumePanelVisible(call, result);
             break;
           case 'vibrate':
-            this.vibrate(result);
+            this.vibrate(call, result);
             break;
           default:
             result.notImplemented();
@@ -336,13 +337,22 @@ export default class EntryAbility extends FlutterAbility {
     result.success(null);
   }
 
-  private vibrate(result: MethodResult): void {
+  private vibrate(call: MethodCall, result: MethodResult): void {
     try {
+      const raw = `${call.argument('durationMs')}`;
+      const parsed = Number(raw);
+      const durationMs = Number.isNaN(parsed)
+        ? 16
+        : Math.round(Math.min(Math.max(parsed, 5), 60));
       vibrator.startVibration(
-        { type: 'preset', effectId: 'haptic.common.click', count: 1 },
+        { type: 'time', duration: durationMs },
         { usage: 'touch' }
-      ).then(() => result.success(null)).catch(() => result.success(null));
+      ).then(() => result.success(null)).catch((error: BusinessError) => {
+        console.error(`[WindChime] vibrate failed: ${error.code} ${error.message}`);
+        result.success(null);
+      });
     } catch (error) {
+      console.error(`[WindChime] vibrate exception: ${error}`);
       result.success(null);
     }
   }
