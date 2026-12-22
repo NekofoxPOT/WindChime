@@ -362,6 +362,17 @@ class WindChimePlatformBridge {
     }
   }
 
+  /// HarmonyOS photo picker: saves the chosen image as the local avatar and returns
+  /// its sandbox path (`filesDir/avatar.img`), or an empty string when cancelled.
+  Future<String?> pickAvatar() async {
+    if (!isOhosHost) return null;
+    try {
+      return await _channel.invokeMethod<String>('pickAvatar');
+    } on MissingPluginException {
+      return null;
+    }
+  }
+
   /// Uses the HarmonyOS native `promptAction.showToast` instead of the Flutter overlay.
   Future<void> showNativeToast(String message) async {
     if (!isOhosHost) return;

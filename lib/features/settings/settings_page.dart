@@ -1,8 +1,10 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:path_provider/path_provider.dart';
 import 'package:windchime/app/platform/platform_bridge.dart';
 import 'package:windchime/app/shell/navigation_state.dart';
 import 'package:windchime/app/state/windchime_state.dart';
@@ -34,6 +36,8 @@ class WindChimeSettingsPage extends ConsumerStatefulWidget {
 class _WindChimeSettingsPageState extends ConsumerState<WindChimeSettingsPage> {
   List<LibraryRootDto> _roots = const [];
   List<TrackSummaryDto> _externalTracks = const [];
+  int _downloadTrackCount = 0;
+  String? _avatarPath;
 
   final TextEditingController _manualPathController = TextEditingController();
   SettingsSubPage _activeLevel2 = SettingsSubPage.uiAppearance;
@@ -49,6 +53,7 @@ class _WindChimeSettingsPageState extends ConsumerState<WindChimeSettingsPage> {
       _activeLevel2 = initialSub;
     }
     _syncSubPageData(initialSub);
+    unawaited(_loadAvatar());
 
     _subPageSub = ref.listenManual<SettingsSubPage>(
       shellNavigationProvider.select((s) => s.settingsSubPage),
@@ -71,6 +76,31 @@ class _WindChimeSettingsPageState extends ConsumerState<WindChimeSettingsPage> {
     }
   }
 
+  Future<void> _loadAvatar() async {
+    if (!WindChimePlatformBridge.instance.isOhosHost) return;
+    try {
+      final dir = await getApplicationSupportDirectory();
+      final file = File('${dir.path}/avatar.img');
+      if (await file.exists()) {
+        if (!mounted) return;
+        setState(() => _avatarPath = file.path);
+      }
+    } catch (_) {
+      // Ignore avatar probe failures.
+    }
+  }
+
+  Future<void> _pickAvatar() async {
+    try {
+      final path = await WindChimePlatformBridge.instance.pickAvatar();
+      if (path == null || path.isEmpty) return;
+      if (!mounted) return;
+      setState(() => _avatarPath = path);
+    } catch (_) {
+      // Ignore picker failures.
+    }
+  }
+
   @override
   void dispose() {
     _subPageSub?.close();
@@ -86,10 +116,15 @@ class _WindChimeSettingsPageState extends ConsumerState<WindChimeSettingsPage> {
         filter: const TrackFilterDto.external_(),
         page: const PageRequestDto(offset: 0, limit: 100),
       );
+      final allTracks = await rust_lib.queryTracks(
+        filter: const TrackFilterDto.all(),
+        page: const PageRequestDto(offset: 0, limit: 1),
+      );
       if (!mounted) return;
       setState(() {
         _roots = roots;
         _externalTracks = external.items;
+        _downloadTrackCount = allTracks.totalCount;
       });
     } catch (_) {
       // Safe no-op in headless widget tests
@@ -402,15 +437,28 @@ class _WindChimeSettingsPageState extends ConsumerState<WindChimeSettingsPage> {
             child: Column(
               children: [
                 const SizedBox(height: 16),
-                WindChimeGlassContainer(
-                  width: 96,
-                  height: 96,
-                  borderRadius: BorderRadius.circular(48),
-                  alignment: Alignment.center,
-                  child: WindChimeIcon(
-                    WindChimeIconData.settingsGear,
-                    size: 52,
-                    color: glass.foregroundColor,
+                GestureDetector(
+                  onTap: () => unawaited(_pickAvatar()),
+                  child: WindChimeGlassContainer(
+                    width: 96,
+                    height: 96,
+                    borderRadius: BorderRadius.circular(48),
+                    alignment: Alignment.center,
+                    child: _avatarPath == null
+                        ? WindChimeIcon(
+                            WindChimeIconData.settingsGear,
+                            size: 52,
+                            color: glass.foregroundColor,
+                          )
+                        : ClipRRect(
+                            borderRadius: BorderRadius.circular(48),
+                            child: Image.file(
+                              File(_avatarPath!),
+                              width: 96,
+                              height: 96,
+                              fit: BoxFit.cover,
+                            ),
+                          ),
                   ),
                 ),
                 const SizedBox(height: 12),
@@ -928,13 +976,15 @@ class _WindChimeSettingsPageState extends ConsumerState<WindChimeSettingsPage> {
     final activePref = ref.watch(
       uiPrefsProvider.select((s) => s.audioBackendPref),
     );
-    final selected = activePref == AudioBackendPreferenceDto.openSlEs
+    final bool isOhos = WindChimePlatformBridge.instance.isOhosHost;
+    final selected = !isOhos &&
+            activePref == AudioBackendPreferenceDto.openSlEs
         ? AudioBackendPreferenceDto.openSlEs
         : AudioBackendPreferenceDto.aAudio;
 
-    const options = <AudioBackendPreferenceDto>[
+    final options = <AudioBackendPreferenceDto>[
       AudioBackendPreferenceDto.aAudio,
-      AudioBackendPreferenceDto.openSlEs,
+      if (!isOhos) AudioBackendPreferenceDto.openSlEs,
     ];
 
     return Column(
@@ -975,7 +1025,11 @@ class _WindChimeSettingsPageState extends ConsumerState<WindChimeSettingsPage> {
                     ),
                     const SizedBox(height: 6),
                     Text(
-                      l10n.backendFallbackHint,
+                      isOhos
+                          ? (l10n.isEn
+                                ? 'HarmonyOS native OHAudio low-latency output.'
+                                : '使用 HarmonyOS 原生 OHAudio 低延迟输出。')
+                          : l10n.backendFallbackHint,
                       style: TextStyle(
                         fontSize: 12.2,
                         height: 1.45,
@@ -1028,7 +1082,11 @@ class _WindChimeSettingsPageState extends ConsumerState<WindChimeSettingsPage> {
                                         CrossAxisAlignment.start,
                                     children: [
                                       Text(
-                                        l10n.backendOptionLabel(opt),
+                                        isOhos &&
+                                                opt ==
+                                                    AudioBackendPreferenceDto.aAudio
+                                            ? 'OHAudio'
+                                            : l10n.backendOptionLabel(opt),
                                         style: TextStyle(
                                           fontSize: 14.5,
                                           fontWeight: FontWeight.w700,
@@ -1038,7 +1096,13 @@ class _WindChimeSettingsPageState extends ConsumerState<WindChimeSettingsPage> {
                                         ),
                                       ),
                                       Text(
-                                        l10n.backendOptionDesc(opt),
+                                        isOhos &&
+                                                opt ==
+                                                    AudioBackendPreferenceDto.aAudio
+                                            ? (l10n.isEn
+                                                  ? 'HarmonyOS native low-latency output'
+                                                  : 'HarmonyOS 原生低延迟音频输出')
+                                            : l10n.backendOptionDesc(opt),
                                         maxLines: 1,
                                         overflow: TextOverflow.ellipsis,
                                         style: TextStyle(
@@ -1078,11 +1142,256 @@ class _WindChimeSettingsPageState extends ConsumerState<WindChimeSettingsPage> {
   // Page 3.4: Multi-Folder Library Roots Manager & Integrated Scan (D9)
   // -------------------------------------------------------------------------
 
+  Widget _buildOhosImportSongsPage(
+    WindChimeGlassTheme glass,
+    WindChimeL10n l10n,
+    double bottomPad,
+  ) {
+    final sync = ref.watch(librarySyncProvider);
+    return Column(
+      key: const ValueKey<SettingsSubPage>(SettingsSubPage.folderManager),
+      children: [
+        _subPageHeader(l10n.isEn ? 'Import Songs' : '导入歌曲', glass, l10n),
+        const SizedBox(height: 12),
+        Expanded(
+          child: ListView(
+            physics: const BouncingScrollPhysics(),
+            padding: EdgeInsets.only(bottom: bottomPad),
+            children: [
+              Text(
+                l10n.isEn ? 'Download Songs' : 'Download歌曲',
+                style: TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w700,
+                  color: glass.foregroundColor,
+                ),
+              ),
+              const SizedBox(height: 8),
+              WindChimeGlassContainer(
+                borderRadius: BorderRadius.circular(24),
+                padding: const EdgeInsets.all(18),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      l10n.isEn
+                          ? '$_downloadTrackCount songs found in Download'
+                          : 'Download 中共 $_downloadTrackCount 首歌曲',
+                      style: TextStyle(
+                        fontSize: 15,
+                        fontWeight: FontWeight.w700,
+                        color: glass.foregroundStrongColor,
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      'Download/com.nekofox.windchime',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        color: glass.foregroundMutedColor,
+                      ),
+                    ),
+                    const SizedBox(height: 16),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: WindChimeTactileButton(
+                            useGlassContainer: true,
+                            height: 44,
+                            borderRadius: BorderRadius.circular(22),
+                            onTap: () => unawaited(_startScan(fullRescan: false)),
+                            builder: (_, fg, _) => Row(
+                              mainAxisAlignment: MainAxisAlignment.center,
+                              children: [
+                                if (sync.scanning && !sync.fullRescan)
+                                  SizedBox(
+                                    width: 15,
+                                    height: 15,
+                                    child: CircularProgressIndicator(
+                                      strokeWidth: 2,
+                                      color: glass.accentColor,
+                                    ),
+                                  )
+                                else
+                                  Icon(Icons.bolt_rounded, size: 18, color: fg),
+                                const SizedBox(width: 6),
+                                Text(
+                                  l10n.quickScan,
+                                  style: TextStyle(
+                                    fontSize: 13,
+                                    fontWeight: FontWeight.w700,
+                                    color: fg,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: WindChimeTactileButton(
+                            useGlassContainer: true,
+                            height: 44,
+                            borderRadius: BorderRadius.circular(22),
+                            onTap: () => unawaited(_startScan(fullRescan: true)),
+                            builder: (_, fg, _) => Row(
+                              mainAxisAlignment: MainAxisAlignment.center,
+                              children: [
+                                if (sync.scanning && sync.fullRescan)
+                                  SizedBox(
+                                    width: 15,
+                                    height: 15,
+                                    child: CircularProgressIndicator(
+                                      strokeWidth: 2,
+                                      color: glass.accentColor,
+                                    ),
+                                  )
+                                else
+                                  Icon(Icons.refresh_rounded, size: 18, color: fg),
+                                const SizedBox(width: 6),
+                                Text(
+                                  l10n.fullRescan,
+                                  style: TextStyle(
+                                    fontSize: 13,
+                                    fontWeight: FontWeight.w700,
+                                    color: fg,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 22),
+              Text(
+                l10n.isEn ? 'External Songs' : '外部歌曲',
+                style: TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w700,
+                  color: glass.foregroundColor,
+                ),
+              ),
+              const SizedBox(height: 8),
+              WindChimeTactileButton(
+                useGlassContainer: true,
+                width: double.infinity,
+                height: 44,
+                borderRadius: BorderRadius.circular(22),
+                onTap: () => unawaited(_importExternalOnOhos()),
+                builder: (_, fg, _) => Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Icon(Icons.library_music_outlined, size: 18, color: fg),
+                    const SizedBox(width: 6),
+                    Text(
+                      l10n.importExternalSongs,
+                      style: TextStyle(
+                        fontSize: 13.5,
+                        fontWeight: FontWeight.w600,
+                        color: fg,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 10),
+              if (_externalTracks.isEmpty)
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 18),
+                  child: Center(
+                    child: Text(
+                      l10n.isEn ? 'No external songs' : '暂无外部歌曲',
+                      style: TextStyle(color: glass.foregroundMutedColor),
+                    ),
+                  ),
+                )
+              else
+                for (final track in _externalTracks) ...[
+                  WindChimeGlassContainer(
+                    borderRadius: BorderRadius.circular(18),
+                    padding: const EdgeInsets.fromLTRB(14, 10, 8, 10),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                track.title,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 13.5,
+                                  fontWeight: FontWeight.w600,
+                                  color: glass.foregroundStrongColor,
+                                ),
+                              ),
+                              const SizedBox(height: 2),
+                              Text(
+                                track.artistDisplay,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 11.5,
+                                  color: glass.foregroundMutedColor,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        WindChimeTactileButton(
+                          useGlassContainer: true,
+                          width: 36,
+                          height: 36,
+                          minTouchSize: 40,
+                          circularHitTest: true,
+                          borderRadius: BorderRadius.circular(18),
+                          onTap: () async {
+                            await rust_lib.removeExternalTrack(
+                              trackId: track.id,
+                            );
+                            await _refreshFoldersData();
+                            if (!mounted) return;
+                            ref
+                                .read(toastProvider.notifier)
+                                .show(
+                                  l10n.isEn
+                                      ? 'Removed from external songs'
+                                      : '已从外部歌曲移除',
+                                );
+                          },
+                          builder: (_, _, _) => WindChimeIcon(
+                            WindChimeIconData.trash,
+                            size: 17,
+                            color: glass.warningColor,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                ],
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
   Widget _buildFolderManagerPage(
     WindChimeGlassTheme glass,
     WindChimeL10n l10n,
     double bottomPad,
   ) {
+    if (WindChimePlatformBridge.instance.isOhosHost) {
+      return _buildOhosImportSongsPage(glass, l10n, bottomPad);
+    }
     final sync = ref.watch(librarySyncProvider);
 
     return Column(

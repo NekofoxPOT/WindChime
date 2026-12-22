@@ -678,12 +678,28 @@ class _LibraryTabCard extends ConsumerStatefulWidget {
 }
 
 class _LibraryTabCardState extends ConsumerState<_LibraryTabCard>
-    with AutomaticKeepAliveClientMixin {
-  static const double _trackRowExtent = 65.0; // 62px height + 3px margin-bottom
+    with AutomaticKeepAliveClientMixin {  static const double _trackRowExtent = 65.0; // 62px height + 3px margin-bottom
   static const double _groupRowExtent = 62.5; // 50px height + 12.5px margin-bottom
   static const int _pageSize = 200;
 
   final ScrollController _scrollController = ScrollController();
+
+  Future<void> _importExternalFromTab() async {
+    final l10n = ref.read(windChimeL10nProvider);
+    try {
+      final paths = await WindChimePlatformBridge.instance.pickExternalSongs();
+      if (paths.isEmpty) {
+        ref.read(toastProvider.notifier).show(l10n.noSongsImported);
+        return;
+      }
+      final count = await rust_lib.importExternalFiles(paths: paths);
+      if (!mounted) return;
+      ref.read(toastProvider.notifier).show(l10n.importedSongsCount(count));
+    } catch (e) {
+      if (!mounted) return;
+      ref.read(toastProvider.notifier).show(l10n.importFailed('$e'));
+    }
+  }
 
   LibraryDrillDown? _effectiveDrill;
   int _loadEpoch = 0;
@@ -1446,6 +1462,32 @@ class _LibraryTabCardState extends ConsumerState<_LibraryTabCard>
     late final String title;
     late final String hint;
     late final bool showAddFolderAction;
+
+    if (tab == LibraryTabId.externalTracks) {
+      return Center(
+        child: WindChimeTactileButton(
+          useGlassContainer: true,
+          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
+          borderRadius: BorderRadius.circular(24),
+          onTap: () => unawaited(_importExternalFromTab()),
+          builder: (_, fg, _) => Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(Icons.add_rounded, size: 18, color: fg),
+              const SizedBox(width: 6),
+              Text(
+                l10n.addExternalSongs,
+                style: TextStyle(
+                  fontSize: 13.5,
+                  fontWeight: FontWeight.w700,
+                  color: fg,
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
 
     if (tab == LibraryTabId.favorites) {
       title = l10n.noFavoritesTitle;

@@ -1611,3 +1611,12 @@ fn collect_rows<T>(
     }
     Ok(out)
 }
+
+/// Deletes a single imported external track from the index (the source file is untouched).
+pub fn delete_external_track(conn: &Connection, track_id: i64) -> Result<bool, LibraryError> {
+    let affected = conn.execute(
+        "DELETE FROM tracks WHERE id = ?1 AND source_type = 'external'",
+        params![track_id],
+    )?;
+    Ok(affected > 0)
+}

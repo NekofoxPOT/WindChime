@@ -9,6 +9,12 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
 // These functions are ignored because they are not marked as `pub`: `map_badge`, `map_cover_palette`, `map_filter`, `map_folder_listing`, `map_format`, `map_group_summary`, `map_track_detail`, `map_track_summary`
 
+/// Removes a single imported external track from the index (source file untouched).
+Future<bool> removeExternalTrack({required PlatformInt64 trackId}) => RustLib
+    .instance
+    .api
+    .crateApiCommandsLibraryRemoveExternalTrack(trackId: trackId);
+
 /// Imports externally picked audio files by reference (HarmonyOS picker URIs) and
 /// indexes them as `external` tracks without copying them into the app sandbox.
 Future<int> importExternalFiles({required List<String> paths}) => RustLib

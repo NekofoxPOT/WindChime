@@ -14,6 +14,18 @@ use crate::api::dto::{
 };
 use crate::runtime::{map_root_kind_to_domain, map_root_to_dto, now_unix_ms, runtime};
 
+/// Removes a single imported external track from the index (source file untouched).
+pub fn remove_external_track(track_id: i64) -> Result<bool, ApiError> {
+    let removed = runtime().with_db(|conn| {
+        library::delete_external_track(conn, track_id)
+            .map_err(|e| ApiError::storage(e.to_string()))
+    })?;
+    if removed {
+        runtime().emit_library_updated(vec![LibraryScopeDto::Tracks]);
+    }
+    Ok(removed)
+}
+
 /// Imports externally picked audio files by reference (HarmonyOS picker URIs) and
 /// indexes them as `external` tracks without copying them into the app sandbox.
 pub fn import_external_files(paths: Vec<String>) -> Result<u32, ApiError> {

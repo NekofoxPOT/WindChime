@@ -60,6 +60,9 @@ export default class EntryAbility extends FlutterAbility {
           case 'setHardwareVolumeObservation':
             this.setHardwareVolumeObservation(call, result);
             break;
+          case 'pickAvatar':
+            this.pickAvatar(result);
+            break;
           default:
             result.notImplemented();
             break;
@@ -286,6 +289,27 @@ export default class EntryAbility extends FlutterAbility {
       result.success({ min: values[0], current: values[1], max: values[2], stepUnit: 1 });
     } catch (error) {
       result.error('VOLUME_FAILED', `${error}`, null);
+    }
+  }
+
+  private async pickAvatar(result: MethodResult): Promise<void> {
+    try {
+      const options = new picker.PhotoSelectOptions();
+      options.MIMEType = picker.PhotoViewMIMETypes.IMAGE_TYPE;
+      options.maxSelectNumber = 1;
+      const photoPicker = new picker.PhotoViewPicker(this.context);
+      const selectResult = await photoPicker.select(options);
+      const uris = selectResult.photoUris;
+      if (uris.length === 0) {
+        result.success('');
+        return;
+      }
+      const srcPath = new fileUri.FileUri(uris[0]).path;
+      const dest = `${this.context.filesDir}/avatar.img`;
+      await fs.copyFile(srcPath, dest);
+      result.success(dest);
+    } catch (error) {
+      result.error('AVATAR_FAILED', `${error}`, null);
     }
   }
 }
