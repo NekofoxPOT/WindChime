@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 import 'dart:ui';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -27,11 +28,13 @@ class WindChimeSleepTimerModal extends ConsumerStatefulWidget {
 }
 
 class _WindChimeSleepTimerModalState
-    extends ConsumerState<WindChimeSleepTimerModal> {
+    extends ConsumerState<WindChimeSleepTimerModal>
+    with SingleTickerProviderStateMixin {
   static const List<int> _quickPresetMinutes = [10, 30, 60, 120, 180, 360];
 
   late FixedExtentScrollController _hourController;
   late FixedExtentScrollController _minuteController;
+  late final AnimationController _startGlowCtrl;
 
   int _selectedHour = 0;
   int _selectedMinute = 30;
@@ -50,10 +53,15 @@ class _WindChimeSleepTimerModalState
     _minuteController = FixedExtentScrollController(
       initialItem: _selectedMinute,
     );
+    _startGlowCtrl = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 2600),
+    )..repeat();
   }
 
   @override
   void dispose() {
+    _startGlowCtrl.dispose();
     _hourController.dispose();
     _minuteController.dispose();
     super.dispose();
@@ -338,23 +346,39 @@ class _WindChimeSleepTimerModalState
                           ),
                           const SizedBox(width: 12),
                           Expanded(
-                            child: WindChimeTactileButton(
-                              useGlassContainer: true,
-                              width: double.infinity,
-                              height: 44,
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 14,
-                              ),
-                              borderRadius: BorderRadius.circular(22),
-                              onTap: () => unawaited(_confirmTimer(l10n)),
-                              builder: (_, fg, _) => Text(
-                                l10n.startTimer,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
-                                  fontSize: 14,
-                                  fontWeight: FontWeight.w600,
-                                  color: fg,
+                            child: RepaintBoundary(
+                              child: AnimatedBuilder(
+                                animation: _startGlowCtrl,
+                                builder: (context, child) => CustomPaint(
+                                  key: const ValueKey<String>(
+                                    'sleep_timer_start_accent_ring',
+                                  ),
+                                  foregroundPainter: _AccentFlowBorderPainter(
+                                    progress: _startGlowCtrl.value,
+                                    accentColor: glass.accentColor,
+                                    radius: 22,
+                                  ),
+                                  child: child,
+                                ),
+                                child: WindChimeTactileButton(
+                                  useGlassContainer: true,
+                                  width: double.infinity,
+                                  height: 44,
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 14,
+                                  ),
+                                  borderRadius: BorderRadius.circular(22),
+                                  onTap: () => unawaited(_confirmTimer(l10n)),
+                                  builder: (_, _, _) => Text(
+                                    l10n.startTimer,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      fontSize: 14,
+                                      fontWeight: FontWeight.w700,
+                                      color: glass.accentColor,
+                                    ),
+                                  ),
                                 ),
                               ),
                             ),
@@ -476,5 +500,61 @@ class _WindChimeSleepTimerModalState
         }),
       ),
     );
+  }
+}
+
+/// Smoothly rotating SweepGradient accent ring around the primary "开始计时" action pill.
+class _AccentFlowBorderPainter extends CustomPainter {
+  const _AccentFlowBorderPainter({
+    required this.progress,
+    required this.accentColor,
+    required this.radius,
+  });
+
+  final double progress;
+  final Color accentColor;
+  final double radius;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final rect = Offset.zero & size;
+    final rrect = RRect.fromRectAndRadius(
+      rect.deflate(1.0),
+      Radius.circular(radius),
+    );
+
+    // Subtle constant base ring so the primary CTA reads clearly even at slow shimmer moments.
+    final basePaint = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.4
+      ..color = accentColor.withValues(alpha: 0.36);
+    canvas.drawRRect(rrect, basePaint);
+
+    // Rotating luminous accent arc
+    final shader = SweepGradient(
+      colors: [
+        accentColor.withValues(alpha: 0.0),
+        accentColor.withValues(alpha: 0.28),
+        accentColor.withValues(alpha: 0.96),
+        Colors.white.withValues(alpha: 0.92),
+        accentColor.withValues(alpha: 0.35),
+        accentColor.withValues(alpha: 0.0),
+      ],
+      stops: const [0.0, 0.28, 0.48, 0.54, 0.68, 1.0],
+      transform: GradientRotation(progress * math.pi * 2.0),
+    ).createShader(rect);
+
+    final glowPaint = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 2.2
+      ..shader = shader;
+    canvas.drawRRect(rrect, glowPaint);
+  }
+
+  @override
+  bool shouldRepaint(covariant _AccentFlowBorderPainter oldDelegate) {
+    return oldDelegate.progress != progress ||
+        oldDelegate.accentColor != accentColor ||
+        oldDelegate.radius != radius;
   }
 }

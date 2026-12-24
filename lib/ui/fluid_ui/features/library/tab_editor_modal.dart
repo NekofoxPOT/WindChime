@@ -234,23 +234,11 @@ class _WindChimeTabEditorContentState
           child: AnimatedContainer(
             duration: const Duration(milliseconds: 180),
             curve: Curves.ease,
-            decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(25),
-              boxShadow: highlightRow
-                  ? [
-                      BoxShadow(
-                        color: glass.accentColor.withValues(alpha: 0.28),
-                        blurRadius: 7,
-                        spreadRadius: 0.5,
-                      ),
-                    ]
-                  : const [],
-            ),
             foregroundDecoration: BoxDecoration(
               borderRadius: BorderRadius.circular(25),
               border: Border.all(
                 color: highlightRow
-                    ? glass.accentColor.withValues(alpha: 0.80)
+                    ? glass.accentColor.withValues(alpha: 0.85)
                     : Colors.transparent,
                 width: 1.5,
               ),
@@ -258,9 +246,6 @@ class _WindChimeTabEditorContentState
             child: WindChimeGlassContainer(
               height: _rowHeight,
               borderRadius: BorderRadius.circular(25),
-              surfaceTint: highlightRow
-                  ? glass.accentColor.withValues(alpha: 0.14)
-                  : null,
               padding: const EdgeInsets.symmetric(horizontal: 12),
               child: Row(
                 children: [

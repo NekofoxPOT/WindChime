@@ -553,7 +553,8 @@ void main() {
             ),
           ),
         );
-        await tester.pumpAndSettle();
+        // Bounded pumps (sleep timer modal runs a continuous accent flow border animation)
+        await tester.pump(const Duration(milliseconds: 400));
 
         // All 6 quick presets render above the Cancel / Start action buttons
         const presets = ['10min', '30min', '60min', '120min', '180min', '360min'];
@@ -578,14 +579,14 @@ void main() {
 
         // Tapping `120min` animates wheels cleanly without throwing and activates `120min`
         await tester.tap(find.text('120min'));
-        await tester.pumpAndSettle();
+        await tester.pump(const Duration(milliseconds: 400));
         await tester.tap(find.text('360min'));
-        await tester.pumpAndSettle();
+        await tester.pump(const Duration(milliseconds: 400));
 
         // Toggling stop-after-current persists cleanly into uiPrefsProvider
         expect(container.read(uiPrefsProvider).sleepStopAfterCurrent, isFalse);
         await tester.tap(find.byType(WindChimeGlassToggle));
-        await tester.pumpAndSettle();
+        await tester.pump(const Duration(milliseconds: 400));
         expect(container.read(uiPrefsProvider).sleepStopAfterCurrent, isTrue);
 
         // Settings accent color subtitle matches exact requested Chinese copy

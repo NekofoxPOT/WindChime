@@ -165,7 +165,6 @@ class _WindChimeFloatingTaskbarState
     _lensFocusTimer?.cancel();
     _lensFocusTimer = Timer(const Duration(milliseconds: 100), () {
       if (!mounted || !_navPressed) return;
-      WindChimeHaptics.tick();
       setState(() => _lensFocused = true);
     });
     _snapToNavIndex(targetIndex, emitHaptic: false);

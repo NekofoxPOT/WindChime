@@ -16,7 +16,9 @@ import 'package:windchime/ui/fluid_ui/features/onboarding/onboarding_overlay.dar
 import 'package:windchime/ui/fluid_ui/features/player/play_pause_morph_icon.dart';
 import 'package:windchime/ui/fluid_ui/features/player/player_lyrics_stage.dart';
 import 'package:windchime/ui/fluid_ui/features/player/player_page.dart';
+import 'package:windchime/ui/fluid_ui/features/player/sleep_timer_modal.dart';
 import 'package:windchime/ui/fluid_ui/features/player/vinyl_cover_disc.dart';
+import 'package:windchime/ui/fluid_ui/widgets/glass_container.dart';
 import 'package:windchime/ui/fluid_ui/features/queue/queue_page.dart';
 import 'package:windchime/ui/fluid_ui/features/settings/avatar_crop_modal.dart';
 import 'package:windchime/ui/fluid_ui/features/settings/settings_page.dart';
@@ -582,6 +584,33 @@ void main() {
               .first,
         );
         expect(labelStyle.style.color, kWindChimeSakuraPink);
+
+        // #10: Dragged row keeps crisp theme-color border ring ONLY (no semi-transparent tint/mask shadow!)
+        final draggedGlass = tester.widget<WindChimeGlassContainer>(
+          find
+              .ancestor(
+                of: find.text('所有歌曲'),
+                matching: find.byType(WindChimeGlassContainer),
+              )
+              .first,
+        );
+        expect(draggedGlass.surfaceTint, isNull);
+        final draggedBox = tester.widget<AnimatedContainer>(
+          find
+              .ancestor(
+                of: find.text('所有歌曲'),
+                matching: find.byType(AnimatedContainer),
+              )
+              .first,
+        );
+        expect(
+          (draggedBox.decoration as BoxDecoration?)?.boxShadow,
+          isNull,
+        );
+        final border =
+            (draggedBox.foregroundDecoration as BoxDecoration?)?.border
+                as Border?;
+        expect(border?.top.color, kWindChimeSakuraPink.withValues(alpha: 0.85));
 
         await drag.up();
         await tester.pumpAndSettle();
@@ -1193,6 +1222,37 @@ void main() {
         await tester.drag(zone, const Offset(-140, 0));
         await tester.pumpAndSettle();
         expect(find.text('...静听松风寒...'), findsOneWidget);
+      },
+    );
+
+    testWidgets(
+      'Sleep timer renders animated accent border ring around Start button (W32 #8)',
+      (tester) async {
+        tester.view.physicalSize = const Size(412, 915);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.reset);
+
+        await tester.pumpWidget(
+          ProviderScope(
+            child: MaterialApp(
+              theme: buildWindChimeThemeData(WindChimeGlassTheme.fromState()),
+              home: const Scaffold(
+                body: Stack(
+                  fit: StackFit.expand,
+                  children: [WindChimeSleepTimerModal()],
+                ),
+              ),
+            ),
+          ),
+        );
+        // Use bounded pump (modal runs continuous accent flow animation)
+        await tester.pump(const Duration(milliseconds: 320));
+        expect(
+          find.byKey(const ValueKey<String>('sleep_timer_start_accent_ring')),
+          findsOneWidget,
+        );
+        expect(find.text('开始计时'), findsOneWidget);
+        await tester.pump(const Duration(milliseconds: 600));
       },
     );
   });

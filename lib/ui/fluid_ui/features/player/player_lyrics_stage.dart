@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:math' as math;
+import 'dart:ui' show lerpDouble;
 
 import 'package:flutter/rendering.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -762,12 +763,14 @@ class _PlayerLyricsScrollViewport extends ConsumerStatefulWidget {
 
 class _PlayerLyricsScrollViewportState
     extends ConsumerState<_PlayerLyricsScrollViewport>
-    with SingleTickerProviderStateMixin {
+    with TickerProviderStateMixin {
   final ScrollController _scrollController = ScrollController();
   final GlobalKey _viewportKey = GlobalKey();
   final Map<int, GlobalKey> _lineKeys = <int, GlobalKey>{};
 
   late final AnimationController _trackRollCtrl;
+  late final AnimationController _fontZoomCtrl;
+  double _fontZoomFromScale = 1.0;
   _OutgoingLyricsSnapshot? _exitingSnapshot;
   ScrollController? _outgoingScrollCtrl;
   int _snapshotSeq = 0;
@@ -796,6 +799,11 @@ class _PlayerLyricsScrollViewportState
         }
       });
     _trackRollCtrl.value = 1.0;
+
+    _fontZoomCtrl = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 180),
+    )..value = 1.0;
 
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) _scrollToActiveLine(animate: false);
@@ -879,8 +887,13 @@ class _PlayerLyricsScrollViewportState
       return;
     }
 
-    // 4. Font size changed (`A-` / `A+`) -> instantaneously re-anchor active line to exact same Y!
+    // 4. Font size changed (`A-` / `A+`) -> smooth centered visual zoom + instant Y anchor!
     if ((oldWidget.fontSize - widget.fontSize).abs() > 0.1) {
+      _fontZoomFromScale = (oldWidget.fontSize / widget.fontSize).clamp(
+        0.75,
+        1.35,
+      );
+      _fontZoomCtrl.forward(from: 0.0);
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted && !_userScrolling) {
           _scrollToActiveLine(animate: false, force: true);
@@ -894,6 +907,7 @@ class _PlayerLyricsScrollViewportState
     _resumeAutoScrollTimer?.cancel();
     _disposeOutgoingController();
     _trackRollCtrl.dispose();
+    _fontZoomCtrl.dispose();
     _scrollController.dispose();
     super.dispose();
   }
@@ -1039,66 +1053,82 @@ class _PlayerLyricsScrollViewportState
                       opacity: incomingRoll.opacity,
                       child: Transform.translate(
                         offset: Offset(0, incomingRoll.dy),
-                        child: SizedBox.expand(
-                          key: _viewportKey,
-                          child: lines.isEmpty
-                              ? _buildEmptyPlaceholder(
-                                  glass: widget.glass,
-                                  l10n: widget.l10n,
-                                  fontSize: widget.fontSize,
-                                  useHorizontalStagger: widget.transitioning,
-                                )
-                              : NotificationListener<UserScrollNotification>(
-                                  onNotification: (notification) {
-                                    if (notification.direction !=
-                                        ScrollDirection.idle) {
-                                      _pauseAutoScrollTemporarily();
-                                    }
-                                    return false;
-                                  },
-                                  child: SingleChildScrollView(
-                                    controller: _scrollController,
-                                    physics: const BouncingScrollPhysics(
-                                      parent: AlwaysScrollableScrollPhysics(),
-                                    ),
-                                    padding: EdgeInsets.symmetric(
-                                      vertical: padV,
-                                      horizontal: 8,
-                                    ),
-                                    child: Column(
-                                      crossAxisAlignment:
-                                          CrossAxisAlignment.center,
-                                      children: [
-                                        if (!isSynced)
-                                          Padding(
-                                            padding: const EdgeInsets.only(
-                                              bottom: 12,
-                                            ),
-                                            child: Text(
-                                              widget.l10n.lyricsUnsyncedHint,
-                                              style: TextStyle(
-                                                fontSize: 11.5,
-                                                fontWeight: FontWeight.w600,
-                                                color: widget
-                                                    .glass
-                                                    .foregroundMutedColor,
+                        child: AnimatedBuilder(
+                          animation: _fontZoomCtrl,
+                          builder: (context, child) {
+                            final zoomT = Curves.easeOutCubic.transform(
+                              _fontZoomCtrl.value,
+                            );
+                            final scale =
+                                lerpDouble(_fontZoomFromScale, 1.0, zoomT) ??
+                                1.0;
+                            return Transform.scale(
+                              scale: scale,
+                              alignment: const Alignment(0, -0.12),
+                              child: child,
+                            );
+                          },
+                          child: SizedBox.expand(
+                            key: _viewportKey,
+                            child: lines.isEmpty
+                                ? _buildEmptyPlaceholder(
+                                    glass: widget.glass,
+                                    l10n: widget.l10n,
+                                    fontSize: widget.fontSize,
+                                    useHorizontalStagger: widget.transitioning,
+                                  )
+                                : NotificationListener<UserScrollNotification>(
+                                    onNotification: (notification) {
+                                      if (notification.direction !=
+                                          ScrollDirection.idle) {
+                                        _pauseAutoScrollTemporarily();
+                                      }
+                                      return false;
+                                    },
+                                    child: SingleChildScrollView(
+                                      controller: _scrollController,
+                                      physics: const BouncingScrollPhysics(
+                                        parent: AlwaysScrollableScrollPhysics(),
+                                      ),
+                                      padding: EdgeInsets.symmetric(
+                                        vertical: padV,
+                                        horizontal: 8,
+                                      ),
+                                      child: Column(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.center,
+                                        children: [
+                                          if (!isSynced)
+                                            Padding(
+                                              padding: const EdgeInsets.only(
+                                                bottom: 12,
+                                              ),
+                                              child: Text(
+                                                widget.l10n.lyricsUnsyncedHint,
+                                                style: TextStyle(
+                                                  fontSize: 11.5,
+                                                  fontWeight: FontWeight.w600,
+                                                  color: widget
+                                                      .glass
+                                                      .foregroundMutedColor,
+                                                ),
                                               ),
                                             ),
-                                          ),
-                                        for (int i = 0; i < lines.length; i++)
-                                          _buildLyricRow(
-                                            index: i,
-                                            line: lines[i],
-                                            isSynced: isSynced,
-                                            isActive:
-                                                isSynced && i == activeIndex,
-                                            visualRank: (i - windowStart + 1)
-                                                .clamp(1, 7),
-                                          ),
-                                      ],
+                                          for (int i = 0; i < lines.length; i++)
+                                            _buildLyricRow(
+                                              index: i,
+                                              line: lines[i],
+                                              isSynced: isSynced,
+                                              isActive:
+                                                  isSynced && i == activeIndex,
+                                              visualRank: (i - windowStart + 1)
+                                                  .clamp(1, 7),
+                                            ),
+                                        ],
+                                      ),
                                     ),
                                   ),
-                                ),
+                          ),
                         ),
                       ),
                     ),
