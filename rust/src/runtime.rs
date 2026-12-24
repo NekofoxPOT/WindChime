@@ -1804,6 +1804,9 @@ impl EngineRuntime {
 fn run_ticker_loop() {
     let mut sub_tick: u8 = 0;
     let mut snapshot_tick: u8 = 0;
+    // Consecutive ticks where the engine and the UI status disagree; debounces the
+    // sub-millisecond pause gate used while a seek refills the ring buffer.
+    let mut engine_mismatch_ticks: u8 = 0;
     loop {
         std::thread::sleep(Duration::from_millis(200));
         let rt = runtime();
@@ -1814,6 +1817,32 @@ fn run_ticker_loop() {
         //    thread (prevents pre-seek position from getting stamped with the new generation_id!).
         if let Some(engine) = rt.audio_engine.get() {
             let snap = engine.snapshot();
+
+            // Reconcile the UI/AVSession status with the engine when playback was changed
+            // from the native side (system audio-focus interruption / renderer recovery).
+            if rt.has_loaded_track() {
+                let ui_status = rt.playback.lock().ok().map(|p| p.status);
+                let ui_playing = matches!(
+                    ui_status,
+                    Some(PlaybackStatusDto::Playing) | Some(PlaybackStatusDto::Buffering)
+                );
+                if ui_playing && !snap.is_playing {
+                    engine_mismatch_ticks = engine_mismatch_ticks.saturating_add(1);
+                    if engine_mismatch_ticks >= 2 {
+                        engine_mismatch_ticks = 0;
+                        let _ = rt.set_playback_status(PlaybackStatusDto::Paused);
+                    }
+                } else if !ui_playing
+                    && snap.is_playing
+                    && matches!(ui_status, Some(PlaybackStatusDto::Paused))
+                {
+                    engine_mismatch_ticks = 0;
+                    let _ = rt.set_playback_status(PlaybackStatusDto::Playing);
+                } else {
+                    engine_mismatch_ticks = 0;
+                }
+            }
+
             if snap.is_playing {
                 is_actively_playing = true;
                 if !snap.position_pending {

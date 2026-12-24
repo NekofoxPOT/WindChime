@@ -2,10 +2,10 @@
 
 #[cfg(target_os = "android")]
 pub mod aaudio;
-#[cfg(target_env = "ohos")]
-pub mod ohaudio;
 #[cfg(all(not(target_os = "android"), not(target_env = "ohos")))]
 pub mod cpal_sink;
+#[cfg(target_env = "ohos")]
+pub mod ohaudio;
 #[cfg(target_os = "android")]
 pub mod opensles;
 
@@ -28,6 +28,31 @@ pub fn last_open_error() -> Option<String> {
 }
 
 use crate::ring::RealtimeConsumer;
+
+/// System audio-focus transition surfaced by the platform output stream.
+///
+/// Mirrors the legacy HarmonyOS `AVPlayer.audioInterrupt` contract so the engine can
+/// pause on a foreign focus grab (video player, call, navigation) and resume afterwards
+/// without ever fighting the other app for the media foreground.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FocusEvent {
+    /// Focus was taken away: pause and keep the position.
+    Pause,
+    /// Focus came back and playback should continue.
+    Resume,
+}
+
+/// Drains one pending audio-focus transition emitted by the native renderer, if any.
+#[cfg(target_env = "ohos")]
+pub fn take_pending_focus_event() -> Option<FocusEvent> {
+    ohaudio::take_pending_focus_event()
+}
+
+/// Drains one pending audio-focus transition emitted by the native renderer, if any.
+#[cfg(not(target_env = "ohos"))]
+pub fn take_pending_focus_event() -> Option<FocusEvent> {
+    None
+}
 
 /// Output backend kind exposed for diagnostics and advanced fallback settings (D3 / D11).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

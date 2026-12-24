@@ -26,16 +26,20 @@ export default class EntryAbility extends FlutterAbility {
   private platformChannel: MethodChannel | null = null;
   private mediaSession: MediaSessionBridge | null = null;
 
+  private emitMediaCommand(command: string, positionMs: number, reason: string): void {
+    this.platformChannel?.invokeMethod('onMediaCommand', {
+      command: command,
+      positionMs: positionMs,
+      reason: reason
+    });
+  }
+
   private ensureMediaSession(): MediaSessionBridge {
     if (this.mediaSession === null) {
       this.mediaSession = new MediaSessionBridge(
         this.context,
         (command: string, positionMs: number, reason: string) => {
-          this.platformChannel?.invokeMethod('onMediaCommand', {
-            command: command,
-            positionMs: positionMs,
-            reason: reason
-          });
+          this.emitMediaCommand(command, positionMs, reason);
         }
       );
     }

@@ -409,6 +409,9 @@ fn run_decode_loop<F>(
     let mut last_observed_cb_ticks = shared.callback_ticks();
     let mut stalled_since: Option<Instant> = None;
     let mut last_recover_attempt: Option<Instant> = None;
+    // Set when the OS audio focus was stolen by another app, so we only auto-resume once
+    // the system explicitly hands the focus back.
+    let mut focus_resume_pending = false;
 
     let apply_output_sample_rate =
         |new_sr: u32,
@@ -487,6 +490,49 @@ fn run_decode_loop<F>(
     };
 
     loop {
+        // System audio-focus coexistence (HarmonyOS OHAudio interrupt callback / Android seam):
+        // yield to whichever app just grabbed the focus (video, call, navigation) instead of
+        // fighting it, then resume only once the system hands the focus back explicitly.
+        if let Some(focus) = crate::sink::take_pending_focus_event() {
+            match focus {
+                crate::sink::FocusEvent::Pause => {
+                    if shared.is_playing() || pending_start_play {
+                        focus_resume_pending = true;
+                        pending_start_play = false;
+                        stalled_since = None;
+                        shared.set_playing(false);
+                        paused_since = Some(Instant::now());
+                    }
+                }
+                crate::sink::FocusEvent::Resume => {
+                    if focus_resume_pending {
+                        focus_resume_pending = false;
+                        if decoder.is_some() {
+                            pending_start_play = true;
+                            ensure_hardware_running(
+                                &mut output_stream,
+                                &shared,
+                                &base_position_ms,
+                                &mut resampler,
+                                &mut eq,
+                                &decoder,
+                                &mut hardware_paused,
+                                &mut paused_since,
+                                &mut last_observed_frames,
+                                &mut last_observed_cb_ticks,
+                                None,
+                                false,
+                            );
+                            stalled_since = None;
+                            last_observed_frames = shared.played_frames();
+                            last_observed_cb_ticks = shared.callback_ticks();
+                            shared.set_playing(true);
+                        }
+                    }
+                }
+            }
+        }
+
         // Process all pending control commands without blocking when actively decoding
         let mut drain_cmds = || -> bool {
             loop {
@@ -720,20 +766,18 @@ fn run_decode_loop<F>(
                         if resume_after_seek {
                             shared.set_playing(false);
                             pending_start_play = true;
-                            ensure_hardware_running(
-                                &mut output_stream,
-                                &shared,
-                                &base_position_ms,
-                                &mut resampler,
-                                &mut eq,
-                                &decoder,
-                                &mut hardware_paused,
-                                &mut paused_since,
-                                &mut last_observed_frames,
-                                &mut last_observed_cb_ticks,
-                                None,
-                                false,
-                            );
+                            // Drop whatever the OS renderer already buffered before the seek;
+                            // otherwise ~one hardware buffer of pre-seek audio is heard first
+                            // (feels like the track jumped twice). Restart happens below once
+                            // the post-seek chunk has been refilled.
+                            if let Some(stream) = output_stream.as_mut() {
+                                let _ = stream.stop();
+                            }
+                            hardware_paused = true;
+                            paused_since = None;
+                            // Refill the ring from the new position before the renderer resumes.
+                            last_observed_frames = shared.played_frames();
+                            last_observed_cb_ticks = shared.callback_ticks();
                         }
                         active_gen = generation_id;
                         stalled_since = None;

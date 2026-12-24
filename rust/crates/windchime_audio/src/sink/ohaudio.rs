@@ -11,10 +11,10 @@
 use std::cell::UnsafeCell;
 use std::ffi::c_void;
 use std::ptr::null_mut;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 
 use crate::ring::RealtimeConsumer;
-use crate::sink::{AudioBackendKind, AudioSinkError, RealtimeOutputStream};
+use crate::sink::{AudioBackendKind, AudioSinkError, FocusEvent, RealtimeOutputStream};
 
 #[repr(C)]
 struct OH_AudioStreamBuilder {
@@ -39,6 +39,14 @@ type OH_AudioRenderer_OnWriteDataCallback = extern "C" fn(
 
 const OH_AUDIO_STREAM_OK: OH_AudioStream_Result = 0;
 
+/// `OH_AudioRenderer_OnInterruptCallback` (`native_audiorenderer.h`).
+type OH_AudioRenderer_OnInterruptCallback = extern "C" fn(
+    renderer: *mut OH_AudioRenderer,
+    user_data: *mut c_void,
+    force_type: i32,
+    hint: i32,
+);
+
 // OH_AudioStream_Type
 const OH_AUDIO_STREAM_TYPE_RENDER: i32 = 1;
 // OH_AudioStream_SampleFormat
@@ -53,6 +61,28 @@ const OH_AUDIO_CHANNEL_LAYOUT_STEREO: i32 = 3;
 const OH_AUDIO_STREAM_LATENCY_MODE_NORMAL: i32 = 0;
 // OH_AudioData_Callback_Result
 const OH_AUDIO_DATA_CALLBACK_RESULT_VALID: OH_AudioData_Callback_Result = 0;
+
+/// `OH_AudioInterrupt_Hint` values relevant to focus coexistence.
+const AUDIOSTREAM_INTERRUPT_HINT_RESUME: i32 = 1;
+const AUDIOSTREAM_INTERRUPT_HINT_PAUSE: i32 = 2;
+const AUDIOSTREAM_INTERRUPT_HINT_STOP: i32 = 3;
+const AUDIOSTREAM_INTERRUPT_HINT_MUTE: i32 = 6;
+const AUDIOSTREAM_INTERRUPT_HINT_UNMUTE: i32 = 7;
+
+/// Pending focus transition codes: 1 = pause, 2 = resume, 0 = drained.
+static PENDING_FOCUS: AtomicI32 = AtomicI32::new(0);
+
+/// Drains one focus transition raised by the OHAudio interrupt callback.
+pub fn take_pending_focus_event() -> Option<FocusEvent> {
+    match PENDING_FOCUS.swap(0, Ordering::AcqRel) {
+        1 => Some(FocusEvent::Pause),
+        2 => Some(FocusEvent::Resume),
+        _ => None,
+    }
+}
+
+/// Frames delivered per write callback; 1024 frames ≈ 21 ms @ 48 kHz, 10 ms @ 96 kHz.
+const OHOS_CALLBACK_FRAME_SIZE: i32 = 1024;
 
 #[link(name = "ohaudio")]
 extern "C" {
@@ -87,6 +117,15 @@ extern "C" {
     fn OH_AudioStreamBuilder_SetRendererInfo(
         builder: *mut OH_AudioStreamBuilder,
         usage: i32,
+    ) -> OH_AudioStream_Result;
+    fn OH_AudioStreamBuilder_SetFrameSizeInCallback(
+        builder: *mut OH_AudioStreamBuilder,
+        frame_size: i32,
+    ) -> OH_AudioStream_Result;
+    fn OH_AudioStreamBuilder_SetRendererInterruptCallback(
+        builder: *mut OH_AudioStreamBuilder,
+        callback: OH_AudioRenderer_OnInterruptCallback,
+        user_data: *mut c_void,
     ) -> OH_AudioStream_Result;
     fn OH_AudioStreamBuilder_SetRendererWriteDataCallback(
         builder: *mut OH_AudioStreamBuilder,
@@ -125,10 +164,30 @@ extern "C" fn ohos_write_data_callback(
     let consumer = unsafe { &mut *ctx.consumer.get() };
     // OHAudio interleaved stereo float32: `audio_data_size` is in bytes.
     let sample_count = (audio_data_size as usize) / std::mem::size_of::<f32>();
-    let out_slice =
-        unsafe { std::slice::from_raw_parts_mut(audio_data as *mut f32, sample_count) };
+    let out_slice = unsafe { std::slice::from_raw_parts_mut(audio_data as *mut f32, sample_count) };
     consumer.fill_stereo_output(out_slice);
     OH_AUDIO_DATA_CALLBACK_RESULT_VALID
+}
+
+/// Audio-focus interrupt callback: records the transition for the decode thread and lets
+/// the OS handle stream suspension itself. Never blocks, allocates, or logs.
+extern "C" fn ohos_interrupt_callback(
+    _renderer: *mut OH_AudioRenderer,
+    _user_data: *mut c_void,
+    _force_type: i32,
+    hint: i32,
+) {
+    match hint {
+        AUDIOSTREAM_INTERRUPT_HINT_PAUSE
+        | AUDIOSTREAM_INTERRUPT_HINT_STOP
+        | AUDIOSTREAM_INTERRUPT_HINT_MUTE => {
+            PENDING_FOCUS.store(1, Ordering::Release);
+        }
+        AUDIOSTREAM_INTERRUPT_HINT_RESUME | AUDIOSTREAM_INTERRUPT_HINT_UNMUTE => {
+            PENDING_FOCUS.store(2, Ordering::Release);
+        }
+        _ => {}
+    }
 }
 
 /// OHAudio native renderer output stream.
@@ -177,9 +236,7 @@ impl OHOSAudioOutputStream {
         ctx_ptr: *mut OHCallbackContext,
     ) -> Result<*mut OH_AudioRenderer, AudioSinkError> {
         let mut builder: *mut OH_AudioStreamBuilder = null_mut();
-        let rc = unsafe {
-            OH_AudioStreamBuilder_Create(&mut builder, OH_AUDIO_STREAM_TYPE_RENDER)
-        };
+        let rc = unsafe { OH_AudioStreamBuilder_Create(&mut builder, OH_AUDIO_STREAM_TYPE_RENDER) };
         if rc != OH_AUDIO_STREAM_OK || builder.is_null() {
             return Err(AudioSinkError::BackendFailure(format!(
                 "OH_AudioStreamBuilder_Create failed ({rc})"
@@ -191,22 +248,21 @@ impl OHOSAudioOutputStream {
             OH_AudioStreamBuilder_SetSamplingRate(builder, sample_rate);
             OH_AudioStreamBuilder_SetChannelLayout(builder, OH_AUDIO_CHANNEL_LAYOUT_STEREO);
             OH_AudioStreamBuilder_SetChannelCount(builder, 2);
-            OH_AudioStreamBuilder_SetSampleFormat(
-                builder,
-                OH_AUDIO_STREAM_SAMPLE_FORMAT_F32LE,
-            );
-            OH_AudioStreamBuilder_SetEncodingType(
-                builder,
-                OH_AUDIO_STREAM_ENCODING_TYPE_RAW,
-            );
-            OH_AudioStreamBuilder_SetLatencyMode(
-                builder,
-                OH_AUDIO_STREAM_LATENCY_MODE_NORMAL,
-            );
+            OH_AudioStreamBuilder_SetSampleFormat(builder, OH_AUDIO_STREAM_SAMPLE_FORMAT_F32LE);
+            OH_AudioStreamBuilder_SetEncodingType(builder, OH_AUDIO_STREAM_ENCODING_TYPE_RAW);
+            OH_AudioStreamBuilder_SetLatencyMode(builder, OH_AUDIO_STREAM_LATENCY_MODE_NORMAL);
             OH_AudioStreamBuilder_SetRendererInfo(builder, OH_AUDIO_STREAM_USAGE_MEDIA);
+            // Larger write-callback chunks (~21 ms @ 48 kHz) keep playback glitch-free when the
+            // process is scheduled on a throttled background/locked-screen CPU budget.
+            OH_AudioStreamBuilder_SetFrameSizeInCallback(builder, OHOS_CALLBACK_FRAME_SIZE);
             OH_AudioStreamBuilder_SetRendererWriteDataCallback(
                 builder,
                 ohos_write_data_callback,
+                ctx_ptr as *mut c_void,
+            );
+            OH_AudioStreamBuilder_SetRendererInterruptCallback(
+                builder,
+                ohos_interrupt_callback,
                 ctx_ptr as *mut c_void,
             );
         }
