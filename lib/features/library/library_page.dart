@@ -1022,7 +1022,7 @@ class _LibraryTabCardState extends ConsumerState<_LibraryTabCard>
   }
 
   /// Embedded in-card top path / breadcrumb header for Folder, Playlist, Album,
-  /// Artist, AlbumArtist, and Genre views — present at BOTH root and sub-item levels
+  /// Artist, AlbumArtist, and Genre views �?present at BOTH root and sub-item levels
   /// for visual continuity and zero vertical layout jump!
   Widget _buildEmbeddedPathHeader(
     LibraryDrillDown? drill,
@@ -1469,7 +1469,6 @@ class _LibraryTabCardState extends ConsumerState<_LibraryTabCard>
 
     late final String title;
     late final String hint;
-    late final bool showAddFolderAction;
 
     if (tab == LibraryTabId.externalTracks) {
       return Padding(
@@ -1536,27 +1535,21 @@ class _LibraryTabCardState extends ConsumerState<_LibraryTabCard>
     if (tab == LibraryTabId.favorites) {
       title = l10n.noFavoritesTitle;
       hint = l10n.noFavoritesHint;
-      showAddFolderAction = false;
     } else if (tab == LibraryTabId.playlists) {
       title = isDrilled ? l10n.emptyPlaylistTitle : l10n.noPlaylistsTitle;
       hint = isDrilled ? l10n.emptyPlaylistHint : l10n.noPlaylistsHint;
-      showAddFolderAction = false;
     } else if (tab == LibraryTabId.hiRes) {
       title = l10n.noHiResTitle;
       hint = l10n.noHiResHint;
-      showAddFolderAction = false;
     } else if (tab == LibraryTabId.dsd) {
       title = l10n.noDsdTitle;
       hint = l10n.noDsdHint;
-      showAddFolderAction = false;
     } else if (isDrilled) {
       title = l10n.noTracksTitle;
       hint = l10n.emptyGroupHint;
-      showAddFolderAction = false;
     } else {
       title = l10n.noTracksTitle;
       hint = l10n.noTracksHint;
-      showAddFolderAction = true;
     }
 
     return Center(
@@ -1584,33 +1577,6 @@ class _LibraryTabCardState extends ConsumerState<_LibraryTabCard>
                 color: glass.foregroundMutedColor,
               ),
             ),
-            if (showAddFolderAction) ...[
-              const SizedBox(height: 18),
-              WindChimeTactileButton(
-                useGlassContainer: true,
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 20,
-                  vertical: 10,
-                ),
-                borderRadius: BorderRadius.circular(22),
-                onTap: () {
-                  ref
-                      .read(shellNavigationProvider.notifier)
-                      .setPage(ShellPageIndex.settings);
-                  ref
-                      .read(shellNavigationProvider.notifier)
-                      .openSettingsSubPage(SettingsSubPage.folderManager);
-                },
-                builder: (_, fg, _) => Text(
-                  l10n.goToAddFolders,
-                  style: TextStyle(
-                    fontSize: 13,
-                    fontWeight: FontWeight.w700,
-                    color: fg,
-                  ),
-                ),
-              ),
-            ],
           ],
         ),
       ),
@@ -1905,7 +1871,7 @@ class _ChoiceTabItemState extends State<_ChoiceTabItem> {
 }
 
 /// Lightweight borderless press-scaled row (`scale(0.95)`, `250ms jelly`) for Library
-/// folders, playlists, and groups — zero per-row glass box overhead!
+/// folders, playlists, and groups �?zero per-row glass box overhead!
 class _FlatPressRow extends StatefulWidget {
   const _FlatPressRow({
     required this.height,
