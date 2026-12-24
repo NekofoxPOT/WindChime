@@ -1053,6 +1053,224 @@ fn map_group_summary(row: &rusqlite::Row<'_>) -> rusqlite::Result<GroupSummaryRo
 }
 
 /// Minimal v1 single-field SQL `LIKE` search across title, artist, and album (D7).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SearchGroupMatchRow {
+    pub id: String,
+    pub title: String,
+    pub subtitle: Option<String>,
+    pub track_count: u32,
+    pub thumb_cover_path: Option<String>,
+    pub first_track_id: Option<i64>,
+}
+
+/// Categorized search results returned to Library Page-0 ("负一屏") (W35 #5).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GroupedSearchResult {
+    pub query: String,
+    pub tracks: Vec<TrackSummaryRow>,
+    pub playlists: Vec<SearchGroupMatchRow>,
+    pub albums: Vec<SearchGroupMatchRow>,
+    pub artists: Vec<SearchGroupMatchRow>,
+    pub genres: Vec<SearchGroupMatchRow>,
+    pub folders: Vec<SearchGroupMatchRow>,
+}
+
+/// Bounded grouped search across tracks, playlists, albums, artists, genres, and folders (W35 #5).
+pub fn search_library_grouped(
+    conn: &Connection,
+    query: &str,
+    limit_per_group: u32,
+) -> Result<GroupedSearchResult, LibraryError> {
+    let trimmed = query.trim();
+    if trimmed.is_empty() {
+        return Ok(GroupedSearchResult {
+            query: String::new(),
+            tracks: Vec::new(),
+            playlists: Vec::new(),
+            albums: Vec::new(),
+            artists: Vec::new(),
+            genres: Vec::new(),
+            folders: Vec::new(),
+        });
+    }
+
+    let limit = if limit_per_group == 0 {
+        30
+    } else {
+        limit_per_group.min(100)
+    };
+    let escaped = trimmed
+        .replace('\\', "\\\\")
+        .replace('%', "\\%")
+        .replace('_', "\\_");
+    let pattern = format!("%{escaped}%");
+    let limit_i64 = i64::from(limit);
+
+    // 1. Single tracks (title / artist / album / file_name)
+    let tracks = {
+        let sql = format!(
+            "{TRACK_SUMMARY_SELECT}
+             WHERE t.title LIKE ?1 ESCAPE '\\'
+                OR t.artist_display LIKE ?1 ESCAPE '\\'
+                OR t.album_name LIKE ?1 ESCAPE '\\'
+                OR t.file_name LIKE ?1 ESCAPE '\\'
+             ORDER BY t.title_sort_key ASC, t.id ASC
+             LIMIT ?2"
+        );
+        let mut stmt = conn.prepare(&sql)?;
+        let rows = stmt.query_map(params![pattern, limit_i64], map_track_summary)?;
+        collect_rows(rows)?
+    };
+
+    // 2. Playlists (both internal and external)
+    let playlists = {
+        let mut stmt = conn.prepare(
+            "SELECT CAST(p.id AS TEXT), p.name,
+                    CASE WHEN p.kind = 'external' AND p.parent_dir <> '' THEN p.parent_dir ELSE NULL END,
+                    COUNT(pt.track_id),
+                    NULL,
+                    (SELECT pt2.track_id FROM playlist_tracks pt2
+                     WHERE pt2.playlist_id = p.id
+                     ORDER BY pt2.position ASC LIMIT 1)
+             FROM playlists p
+             LEFT JOIN playlist_tracks pt ON pt.playlist_id = p.id
+             WHERE p.name LIKE ?1 ESCAPE '\\'
+             GROUP BY p.id
+             ORDER BY p.sort_key ASC, p.id ASC
+             LIMIT ?2",
+        )?;
+        let rows = stmt.query_map(params![pattern, limit_i64], |r| {
+            Ok(SearchGroupMatchRow {
+                id: r.get(0)?,
+                title: r.get(1)?,
+                subtitle: r.get(2)?,
+                track_count: r.get::<_, i64>(3)?.max(0) as u32,
+                thumb_cover_path: r.get(4)?,
+                first_track_id: r.get(5)?,
+            })
+        })?;
+        collect_rows(rows)?
+    };
+
+    // 3. Albums
+    let albums = {
+        let mut stmt = conn.prepare(
+            "SELECT t.album_name, t.album_name, MIN(t.album_artist), COUNT(*),
+                    MIN(c.thumb_path), MIN(t.id)
+             FROM tracks t
+             LEFT JOIN covers c ON c.cover_hash = t.cover_hash
+             WHERE t.album_name LIKE ?1 ESCAPE '\\'
+             GROUP BY t.album_name
+             ORDER BY MIN(t.album_sort_key) ASC
+             LIMIT ?2",
+        )?;
+        let rows = stmt.query_map(params![pattern, limit_i64], |r| {
+            Ok(SearchGroupMatchRow {
+                id: r.get(0)?,
+                title: r.get(1)?,
+                subtitle: r.get(2)?,
+                track_count: r.get::<_, i64>(3)?.max(0) as u32,
+                thumb_cover_path: r.get(4)?,
+                first_track_id: r.get(5)?,
+            })
+        })?;
+        collect_rows(rows)?
+    };
+
+    // 4. Artists
+    let artists = {
+        let mut stmt = conn.prepare(
+            "SELECT CAST(a.id AS TEXT), a.name, NULL, COUNT(ta.track_id),
+                    c.thumb_path, MIN(ta.track_id)
+             FROM artists a
+             INNER JOIN track_artists ta ON ta.artist_id = a.id AND ta.role = 'artist'
+             LEFT JOIN covers c ON c.cover_hash = a.cover_hash
+             WHERE a.name LIKE ?1 ESCAPE '\\'
+             GROUP BY a.id
+             ORDER BY a.sort_key ASC, a.id ASC
+             LIMIT ?2",
+        )?;
+        let rows = stmt.query_map(params![pattern, limit_i64], |r| {
+            Ok(SearchGroupMatchRow {
+                id: r.get(0)?,
+                title: r.get(1)?,
+                subtitle: r.get(2)?,
+                track_count: r.get::<_, i64>(3)?.max(0) as u32,
+                thumb_cover_path: r.get(4)?,
+                first_track_id: r.get(5)?,
+            })
+        })?;
+        collect_rows(rows)?
+    };
+
+    // 5. Genres
+    let genres = {
+        let mut stmt = conn.prepare(
+            "SELECT t.genre, t.genre, NULL, COUNT(*),
+                    MIN(c.thumb_path), MIN(t.id)
+             FROM tracks t
+             LEFT JOIN covers c ON c.cover_hash = t.cover_hash
+             WHERE t.genre LIKE ?1 ESCAPE '\\'
+             GROUP BY t.genre
+             ORDER BY MIN(t.genre_sort_key) ASC
+             LIMIT ?2",
+        )?;
+        let rows = stmt.query_map(params![pattern, limit_i64], |r| {
+            Ok(SearchGroupMatchRow {
+                id: r.get(0)?,
+                title: r.get(1)?,
+                subtitle: r.get(2)?,
+                track_count: r.get::<_, i64>(3)?.max(0) as u32,
+                thumb_cover_path: r.get(4)?,
+                first_track_id: r.get(5)?,
+            })
+        })?;
+        collect_rows(rows)?
+    };
+
+    // 6. Folders
+    let folders = {
+        let mut stmt = conn.prepare(
+            "SELECT t.parent_dir, COUNT(*), MIN(c.thumb_path), MIN(t.id)
+             FROM tracks t
+             LEFT JOIN covers c ON c.cover_hash = t.cover_hash
+             WHERE t.parent_dir LIKE ?1 ESCAPE '\\'
+             GROUP BY t.parent_dir
+             ORDER BY t.parent_dir ASC
+             LIMIT ?2",
+        )?;
+        let rows = stmt.query_map(params![pattern, limit_i64], |r| {
+            let parent_dir: String = r.get(0)?;
+            let leaf = parent_dir
+                .trim_end_matches('/')
+                .rsplit('/')
+                .next()
+                .filter(|s| !s.is_empty())
+                .unwrap_or(&parent_dir)
+                .to_string();
+            Ok(SearchGroupMatchRow {
+                id: parent_dir.clone(),
+                title: leaf,
+                subtitle: Some(parent_dir),
+                track_count: r.get::<_, i64>(1)?.max(0) as u32,
+                thumb_cover_path: r.get(2)?,
+                first_track_id: r.get(3)?,
+            })
+        })?;
+        collect_rows(rows)?
+    };
+
+    Ok(GroupedSearchResult {
+        query: trimmed.to_string(),
+        tracks,
+        playlists,
+        albums,
+        artists,
+        genres,
+        folders,
+    })
+}
+
 pub fn search_tracks(
     conn: &Connection,
     query: &str,

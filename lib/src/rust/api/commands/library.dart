@@ -8,7 +8,7 @@ import '../dto.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `find_sidecar_lrc_path`, `map_badge`, `map_cover_palette`, `map_filter`, `map_folder_listing`, `map_format`, `map_group_summary`, `map_playlist_summary`, `map_track_detail`, `map_track_summary`
+// These functions are ignored because they are not marked as `pub`: `find_sidecar_lrc_path`, `map_badge`, `map_cover_palette`, `map_filter`, `map_folder_listing`, `map_format`, `map_group_summary`, `map_playlist_summary`, `map_search_group_match`, `map_track_detail`, `map_track_summary`
 
 /// Lists all configured local music folders (D9).
 Future<List<LibraryRootDto>> listLibraryRoots() =>
@@ -74,6 +74,15 @@ Future<TrackPageDto> searchTracks({
 }) => RustLib.instance.api.crateApiCommandsLibrarySearchTracks(
   query: query,
   page: page,
+);
+
+/// Categorized live search across tracks, playlists, albums, artists, genres, and folders (W35 #5).
+Future<GroupedSearchResultDto> searchLibraryGrouped({
+  required String query,
+  required int limitPerGroup,
+}) => RustLib.instance.api.crateApiCommandsLibrarySearchLibraryGrouped(
+  query: query,
+  limitPerGroup: limitPerGroup,
 );
 
 /// Retrieves full metadata for a single track by ID.

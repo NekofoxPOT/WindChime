@@ -2,7 +2,7 @@
 
 use windchime_bridge::library::{
     self, CoverRecord, FolderListing, GroupKind, GroupSummaryRow, PlaylistKind, PlaylistSummaryRow,
-    TrackDetailRow, TrackFilter, TrackSummaryRow,
+    SearchGroupMatchRow, TrackDetailRow, TrackFilter, TrackSummaryRow,
 };
 use windchime_bridge::metadata::{
     resolve_track_lyrics, AudioFormat, LyricsSourceKind, LyricsSourcePriority, QualityBadge,
@@ -11,10 +11,10 @@ use windchime_bridge::metadata::{
 use crate::api::dto::{
     ApiError, ApiErrorCode, AudioFormatDto, CoverPaletteDto, DeleteTrackReportDto, FolderEntryDto,
     FolderListingDto, FolderPlaylistDto, GroupKindDto, GroupPageDto, GroupSummaryDto,
-    LibraryRootDto, LibraryRootKindDto, LibraryScopeDto, LyricLineDto, LyricsSourceKindDto,
-    LyricsSourcePriorityDto, M3uImportReportDto, PageRequestDto, PlaylistKindDto,
-    PlaylistSummaryDto, QualityBadgeDto, TrackDetailDto, TrackFilterDto, TrackLyricsDto,
-    TrackPageDto, TrackSummaryDto,
+    GroupedSearchResultDto, LibraryRootDto, LibraryRootKindDto, LibraryScopeDto, LyricLineDto,
+    LyricsSourceKindDto, LyricsSourcePriorityDto, M3uImportReportDto, PageRequestDto,
+    PlaylistKindDto, PlaylistSummaryDto, QualityBadgeDto, SearchGroupMatchDto, TrackDetailDto,
+    TrackFilterDto, TrackLyricsDto, TrackPageDto, TrackSummaryDto,
 };
 use crate::runtime::{map_root_kind_to_domain, map_root_to_dto, now_unix_ms, runtime};
 
@@ -180,6 +180,49 @@ pub fn search_tracks(query: String, page: PageRequestDto) -> Result<TrackPageDto
             has_more: res.has_more,
         })
     })
+}
+
+/// Categorized live search across tracks, playlists, albums, artists, genres, and folders (W35 #5).
+pub fn search_library_grouped(
+    query: String,
+    limit_per_group: u32,
+) -> Result<GroupedSearchResultDto, ApiError> {
+    runtime().with_db(|conn| {
+        let res = library::search_library_grouped(conn, &query, limit_per_group)
+            .map_err(|e| ApiError::storage(e.to_string()))?;
+        Ok(GroupedSearchResultDto {
+            query: res.query,
+            tracks: res.tracks.into_iter().map(map_track_summary).collect(),
+            playlists: res
+                .playlists
+                .into_iter()
+                .map(map_search_group_match)
+                .collect(),
+            albums: res.albums.into_iter().map(map_search_group_match).collect(),
+            artists: res
+                .artists
+                .into_iter()
+                .map(map_search_group_match)
+                .collect(),
+            genres: res.genres.into_iter().map(map_search_group_match).collect(),
+            folders: res
+                .folders
+                .into_iter()
+                .map(map_search_group_match)
+                .collect(),
+        })
+    })
+}
+
+fn map_search_group_match(row: SearchGroupMatchRow) -> SearchGroupMatchDto {
+    SearchGroupMatchDto {
+        id: row.id,
+        title: row.title,
+        subtitle: row.subtitle,
+        track_count: row.track_count,
+        thumb_cover_path: row.thumb_cover_path,
+        first_track_id: row.first_track_id,
+    }
 }
 
 /// Retrieves full metadata for a single track by ID.

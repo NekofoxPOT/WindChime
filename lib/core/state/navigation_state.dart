@@ -231,6 +231,10 @@ class ShellNavigationNotifier extends Notifier<ShellNavigationState> {
       activePage: clamped,
       volumeCapsuleExpanded: false,
       activeModal: ActiveModalKind.none,
+      librarySearchOpen:
+          clamped == ShellPageIndex.library ? state.librarySearchOpen : false,
+      librarySearchQuery:
+          clamped == ShellPageIndex.library ? state.librarySearchQuery : '',
       clearConfirmDialog: true,
       clearAvatarCropSource: true,
       // Reset About kaomoji easter egg once user leaves Settings (doc/01 §3.2)
@@ -253,6 +257,8 @@ class ShellNavigationNotifier extends Notifier<ShellNavigationState> {
     _userPickedLibraryTab = true;
     state = state.copyWith(
       activeLibraryTab: tab,
+      librarySearchOpen: false,
+      librarySearchQuery: '',
       clearLibraryDrillDown: true,
       activeModal: ActiveModalKind.none,
     );

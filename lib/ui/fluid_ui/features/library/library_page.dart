@@ -17,6 +17,7 @@ import 'package:windchime/ui/fluid_ui/widgets/glass_scrollbar.dart';
 import 'package:windchime/ui/fluid_ui/widgets/marquee_text.dart';
 import 'package:windchime/ui/fluid_ui/widgets/tactile_glass_button.dart';
 import 'package:windchime/ui/fluid_ui/widgets/windchime_icons.dart';
+import 'package:windchime/ui/fluid_ui/features/library/library_search_card.dart';
 import 'package:windchime/ui/fluid_ui/features/library/playlist_overlays.dart';
 import 'package:windchime/ui/fluid_ui/features/library/tab_editor_modal.dart';
 import 'package:windchime/ui/fluid_ui/features/library/track_detail_modal.dart';
@@ -47,8 +48,11 @@ class WindChimeLibraryPage extends ConsumerStatefulWidget {
 
 class _WindChimeLibraryPageState extends ConsumerState<WindChimeLibraryPage> {
   late final PageController _tabPageController;
+  final TextEditingController _searchController = TextEditingController();
+  final FocusNode _searchFocusNode = FocusNode();
   bool _choiceBarPressed = false;
   bool _fourDotPressed = false;
+  bool _searchPressed = false;
 
   // Keeps fullscreen blur backdrop mounted during 300ms ease fade-out
   bool _menuBackdropMounted = false;
@@ -64,10 +68,13 @@ class _WindChimeLibraryPageState extends ConsumerState<WindChimeLibraryPage> {
   void initState() {
     super.initState();
     final tabs = ref.read(uiPrefsProvider).visibleTabs;
-    final activeTab = ref.read(shellNavigationProvider).activeLibraryTab;
-    final initialIdx = tabs.indexOf(activeTab);
+    final nav = ref.read(shellNavigationProvider);
+    final initialTabIdx = tabs.indexOf(nav.activeLibraryTab);
+    // Page 0 is ALWAYS reserved for dedicated Search ("负一屏"); normal tabs start at index 1.
     _tabPageController = PageController(
-      initialPage: initialIdx >= 0 ? initialIdx : 0,
+      initialPage: nav.librarySearchOpen
+          ? 0
+          : ((initialTabIdx >= 0 ? initialTabIdx : 0) + 1),
     );
   }
 
@@ -75,6 +82,8 @@ class _WindChimeLibraryPageState extends ConsumerState<WindChimeLibraryPage> {
   void dispose() {
     _menuBackdropTimer?.cancel();
     _stage1DelayTimer?.cancel();
+    _searchController.dispose();
+    _searchFocusNode.dispose();
     _tabPageController.dispose();
     super.dispose();
   }
@@ -170,6 +179,9 @@ class _WindChimeLibraryPageState extends ConsumerState<WindChimeLibraryPage> {
     final activeLibraryTab = ref.watch(
       shellNavigationProvider.select((s) => s.activeLibraryTab),
     );
+    final librarySearchOpen = ref.watch(
+      shellNavigationProvider.select((s) => s.librarySearchOpen),
+    );
     final activeModal = ref.watch(
       shellNavigationProvider.select((s) => s.activeModal),
     );
@@ -182,16 +194,43 @@ class _WindChimeLibraryPageState extends ConsumerState<WindChimeLibraryPage> {
     final glass = WindChimeGlassTheme.of(context);
     final l10n = ref.watch(windChimeL10nProvider);
 
-    // Sync horizontal PageView smoothly when activeLibraryTab changes
+    // Sync Page-0 search slide & keyboard focus cleanly whenever librarySearchOpen flips
+    ref.listen<bool>(
+      shellNavigationProvider.select((s) => s.librarySearchOpen),
+      (_, isOpen) {
+        if (isOpen) {
+          _moveTabPageController(0, animate: true);
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (mounted &&
+                ref.read(shellNavigationProvider).librarySearchOpen) {
+              _searchFocusNode.requestFocus();
+            }
+          });
+        } else {
+          _searchFocusNode.unfocus();
+          if (_searchController.text.isNotEmpty) {
+            _searchController.clear();
+          }
+          final tabs = ref.read(uiPrefsProvider).visibleTabs;
+          final idx = tabs.indexOf(
+            ref.read(shellNavigationProvider).activeLibraryTab,
+          );
+          _moveTabPageController((idx >= 0 ? idx : 0) + 1, animate: true);
+        }
+      },
+    );
+
+    // Sync horizontal PageView smoothly when activeLibraryTab changes (offset +1 for Page 0 search)
     ref.listen<LibraryTabId>(
       shellNavigationProvider.select((s) => s.activeLibraryTab),
       (_, nextTab) {
+        if (ref.read(shellNavigationProvider).librarySearchOpen) return;
         final tabs = ref.read(uiPrefsProvider).visibleTabs;
         final idx = tabs.indexOf(nextTab);
         final onLibraryPage =
             ref.read(shellNavigationProvider).activePage ==
             ShellPageIndex.library;
-        _moveTabPageController(idx, animate: onLibraryPage);
+        _moveTabPageController((idx >= 0 ? idx : 0) + 1, animate: onLibraryPage);
       },
     );
 
@@ -200,6 +239,7 @@ class _WindChimeLibraryPageState extends ConsumerState<WindChimeLibraryPage> {
       uiPrefsProvider.select((s) => s.visibleTabs),
       (_, nextTabs) {
         if (nextTabs.isEmpty) return;
+        if (ref.read(shellNavigationProvider).librarySearchOpen) return;
         final active = ref.read(shellNavigationProvider).activeLibraryTab;
         final idx = nextTabs.indexOf(active);
         if (idx < 0) {
@@ -208,11 +248,11 @@ class _WindChimeLibraryPageState extends ConsumerState<WindChimeLibraryPage> {
             ref
                 .read(shellNavigationProvider.notifier)
                 .selectLibraryTab(nextTabs.first);
-            _moveTabPageController(0, animate: false);
+            _moveTabPageController(1, animate: false);
           });
         } else {
           WidgetsBinding.instance.addPostFrameCallback((_) {
-            _moveTabPageController(idx, animate: false);
+            _moveTabPageController(idx + 1, animate: false);
           });
         }
       },
@@ -235,6 +275,9 @@ class _WindChimeLibraryPageState extends ConsumerState<WindChimeLibraryPage> {
 
     // Exact `#files_detail` 3-stage morph geometry
     final double stage1Width = (screenW * 0.68).clamp(220.0, 290.0);
+    final double searchTitleReserve = l10n.isEn ? 78.0 : 124.0;
+    final double expandedSearchWidth =
+        (contentWidth - 58.0 - searchTitleReserve).clamp(140.0, 380.0);
     final double morphRight = isMenuStage2
         ? sideMargin
         : (isMenuStage1 ? (screenW - stage1Width) * 0.5 : sideMargin);
@@ -316,7 +359,8 @@ class _WindChimeLibraryPageState extends ConsumerState<WindChimeLibraryPage> {
                           ),
                           itemBuilder: (context, index) {
                             final tab = visibleTabs[index];
-                            final selected = activeLibraryTab == tab;
+                            final selected =
+                                !librarySearchOpen && activeLibraryTab == tab;
                             return _ChoiceTabItem(
                               label: l10n.libraryTabLabel(tab),
                               selected: selected,
@@ -349,9 +393,17 @@ class _WindChimeLibraryPageState extends ConsumerState<WindChimeLibraryPage> {
                     physics: const NeverScrollableScrollPhysics(
                       parent: BouncingScrollPhysics(),
                     ),
-                    itemCount: visibleTabs.length,
+                    itemCount: visibleTabs.length + 1,
                     itemBuilder: (context, index) {
-                      final tab = visibleTabs[index];
+                      if (index == 0) {
+                        return Padding(
+                          padding: EdgeInsets.symmetric(horizontal: sideMargin),
+                          child: const WindChimeLibrarySearchCard(
+                            key: ValueKey<String>('library_page_0_search'),
+                          ),
+                        );
+                      }
+                      final tab = visibleTabs[index - 1];
                       return Padding(
                         padding: EdgeInsets.symmetric(horizontal: sideMargin),
                         child: _LibraryTabCard(
@@ -367,15 +419,15 @@ class _WindChimeLibraryPageState extends ConsumerState<WindChimeLibraryPage> {
           ),
         ),
 
-        // Spinning Scan Indicator directly to the LEFT of the 4-dot detail button (`sync.scanning`)
+        // Spinning Scan Indicator directly to the LEFT of the Search button (`sync.scanning`)
         Positioned(
-          right: sideMargin + 58.0,
+          right: sideMargin + 116.0,
           top: headerTop,
           width: 38,
           height: 38,
           child: IgnorePointer(
             child: AnimatedOpacity(
-              opacity: isMorphOpen ? 0.0 : 1.0,
+              opacity: (isMorphOpen || librarySearchOpen) ? 0.0 : 1.0,
               duration: const Duration(milliseconds: 160),
               child: AnimatedSwitcher(
                 duration: const Duration(milliseconds: 240),
@@ -407,6 +459,149 @@ class _WindChimeLibraryPageState extends ConsumerState<WindChimeLibraryPage> {
                     : const SizedBox.shrink(
                         key: ValueKey<String>('library_scan_idle'),
                       ),
+              ),
+            ),
+          ),
+        ),
+
+        // W35 #5: Morphing Search Button / Capsule directly to the LEFT of the 4-dot detail button.
+        // Expands leftward like the Player volume capsule while switching Library to Page 0 ("负一屏").
+        AnimatedPositioned(
+          duration: WindChimeMotion.standard,
+          curve: WindChimeMotion.jelly,
+          right: sideMargin + 58.0,
+          top: headerTop - 6.0,
+          width: librarySearchOpen ? expandedSearchWidth : 50.0,
+          height: 50.0,
+          child: IgnorePointer(
+            ignoring: isMorphOpen,
+            child: AnimatedOpacity(
+              opacity: isMorphOpen ? 0.0 : 1.0,
+              duration: const Duration(milliseconds: 160),
+              child: AnimatedScale(
+                scale: (!librarySearchOpen && _searchPressed)
+                    ? WindChimeMotion.scaleButtonPress
+                    : 1.0,
+                duration: _searchPressed
+                    ? const Duration(milliseconds: 110)
+                    : WindChimeMotion.standard,
+                curve: _searchPressed
+                    ? Curves.easeOutCubic
+                    : WindChimeMotion.jelly,
+                child: WindChimeGlassContainer(
+                  forceBackdropBlur: true,
+                  backdropSigma: 10,
+                  borderRadius: BorderRadius.circular(25),
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(25),
+                    child: librarySearchOpen
+                        ? OverflowBox(
+                            alignment: Alignment.centerRight,
+                            minWidth: expandedSearchWidth,
+                            maxWidth: expandedSearchWidth,
+                            minHeight: 50.0,
+                            maxHeight: 50.0,
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 14,
+                              ),
+                              child: Row(
+                                children: [
+                                  WindChimeIcon(
+                                    WindChimeIconData.search,
+                                    size: 18,
+                                    color: glass.accentColor,
+                                  ),
+                                  const SizedBox(width: 8),
+                                  Expanded(
+                                    child: TextField(
+                                      key: const ValueKey<String>(
+                                        'library_search_input',
+                                      ),
+                                      controller: _searchController,
+                                      focusNode: _searchFocusNode,
+                                      textInputAction: TextInputAction.search,
+                                      style: TextStyle(
+                                        fontSize: 13.5,
+                                        color: glass.foregroundStrongColor,
+                                      ),
+                                      decoration: InputDecoration(
+                                        isDense: true,
+                                        border: InputBorder.none,
+                                        hintText: l10n.searchInputHint,
+                                        hintStyle: TextStyle(
+                                          fontSize: 12.5,
+                                          color: glass.foregroundMutedColor,
+                                        ),
+                                      ),
+                                      onChanged: (val) => ref
+                                          .read(
+                                            shellNavigationProvider.notifier,
+                                          )
+                                          .setLibrarySearchQuery(val),
+                                    ),
+                                  ),
+                                  GestureDetector(
+                                    behavior: HitTestBehavior.opaque,
+                                    onTap: () {
+                                      WindChimeHaptics.tap();
+                                      if (_searchController.text.isNotEmpty) {
+                                        _searchController.clear();
+                                        ref
+                                            .read(
+                                              shellNavigationProvider.notifier,
+                                            )
+                                            .setLibrarySearchQuery('');
+                                      } else {
+                                        ref
+                                            .read(
+                                              shellNavigationProvider.notifier,
+                                            )
+                                            .setLibrarySearchOpen(false);
+                                      }
+                                    },
+                                    child: Padding(
+                                      padding: const EdgeInsets.all(4),
+                                      child: WindChimeIcon(
+                                        WindChimeIconData.close,
+                                        size: 17,
+                                        color: glass.foregroundMutedColor,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          )
+                        : Semantics(
+                            key: const ValueKey<String>('library_search_button'),
+                            container: true,
+                            button: true,
+                            label: l10n.searchLibrarySemantic,
+                            child: Listener(
+                              behavior: HitTestBehavior.opaque,
+                              onPointerDown: (_) =>
+                                  setState(() => _searchPressed = true),
+                              onPointerUp: (_) {
+                                setState(() => _searchPressed = false);
+                                WindChimeHaptics.tap();
+                                ref
+                                    .read(shellNavigationProvider.notifier)
+                                    .setLibrarySearchOpen(true);
+                              },
+                              onPointerCancel: (_) =>
+                                  setState(() => _searchPressed = false),
+                              child: Center(
+                                child: WindChimeIcon(
+                                  WindChimeIconData.search,
+                                  size: 21,
+                                  color: glass.foregroundStrongColor,
+                                ),
+                              ),
+                            ),
+                          ),
+                  ),
+                ),
               ),
             ),
           ),
@@ -929,6 +1124,7 @@ class _LibraryTabCardState extends ConsumerState<_LibraryTabCard>
     final detailTrackId = ref.watch(
       shellNavigationProvider.select(
         (s) => s.activeModal == ActiveModalKind.trackDetail &&
+                !s.librarySearchOpen &&
                 s.activeLibraryTab == widget.tab
             ? s.detailTrackId
             : null,

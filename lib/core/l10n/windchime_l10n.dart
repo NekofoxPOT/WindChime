@@ -140,6 +140,23 @@ class WindChimeL10n {
 
   // Library Page
   String get libraryHeaderTitle => isEn ? 'Files' : '文件浏览';
+  String get searchLibrarySemantic => isEn ? 'Search library' : '搜索曲库';
+  String get searchInputHint =>
+      isEn ? 'Search songs, albums, artists…' : '搜索歌曲、专辑、歌手、歌单…';
+  String get searchEmptyPromptTitle => isEn ? 'Search Local Library' : '搜索本地曲库';
+  String get searchEmptyPromptHint => isEn
+      ? 'Type to search songs, playlists, albums, artists, genres & folders instantly'
+      : '键入关键词即可实时分类搜索单曲、播放列表、专辑、歌手与文件夹';
+  String get searchNoResults => isEn ? 'No matching results' : '未找到相关结果';
+  String get searchSectionTracks => isEn ? 'Songs' : '单曲';
+  String get searchFromAllSongs => isEn ? 'From All Songs' : '来自 所有歌曲';
+  String get searchFromPlaylist => isEn ? 'From Playlists' : '来自 播放列表';
+  String get searchFromAlbum => isEn ? 'From Albums' : '来自 专辑';
+  String get searchFromArtist => isEn ? 'From Artists' : '来自 歌手';
+  String get searchFromGenre => isEn ? 'From Genres' : '来自 流派';
+  String get searchFromFolder => isEn ? 'From Folders' : '来自 文件夹';
+  String searchFromNamedScope(String scope, String name) =>
+      isEn ? 'From $scope · $name' : '来自 $scope · $name';
   String get libraryTabSettings => isEn ? 'Tab Options' : '分类栏设置';
   String get listOptions => isEn ? 'List Options' : '列表选项';
   String get backToMenu => isEn ? 'Back to menu' : '返回菜单';

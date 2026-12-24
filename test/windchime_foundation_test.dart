@@ -20,6 +20,8 @@ import 'package:windchime/ui/fluid_ui/widgets/marquee_text.dart';
 import 'package:windchime/ui/fluid_ui/widgets/tactile_glass_button.dart';
 import 'package:windchime/ui/fluid_ui/widgets/windchime_icons.dart';
 import 'package:windchime/ui/fluid_ui/features/player/player_page.dart';
+import 'package:windchime/ui/fluid_ui/features/library/library_page.dart';
+import 'package:windchime/ui/fluid_ui/features/library/library_search_card.dart';
 import 'package:windchime/ui/fluid_ui/features/library/playlist_overlays.dart';
 import 'package:windchime/ui/fluid_ui/features/library/track_detail_modal.dart';
 import 'package:windchime/ui/fluid_ui/features/player/sleep_timer_modal.dart';
@@ -1020,6 +1022,159 @@ void main() {
         expect(find.text('导出播放列表'), findsOneWidget);
         expect(find.text('重命名播放列表'), findsOneWidget);
         expect(find.text('删除播放列表'), findsOneWidget);
+      },
+    );
+
+    test(
+      'ShellNavigationNotifier opens, back-consumes, and tab-collapses Library search (W35 #5)',
+      () {
+        final container = ProviderContainer();
+        addTearDown(container.dispose);
+        final nav = container.read(shellNavigationProvider.notifier);
+
+        nav.setPage(ShellPageIndex.library);
+        nav.setLibrarySearchOpen(true);
+        nav.setLibrarySearchQuery('Sakura');
+        expect(container.read(shellNavigationProvider).librarySearchOpen, isTrue);
+        expect(
+          container.read(shellNavigationProvider).librarySearchQuery,
+          'Sakura',
+        );
+
+        // Back consumes search first before popping library page
+        expect(nav.consumeBack(), isTrue);
+        expect(
+          container.read(shellNavigationProvider).librarySearchOpen,
+          isFalse,
+        );
+        expect(container.read(shellNavigationProvider).librarySearchQuery, '');
+        expect(
+          container.read(shellNavigationProvider).activePage,
+          ShellPageIndex.library,
+        );
+
+        // Tapping another category tab collapses search immediately
+        nav.setLibrarySearchOpen(true);
+        nav.setLibrarySearchQuery('Nocturne');
+        nav.selectLibraryTab(LibraryTabId.albums);
+        expect(
+          container.read(shellNavigationProvider).librarySearchOpen,
+          isFalse,
+        );
+        expect(container.read(shellNavigationProvider).librarySearchQuery, '');
+        expect(
+          container.read(shellNavigationProvider).activeLibraryTab,
+          LibraryTabId.albums,
+        );
+      },
+    );
+
+    testWidgets(
+      'Library search button expands to capsule and switches to Page 0; search card displays source badges (W35 #5)',
+      (tester) async {
+        tester.view.physicalSize = const Size(412, 915);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.reset);
+
+        final container = ProviderContainer();
+        addTearDown(container.dispose);
+
+        await tester.pumpWidget(
+          UncontrolledProviderScope(
+            container: container,
+            child: MaterialApp(
+              theme: buildWindChimeThemeData(WindChimeGlassTheme.fromState()),
+              home: const Scaffold(body: WindChimeLibraryPage()),
+            ),
+          ),
+        );
+        await tester.pump(const Duration(milliseconds: 200));
+
+        final searchBtn = find.byKey(
+          const ValueKey<String>('library_search_button'),
+        );
+        expect(searchBtn, findsOneWidget);
+
+        await tester.tap(searchBtn);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 500));
+        expect(container.read(shellNavigationProvider).librarySearchOpen, isTrue);
+        expect(
+          find.byKey(const ValueKey<String>('library_search_input')),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const ValueKey<String>('library_page_0_search')),
+          findsOneWidget,
+        );
+
+        // Tapping a category tab collapses search capsule back to icon
+        await tester.tap(find.text('所有歌曲'));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 500));
+        expect(
+          container.read(shellNavigationProvider).librarySearchOpen,
+          isFalse,
+        );
+        expect(searchBtn, findsOneWidget);
+
+        // Verify grouped search card renders top-right source badges
+        await tester.pumpWidget(
+          UncontrolledProviderScope(
+            container: container,
+            child: MaterialApp(
+              theme: buildWindChimeThemeData(WindChimeGlassTheme.fromState()),
+              home: Scaffold(
+                body: WindChimeLibrarySearchCard(
+                  initialResultForTest: GroupedSearchResultDto(
+                    query: 'Sakura',
+                    tracks: [
+                      TrackSummaryDto(
+                        id: 1,
+                        title: 'Sakura Song',
+                        artistDisplay: 'Artist',
+                        albumName: 'Album',
+                        format: AudioFormatDto.flac,
+                        qualityBadge: QualityBadgeDto.hiRes,
+                        sampleRateHz: 96000,
+                        bitDepth: 24,
+                        bitrateBps: 2000000,
+                        durationMs: BigInt.from(200000),
+                        isFavorite: false,
+                      ),
+                    ],
+                    playlists: const [
+                      SearchGroupMatchDto(
+                        id: '10',
+                        title: 'Sakura List',
+                        trackCount: 4,
+                        firstTrackId: 1,
+                      ),
+                    ],
+                    albums: const [
+                      SearchGroupMatchDto(
+                        id: 'Sakura LP',
+                        title: 'Sakura LP',
+                        trackCount: 8,
+                        firstTrackId: 1,
+                      ),
+                    ],
+                    artists: const [],
+                    genres: const [],
+                    folders: const [],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pump(const Duration(milliseconds: 100));
+        expect(find.text('来自 所有歌曲'), findsOneWidget);
+        expect(find.text('来自 播放列表'), findsOneWidget);
+        expect(find.text('来自 专辑'), findsOneWidget);
+        expect(find.text('Sakura Song'), findsOneWidget);
+        expect(find.text('Sakura List'), findsOneWidget);
+        expect(find.text('Sakura LP'), findsOneWidget);
       },
     );
   });

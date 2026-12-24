@@ -92,6 +92,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   int dco_decode_box_autoadd_i_32(dynamic raw);
 
   @protected
+  PlatformInt64 dco_decode_box_autoadd_i_64(dynamic raw);
+
+  @protected
   MiniTrackPreviewDto dco_decode_box_autoadd_mini_track_preview_dto(
     dynamic raw,
   );
@@ -140,6 +143,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   GroupSummaryDto dco_decode_group_summary_dto(dynamic raw);
+
+  @protected
+  GroupedSearchResultDto dco_decode_grouped_search_result_dto(dynamic raw);
 
   @protected
   int dco_decode_i_32(dynamic raw);
@@ -196,6 +202,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<QueueItemDto> dco_decode_list_queue_item_dto(dynamic raw);
 
   @protected
+  List<SearchGroupMatchDto> dco_decode_list_search_group_match_dto(dynamic raw);
+
+  @protected
   List<SettingEntryDto> dco_decode_list_setting_entry_dto(dynamic raw);
 
   @protected
@@ -227,6 +236,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   int? dco_decode_opt_box_autoadd_i_32(dynamic raw);
+
+  @protected
+  PlatformInt64? dco_decode_opt_box_autoadd_i_64(dynamic raw);
 
   @protected
   MiniTrackPreviewDto? dco_decode_opt_box_autoadd_mini_track_preview_dto(
@@ -274,6 +286,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   QueuePageDto dco_decode_queue_page_dto(dynamic raw);
+
+  @protected
+  SearchGroupMatchDto dco_decode_search_group_match_dto(dynamic raw);
 
   @protected
   SettingEntryDto dco_decode_setting_entry_dto(dynamic raw);
@@ -396,6 +411,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   int sse_decode_box_autoadd_i_32(SseDeserializer deserializer);
 
   @protected
+  PlatformInt64 sse_decode_box_autoadd_i_64(SseDeserializer deserializer);
+
+  @protected
   MiniTrackPreviewDto sse_decode_box_autoadd_mini_track_preview_dto(
     SseDeserializer deserializer,
   );
@@ -456,6 +474,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   GroupSummaryDto sse_decode_group_summary_dto(SseDeserializer deserializer);
+
+  @protected
+  GroupedSearchResultDto sse_decode_grouped_search_result_dto(
+    SseDeserializer deserializer,
+  );
 
   @protected
   int sse_decode_i_32(SseDeserializer deserializer);
@@ -530,6 +553,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  List<SearchGroupMatchDto> sse_decode_list_search_group_match_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   List<SettingEntryDto> sse_decode_list_setting_entry_dto(
     SseDeserializer deserializer,
   );
@@ -575,6 +603,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   int? sse_decode_opt_box_autoadd_i_32(SseDeserializer deserializer);
+
+  @protected
+  PlatformInt64? sse_decode_opt_box_autoadd_i_64(SseDeserializer deserializer);
 
   @protected
   MiniTrackPreviewDto? sse_decode_opt_box_autoadd_mini_track_preview_dto(
@@ -630,6 +661,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   QueuePageDto sse_decode_queue_page_dto(SseDeserializer deserializer);
+
+  @protected
+  SearchGroupMatchDto sse_decode_search_group_match_dto(
+    SseDeserializer deserializer,
+  );
 
   @protected
   SettingEntryDto sse_decode_setting_entry_dto(SseDeserializer deserializer);
@@ -772,6 +808,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_box_autoadd_i_32(int self, SseSerializer serializer);
 
   @protected
+  void sse_encode_box_autoadd_i_64(
+    PlatformInt64 self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_box_autoadd_mini_track_preview_dto(
     MiniTrackPreviewDto self,
     SseSerializer serializer,
@@ -849,6 +891,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_group_summary_dto(
     GroupSummaryDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_grouped_search_result_dto(
+    GroupedSearchResultDto self,
     SseSerializer serializer,
   );
 
@@ -949,6 +997,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_search_group_match_dto(
+    List<SearchGroupMatchDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_setting_entry_dto(
     List<SettingEntryDto> self,
     SseSerializer serializer,
@@ -1004,6 +1058,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_opt_box_autoadd_i_32(int? self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_opt_box_autoadd_i_64(
+    PlatformInt64? self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_opt_box_autoadd_mini_track_preview_dto(
@@ -1073,6 +1133,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_queue_page_dto(QueuePageDto self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_search_group_match_dto(
+    SearchGroupMatchDto self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_setting_entry_dto(

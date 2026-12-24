@@ -316,6 +316,29 @@ pub struct GroupSummaryDto {
     pub thumb_cover_path: Option<String>,
 }
 
+/// Compact match row returned inside grouped Page-0 search results (W35 #5).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SearchGroupMatchDto {
+    pub id: String,
+    pub title: String,
+    pub subtitle: Option<String>,
+    pub track_count: u32,
+    pub thumb_cover_path: Option<String>,
+    pub first_track_id: Option<i64>,
+}
+
+/// Categorized live search result powering Library Page-0 ("负一屏") (W35 #5).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GroupedSearchResultDto {
+    pub query: String,
+    pub tracks: Vec<TrackSummaryDto>,
+    pub playlists: Vec<SearchGroupMatchDto>,
+    pub albums: Vec<SearchGroupMatchDto>,
+    pub artists: Vec<SearchGroupMatchDto>,
+    pub genres: Vec<SearchGroupMatchDto>,
+    pub folders: Vec<SearchGroupMatchDto>,
+}
+
 /// Paginated group list response.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GroupPageDto {

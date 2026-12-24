@@ -403,4 +403,63 @@ mod tests {
 
         let _ = std::fs::remove_file(&tmp);
     }
+
+    #[test]
+    fn grouped_search_matches_all_six_scopes_and_meets_budget() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        init_database(&mut conn).unwrap();
+
+        let tid = upsert_track(
+            &conn,
+            &sample_track(
+                "/music/SakuraFolder/01_sakura.flac",
+                "Sakura Breeze",
+                "Sakura Artist",
+                "Sakura Album",
+                (AudioFormat::Flac, 96_000, 24),
+                "fp_sakura_1",
+            ),
+        )
+        .unwrap();
+        // Also update genre for match coverage
+        conn.execute("UPDATE tracks SET genre = 'SakuraPop' WHERE id = ?1", [tid])
+            .unwrap();
+        let pl = create_internal_playlist(&conn, "Sakura Favorites", 1_000).unwrap();
+        add_track_to_playlist(&conn, pl.id, tid, 1_001).unwrap();
+
+        let grouped = search_library_grouped(&conn, "Sakura", 20).unwrap();
+        assert_eq!(grouped.tracks.len(), 1);
+        assert_eq!(grouped.playlists.len(), 1);
+        assert_eq!(grouped.playlists[0].first_track_id, Some(tid));
+        assert_eq!(grouped.albums.len(), 1);
+        assert_eq!(grouped.artists.len(), 1);
+        assert_eq!(grouped.genres.len(), 1);
+        assert_eq!(grouped.folders.len(), 1);
+        assert_eq!(grouped.folders[0].title, "SakuraFolder");
+
+        // Performance check across 5,000 tracks
+        {
+            let tx = conn.transaction().unwrap();
+            for i in 0..5_000 {
+                let input = sample_track(
+                    &format!("/music/f_{}/song_{i}.flac", i % 20),
+                    &format!("Song {i}"),
+                    &format!("Singer {}", i % 80),
+                    &format!("LP {}", i % 150),
+                    (AudioFormat::Flac, 44_100, 16),
+                    &format!("fp_gs_{i:06}"),
+                );
+                upsert_track(&tx, &input).unwrap();
+            }
+            tx.commit().unwrap();
+        }
+        let started = Instant::now();
+        let res = search_library_grouped(&conn, "Song 42", 30).unwrap();
+        let elapsed_ms = started.elapsed().as_millis();
+        assert!(!res.tracks.is_empty());
+        assert!(
+            elapsed_ms < 100,
+            "grouped search on 5k tracks took {elapsed_ms}ms (limit <100ms)"
+        );
+    }
 }
