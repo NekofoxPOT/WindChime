@@ -122,6 +122,9 @@ class _WindChimeQueuePageState extends ConsumerState<WindChimeQueuePage>
     super.build(context);
     final queue = ref.watch(queueProvider);
     final l10n = ref.watch(windChimeL10nProvider);
+    final shuffleLocked = ref.watch(
+      uiPrefsProvider.select((s) => s.queueShuffleLocked),
+    );
     final scrollSeq = ref.watch(
       shellNavigationProvider.select((s) => s.queueScrollRequestSeq),
     );
@@ -303,51 +306,133 @@ class _WindChimeQueuePageState extends ConsumerState<WindChimeQueuePage>
           ),
 
           // Top frosted header (`queue_show.css`: 90% × 50px, radius 12.5px, blur 10px)
-          // Left: `播放列表` / `Playlist`, Right: `current / total`; tapping smoothly locates playing song!
+          // Left: `播放列表` / `Playlist` + `current / total` (tap to locate current song);
+          // Right: 50×50 one-click shuffle button (tap: shuffle once; long-press: lock auto-shuffle).
           Positioned(
             top: 0,
             left: sideMargin,
             right: sideMargin,
-            child: WindChimeTactileButton(
-              useGlassContainer: true,
-              forceBackdropBlur: true,
-              width: contentWidth,
-              height: 50,
-              minTouchSize: 50,
-              borderRadius: BorderRadius.circular(12.5),
-              pressedScale: 0.96,
-              semanticLabel: l10n.locatePlayingTrack,
-              onTap: total > 0
-                  ? () {
-                      WindChimeHaptics.tap();
-                      _scrollToCurrentTrack(animate: true);
-                    }
-                  : null,
-              builder: (_, _, _) => Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 18),
-                child: Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    Text(
-                      l10n.playlistHeaderTitle,
-                      style: TextStyle(
-                        fontSize: 15,
-                        fontWeight: FontWeight.w700,
-                        color: glass.foregroundStrongColor,
+            child: Row(
+              children: [
+                Expanded(
+                  child: WindChimeTactileButton(
+                    useGlassContainer: true,
+                    forceBackdropBlur: true,
+                    width: double.infinity,
+                    height: 50,
+                    minTouchSize: 50,
+                    borderRadius: BorderRadius.circular(12.5),
+                    pressedScale: 0.96,
+                    semanticLabel: l10n.locatePlayingTrack,
+                    onTap: total > 0
+                        ? () {
+                            WindChimeHaptics.tap();
+                            _scrollToCurrentTrack(animate: true);
+                          }
+                        : null,
+                    builder: (_, _, _) => Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 18),
+                      child: Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          Text(
+                            l10n.playlistHeaderTitle,
+                            style: TextStyle(
+                              fontSize: 15,
+                              fontWeight: FontWeight.w700,
+                              color: glass.foregroundStrongColor,
+                            ),
+                          ),
+                          Text(
+                            total == 0 ? '0 / 0' : '$displayIndex / $total',
+                            style: TextStyle(
+                              fontSize: 13,
+                              fontWeight: FontWeight.w700,
+                              color: glass.foregroundStrongColor,
+                              fontFeatures: const [
+                                FontFeature.tabularFigures(),
+                              ],
+                            ),
+                          ),
+                        ],
                       ),
                     ),
-                    Text(
-                      total == 0 ? '0 / 0' : '$displayIndex / $total',
-                      style: TextStyle(
-                        fontSize: 13,
-                        fontWeight: FontWeight.w700,
-                        color: glass.foregroundStrongColor,
-                        fontFeatures: const [FontFeature.tabularFigures()],
-                      ),
-                    ),
-                  ],
+                  ),
                 ),
-              ),
+                const SizedBox(width: 8),
+                WindChimeTactileButton(
+                  key: const ValueKey<String>('queue_shuffle_button'),
+                  useGlassContainer: true,
+                  forceBackdropBlur: true,
+                  width: 50,
+                  height: 50,
+                  minTouchSize: 50,
+                  borderRadius: BorderRadius.circular(12.5),
+                  pressedScale: 0.92,
+                  isActive: shuffleLocked,
+                  semanticLabel: shuffleLocked
+                      ? l10n.shuffleLockedSemantic
+                      : l10n.shuffleQueueSemantic,
+                  onTap: () {
+                    WindChimeHaptics.tap();
+                    if (total > 1) {
+                      unawaited(
+                        rust_pb.shuffleQueue().catchError((_) => BigInt.zero),
+                      );
+                      ref
+                          .read(toastProvider.notifier)
+                          .show(l10n.queueShuffledToast);
+                      if (_scrollController.hasClients) {
+                        _scrollController.animateTo(
+                          0,
+                          duration: const Duration(milliseconds: 320),
+                          curve: Curves.easeOutCubic,
+                        );
+                      }
+                    } else {
+                      ref
+                          .read(toastProvider.notifier)
+                          .show(l10n.queueShuffleInsufficientToast);
+                    }
+                  },
+                  onLongPress: () {
+                    WindChimeHaptics.heavy();
+                    final next = !ref.read(uiPrefsProvider).queueShuffleLocked;
+                    unawaited(
+                      ref
+                          .read(uiPrefsProvider.notifier)
+                          .setQueueShuffleLock(next),
+                    );
+                    ref
+                        .read(toastProvider.notifier)
+                        .show(
+                          next
+                              ? l10n.shuffleLockEnabledToast
+                              : l10n.shuffleLockDisabledToast,
+                        );
+                  },
+                  builder: (_, fg, _) => DecoratedBox(
+                    decoration: BoxDecoration(
+                      borderRadius: BorderRadius.circular(12.5),
+                      border: shuffleLocked
+                          ? Border.all(
+                              color: glass.accentColor.withValues(alpha: 0.72),
+                              width: 1.2,
+                            )
+                          : null,
+                    ),
+                    child: Center(
+                      child: WindChimeIcon(
+                        shuffleLocked
+                            ? WindChimeIconData.shuffleLocked
+                            : WindChimeIconData.playShuffle,
+                        size: shuffleLocked ? 21 : 20,
+                        color: fg,
+                      ),
+                    ),
+                  ),
+                ),
+              ],
             ),
           ),
         ],

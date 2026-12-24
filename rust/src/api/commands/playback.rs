@@ -68,6 +68,26 @@ pub fn reorder_queue_item(from_index: u32, to_index: u32) -> Result<(), ApiError
     runtime().reorder_queue_item(from_index, to_index)
 }
 
+pub fn shuffle_queue() -> Result<u64, ApiError> {
+    runtime().shuffle_queue()
+}
+
+pub fn set_shuffle_lock(enabled: bool) -> Result<(), ApiError> {
+    runtime().set_shuffle_lock(enabled)
+}
+
+pub fn get_shuffle_lock() -> Result<bool, ApiError> {
+    Ok(runtime().get_shuffle_lock())
+}
+
+pub fn append_to_queue(track_id: i64) -> Result<u64, ApiError> {
+    runtime().append_to_queue(track_id)
+}
+
+pub fn insert_play_next(track_id: i64) -> Result<u64, ApiError> {
+    runtime().insert_play_next(track_id)
+}
+
 pub fn set_sleep_timer(duration_sec: u32, stop_after_current: bool) -> Result<(), ApiError> {
     runtime().set_sleep_timer(duration_sec, stop_after_current)
 }

@@ -1,9 +1,10 @@
-//! 4-mode playback queue navigator with genuine Fisher-Yates shuffle (doc/04 §6.1).
+//! 4-mode playback queue navigator with memoryless non-repeating shuffle (doc/10 D15).
 //!
 //! In `PlayMode::Shuffle`:
-//! - Anchors the currently playing queue index at position `0` of the shuffle order.
-//! - Generates a deterministic permutation of the remaining indices so one full cycle
-//!   never repeats a track AND pressing `prev` returns to the exact track just heard!
+//! - Maintains NO shuffle history or permutation list.
+//! - Pre-rolls only a single `pending_random_next` / `pending_random_prev` target
+//!   (each guaranteed `!= current_index` when `len > 1`) so Gapless preload and
+//!   Mini-Bar swipe previews remain accurate without storing any playback memory.
 
 use crate::{PlayMode, ToastCode};
 
@@ -21,16 +22,16 @@ pub enum NavigationOutcome {
     Empty,
 }
 
-/// Queue order controller managing normal order + Fisher-Yates shuffle permutation.
+/// Queue order controller managing normal order + memoryless random shuffle.
 #[derive(Debug, Clone)]
 pub struct QueueNavigator {
     len: usize,
     current_index: Option<usize>,
     mode: PlayMode,
-    /// Permutation of `0..len` used when `mode == PlayMode::Shuffle`.
-    shuffle_order: Vec<usize>,
-    /// Position inside `shuffle_order` corresponding to `current_index`.
-    shuffle_pos: usize,
+    /// Single pre-rolled next target used in `PlayMode::Shuffle` (no history list).
+    pending_random_next: Option<usize>,
+    /// Single pre-rolled previous target used in `PlayMode::Shuffle` (no history list).
+    pending_random_prev: Option<usize>,
     rng_state: u64,
 }
 
@@ -40,8 +41,8 @@ impl QueueNavigator {
             len: 0,
             current_index: None,
             mode: PlayMode::ListLoop,
-            shuffle_order: Vec::new(),
-            shuffle_pos: 0,
+            pending_random_next: None,
+            pending_random_prev: None,
             rng_state: if seed == 0 {
                 0x9E37_79B9_7F4A_7C15
             } else {
@@ -73,22 +74,12 @@ impl QueueNavigator {
         } else {
             Some(start_index.unwrap_or(0).min(len - 1))
         };
-        if self.mode == PlayMode::Shuffle {
-            self.rebuild_shuffle_anchoring_current();
-        } else {
-            self.shuffle_order.clear();
-            self.shuffle_pos = 0;
-        }
+        self.refresh_random_targets();
     }
 
     pub fn set_mode(&mut self, mode: PlayMode) {
         self.mode = mode;
-        if mode == PlayMode::Shuffle {
-            self.rebuild_shuffle_anchoring_current();
-        } else {
-            self.shuffle_order.clear();
-            self.shuffle_pos = 0;
-        }
+        self.refresh_random_targets();
     }
 
     pub fn select_index(&mut self, index: usize) -> Option<usize> {
@@ -96,14 +87,18 @@ impl QueueNavigator {
             return None;
         }
         self.current_index = Some(index);
-        if self.mode == PlayMode::Shuffle {
-            if let Some(pos) = self.shuffle_order.iter().position(|&i| i == index) {
-                self.shuffle_pos = pos;
-            } else {
-                self.rebuild_shuffle_anchoring_current();
+        self.refresh_random_targets();
+        Some(index)
+    }
+
+    pub fn on_item_inserted(&mut self, insert_idx: usize) {
+        self.len += 1;
+        if let Some(cur) = self.current_index {
+            if insert_idx <= cur {
+                self.current_index = Some(cur + 1);
             }
         }
-        Some(index)
+        self.refresh_random_targets();
     }
 
     pub fn on_item_removed(&mut self, removed_idx: usize) {
@@ -118,9 +113,7 @@ impl QueueNavigator {
             Some(cur) if removed_idx == cur => Some(cur.min(self.len - 1)),
             Some(cur) => Some(cur),
         };
-        if self.mode == PlayMode::Shuffle {
-            self.rebuild_shuffle_anchoring_current();
-        }
+        self.refresh_random_targets();
     }
 
     pub fn on_item_reordered(&mut self, from: usize, to: usize) {
@@ -138,8 +131,19 @@ impl QueueNavigator {
                 cur
             }
         });
-        if self.mode == PlayMode::Shuffle {
-            self.rebuild_shuffle_anchoring_current();
+        self.refresh_random_targets();
+    }
+
+    /// Fisher-Yates shuffles `items` in-place while anchoring `anchor_index` at position `0`.
+    pub fn shuffle_slice_anchoring_first<T>(&mut self, items: &mut [T], anchor_index: usize) {
+        if items.len() <= 1 {
+            return;
+        }
+        let anchor = anchor_index.min(items.len() - 1);
+        items.swap(0, anchor);
+        for i in (2..items.len()).rev() {
+            let j = 1 + (self.next_rand() as usize % i);
+            items.swap(i, j);
         }
     }
 
@@ -153,13 +157,10 @@ impl QueueNavigator {
             PlayMode::SingleLoop => Some(cur),
             PlayMode::Sequential => (cur + 1 < self.len).then_some(cur + 1),
             PlayMode::ListLoop => Some((cur + 1) % self.len),
-            PlayMode::Shuffle => {
-                if self.shuffle_order.is_empty() {
-                    return Some((cur + 1) % self.len);
-                }
-                let next_pos = (self.shuffle_pos + 1) % self.shuffle_order.len();
-                self.shuffle_order.get(next_pos).copied()
-            }
+            PlayMode::Shuffle => self
+                .pending_random_next
+                .filter(|&i| i < self.len)
+                .or(Some((cur + 1) % self.len)),
         }
     }
 
@@ -170,12 +171,10 @@ impl QueueNavigator {
             return None;
         }
         match self.mode {
-            PlayMode::Shuffle => {
-                if self.shuffle_order.len() == self.len && self.shuffle_pos + 1 < self.len {
-                    return self.shuffle_order.get(self.shuffle_pos + 1).copied();
-                }
-                Some((cur + 1) % self.len)
-            }
+            PlayMode::Shuffle => self
+                .pending_random_next
+                .filter(|&i| i < self.len)
+                .or(Some((cur + 1) % self.len)),
             PlayMode::SingleLoop | PlayMode::ListLoop | PlayMode::Sequential => {
                 Some((cur + 1) % self.len)
             }
@@ -189,17 +188,10 @@ impl QueueNavigator {
             return None;
         }
         match self.mode {
-            PlayMode::Shuffle => {
-                if self.shuffle_order.len() == self.len {
-                    let prev_pos = if self.shuffle_pos > 0 {
-                        self.shuffle_pos - 1
-                    } else {
-                        self.len - 1
-                    };
-                    return self.shuffle_order.get(prev_pos).copied();
-                }
-                Some(if cur > 0 { cur - 1 } else { self.len - 1 })
-            }
+            PlayMode::Shuffle => self
+                .pending_random_prev
+                .filter(|&i| i < self.len)
+                .or(Some(if cur > 0 { cur - 1 } else { self.len - 1 })),
             PlayMode::SingleLoop | PlayMode::ListLoop | PlayMode::Sequential => {
                 Some(if cur > 0 { cur - 1 } else { self.len - 1 })
             }
@@ -213,6 +205,7 @@ impl QueueNavigator {
         }
         let Some(cur) = self.current_index else {
             self.current_index = Some(0);
+            self.refresh_random_targets();
             return NavigationOutcome::Select {
                 queue_index: 0,
                 toast: None,
@@ -261,40 +254,36 @@ impl QueueNavigator {
                 }
             }
             PlayMode::Shuffle => {
-                if self.shuffle_order.len() != self.len {
-                    self.rebuild_shuffle_anchoring_current();
-                }
-                if self.shuffle_pos + 1 < self.shuffle_order.len() {
-                    self.shuffle_pos += 1;
-                    let idx = self.shuffle_order[self.shuffle_pos];
-                    self.current_index = Some(idx);
-                    NavigationOutcome::Select {
-                        queue_index: idx,
+                if self.len == 1 {
+                    self.current_index = Some(0);
+                    self.refresh_random_targets();
+                    return NavigationOutcome::Select {
+                        queue_index: 0,
                         toast: None,
-                    }
-                } else {
-                    // Start a fresh shuffle cycle avoiding immediate repeat when len > 1
-                    let last_idx = self.shuffle_order[self.shuffle_pos];
-                    self.rebuild_shuffle_avoiding_first(last_idx);
-                    self.shuffle_pos = 0;
-                    let idx = self.shuffle_order[0];
-                    self.current_index = Some(idx);
-                    NavigationOutcome::Select {
-                        queue_index: idx,
-                        toast: Some(ToastCode::WrappedToStart),
-                    }
+                    };
+                }
+                let idx = self
+                    .pending_random_next
+                    .filter(|&i| i < self.len && i != cur)
+                    .unwrap_or_else(|| self.roll_random_other(cur));
+                self.current_index = Some(idx);
+                self.refresh_random_targets();
+                NavigationOutcome::Select {
+                    queue_index: idx,
+                    toast: None,
                 }
             }
         }
     }
 
-    /// Rewinds to previous track (supports returning to the exact prior song in Shuffle mode!).
+    /// Rewinds to previous track (in `PlayMode::Shuffle`, memorylessly picks a random other track).
     pub fn prev(&mut self) -> NavigationOutcome {
         if self.len == 0 {
             return NavigationOutcome::Empty;
         }
         let Some(cur) = self.current_index else {
             self.current_index = Some(0);
+            self.refresh_random_targets();
             return NavigationOutcome::Select {
                 queue_index: 0,
                 toast: None,
@@ -303,25 +292,23 @@ impl QueueNavigator {
 
         match self.mode {
             PlayMode::Shuffle => {
-                if self.shuffle_order.len() != self.len {
-                    self.rebuild_shuffle_anchoring_current();
-                }
-                if self.shuffle_pos > 0 {
-                    self.shuffle_pos -= 1;
-                    let idx = self.shuffle_order[self.shuffle_pos];
-                    self.current_index = Some(idx);
-                    NavigationOutcome::Select {
-                        queue_index: idx,
+                if self.len == 1 {
+                    self.current_index = Some(0);
+                    self.refresh_random_targets();
+                    return NavigationOutcome::Select {
+                        queue_index: 0,
                         toast: None,
-                    }
-                } else {
-                    self.shuffle_pos = self.shuffle_order.len() - 1;
-                    let idx = self.shuffle_order[self.shuffle_pos];
-                    self.current_index = Some(idx);
-                    NavigationOutcome::Select {
-                        queue_index: idx,
-                        toast: Some(ToastCode::WrappedToEnd),
-                    }
+                    };
+                }
+                let idx = self
+                    .pending_random_prev
+                    .filter(|&i| i < self.len && i != cur)
+                    .unwrap_or_else(|| self.roll_random_other(cur));
+                self.current_index = Some(idx);
+                self.refresh_random_targets();
+                NavigationOutcome::Select {
+                    queue_index: idx,
+                    toast: None,
                 }
             }
             PlayMode::SingleLoop | PlayMode::ListLoop | PlayMode::Sequential => {
@@ -353,30 +340,33 @@ impl QueueNavigator {
         x.wrapping_mul(0x2545_F491_4F6C_DD1D)
     }
 
-    fn rebuild_shuffle_anchoring_current(&mut self) {
-        self.shuffle_order = (0..self.len).collect();
-        self.shuffle_pos = 0;
+    fn roll_random_other(&mut self, avoid: usize) -> usize {
         if self.len <= 1 {
-            return;
+            return 0;
         }
-        let anchor = self.current_index.unwrap_or(0).min(self.len - 1);
-        self.shuffle_order.swap(0, anchor);
-        // Fisher-Yates shuffle over indices `1..self.len` keeping anchor fixed at position 0
-        for i in (2..self.len).rev() {
-            let j = 1 + (self.next_rand() as usize % i);
-            self.shuffle_order.swap(i, j);
+        let r = (self.next_rand() as usize) % (self.len - 1);
+        if r >= avoid {
+            r + 1
+        } else {
+            r
         }
     }
 
-    fn rebuild_shuffle_avoiding_first(&mut self, avoid: usize) {
-        self.shuffle_order = (0..self.len).collect();
-        for i in (1..self.len).rev() {
-            let j = self.next_rand() as usize % (i + 1);
-            self.shuffle_order.swap(i, j);
+    fn refresh_random_targets(&mut self) {
+        if self.mode == PlayMode::Shuffle {
+            if let Some(cur) = self.current_index {
+                if self.len <= 1 {
+                    self.pending_random_next = Some(0);
+                    self.pending_random_prev = Some(0);
+                } else {
+                    self.pending_random_next = Some(self.roll_random_other(cur));
+                    self.pending_random_prev = Some(self.roll_random_other(cur));
+                }
+                return;
+            }
         }
-        if self.len > 1 && self.shuffle_order[0] == avoid {
-            self.shuffle_order.swap(0, 1);
-        }
+        self.pending_random_next = None;
+        self.pending_random_prev = None;
     }
 }
 
@@ -387,35 +377,86 @@ mod tests {
     use super::*;
 
     #[test]
-    fn shuffle_anchors_current_track_never_repeats_and_prev_retraces_history() {
+    fn memoryless_shuffle_avoids_immediate_repeat_and_matches_peeks() {
         let mut nav = QueueNavigator::new(42);
         nav.set_queue(10, Some(3));
         nav.set_mode(PlayMode::Shuffle);
 
-        let mut visited = vec![3usize];
-        for _ in 0..9 {
+        let mut forward_history = vec![3usize];
+        let mut cur = 3usize;
+        for _ in 0..50 {
+            let expected_next = nav.peek_auto_next().expect("peek_auto_next");
+            assert_eq!(nav.peek_manual_next(), Some(expected_next));
+            assert_ne!(expected_next, cur, "shuffle must never immediately repeat");
             match nav.next(true) {
                 NavigationOutcome::Select { queue_index, toast } => {
                     assert_eq!(toast, None);
-                    visited.push(queue_index);
+                    assert_eq!(queue_index, expected_next);
+                    assert_ne!(queue_index, cur);
+                    cur = queue_index;
+                    forward_history.push(queue_index);
                 }
                 other => panic!("unexpected outcome: {other:?}"),
             }
         }
-        // Full 10-track cycle covers every track exactly once with zero duplicates
-        let unique: HashSet<usize> = visited.iter().copied().collect();
-        assert_eq!(unique.len(), 10);
 
-        // Pressing prev retraces exact shuffle history backwards!
-        for &expected in visited.iter().rev().skip(1) {
-            assert_eq!(
-                nav.prev(),
-                NavigationOutcome::Select {
-                    queue_index: expected,
-                    toast: None
-                }
+        let mut prev_sequence = Vec::new();
+        for _ in 0..50 {
+            let expected_prev = nav.peek_prev().expect("peek_prev");
+            assert_ne!(
+                expected_prev, cur,
+                "shuffle prev must never immediately repeat"
             );
+            match nav.prev() {
+                NavigationOutcome::Select { queue_index, toast } => {
+                    assert_eq!(toast, None);
+                    assert_eq!(queue_index, expected_prev);
+                    assert_ne!(queue_index, cur);
+                    cur = queue_index;
+                    prev_sequence.push(queue_index);
+                }
+                other => panic!("unexpected outcome: {other:?}"),
+            }
         }
+
+        let reversed_forward: Vec<usize> = forward_history.iter().rev().skip(1).copied().collect();
+        assert_ne!(
+            prev_sequence, reversed_forward,
+            "memoryless shuffle prev must not deterministically retrace next history"
+        );
+    }
+
+    #[test]
+    fn on_item_inserted_shifts_current_index_only_when_at_or_before_current() {
+        let mut nav = QueueNavigator::new(9);
+        nav.set_queue(5, Some(2));
+
+        // Insert after current (index 3 > 2): current stays 2
+        nav.on_item_inserted(3);
+        assert_eq!(nav.len(), 6);
+        assert_eq!(nav.current_index(), Some(2));
+
+        // Insert at current (index 2 <= 2): current shifts to 3
+        nav.on_item_inserted(2);
+        assert_eq!(nav.len(), 7);
+        assert_eq!(nav.current_index(), Some(3));
+
+        // Insert before current (index 0 <= 3): current shifts to 4
+        nav.on_item_inserted(0);
+        assert_eq!(nav.len(), 8);
+        assert_eq!(nav.current_index(), Some(4));
+    }
+
+    #[test]
+    fn shuffle_slice_anchoring_first_keeps_anchor_and_preserves_elements() {
+        let mut nav = QueueNavigator::new(12345);
+        let mut items: Vec<i64> = (10..22).collect();
+        let expected_set: HashSet<i64> = items.iter().copied().collect();
+
+        nav.shuffle_slice_anchoring_first(&mut items, 5);
+        assert_eq!(items[0], 15);
+        let actual_set: HashSet<i64> = items.iter().copied().collect();
+        assert_eq!(actual_set, expected_set);
     }
 
     #[test]

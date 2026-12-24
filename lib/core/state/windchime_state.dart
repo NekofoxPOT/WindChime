@@ -406,6 +406,7 @@ class UiPrefsState {
     this.onboardingDone = true,
     this.language = WindChimeLanguage.zh,
     this.sleepStopAfterCurrent = false,
+    this.queueShuffleLocked = false,
     this.supportsAAudio = true,
     this.androidSdkInt = 34,
     this.hasAmplitudeControl = false,
@@ -442,6 +443,7 @@ class UiPrefsState {
   final bool onboardingDone;
   final WindChimeLanguage language;
   final bool sleepStopAfterCurrent;
+  final bool queueShuffleLocked;
   final bool supportsAAudio;
   final int androidSdkInt;
   final bool hasAmplitudeControl;
@@ -464,6 +466,7 @@ class UiPrefsState {
     bool? onboardingDone,
     WindChimeLanguage? language,
     bool? sleepStopAfterCurrent,
+    bool? queueShuffleLocked,
     bool? supportsAAudio,
     int? androidSdkInt,
     bool? hasAmplitudeControl,
@@ -486,6 +489,7 @@ class UiPrefsState {
       language: language ?? this.language,
       sleepStopAfterCurrent:
           sleepStopAfterCurrent ?? this.sleepStopAfterCurrent,
+      queueShuffleLocked: queueShuffleLocked ?? this.queueShuffleLocked,
       supportsAAudio: supportsAAudio ?? this.supportsAAudio,
       androidSdkInt: androidSdkInt ?? this.androidSdkInt,
       hasAmplitudeControl: hasAmplitudeControl ?? this.hasAmplitudeControl,
@@ -665,11 +669,17 @@ class PlaybackPositionNotifier extends Notifier<PlaybackPositionState> {
   }) {
     if (generationId < state.generationId) return;
     // Preserve cold-start restored position when `PositionEvent` and `NowPlayingEvent`
-    // arrive with the exact same generation_id; reset to 0 on actual track switch or clear!
+    // arrive with the exact same generation_id, and preserve current playback position
+    // when queue metadata refreshes (e.g. `shuffle_queue`) emit a higher generation_id
+    // for the exact same playing track!
+    final bool sameTrack =
+        _lastTrackId != null && trackId != null && trackId == _lastTrackId;
     final bool trackSwitched =
         _lastTrackId != null && trackId != null && trackId != _lastTrackId;
     final bool resetPos =
-        clearTrack || trackSwitched || generationId > state.generationId;
+        clearTrack ||
+        trackSwitched ||
+        (!sameTrack && generationId > state.generationId);
     _lastTrackId = clearTrack ? null : trackId;
     state = state.copyWith(
       generationId: generationId,
@@ -1122,6 +1132,7 @@ class UiPrefsNotifier extends Notifier<UiPrefsState> {
     bool onboardingDone = false;
     WindChimeLanguage language = state.language;
     bool sleepStopAfterCurrent = state.sleepStopAfterCurrent;
+    bool queueShuffleLocked = state.queueShuffleLocked;
     String? settingsAvatarPath = state.settingsAvatarPath;
 
     for (final entry in entries) {
@@ -1187,6 +1198,9 @@ class UiPrefsNotifier extends Notifier<UiPrefsState> {
         case 'sleep.stop_after_current':
           sleepStopAfterCurrent = entry.value == 'true' || entry.value == '1';
           break;
+        case 'queue.shuffle_lock':
+          queueShuffleLocked = entry.value == 'true' || entry.value == '1';
+          break;
         case 'ui.settings_avatar_path':
           final trimmed = entry.value.trim();
           settingsAvatarPath = trimmed.isEmpty ? null : trimmed;
@@ -1217,6 +1231,7 @@ class UiPrefsNotifier extends Notifier<UiPrefsState> {
       onboardingDone: onboardingDone,
       language: language,
       sleepStopAfterCurrent: sleepStopAfterCurrent,
+      queueShuffleLocked: queueShuffleLocked,
       settingsAvatarPath: settingsAvatarPath,
       clearSettingsAvatarPath: settingsAvatarPath == null,
     );
@@ -1235,6 +1250,16 @@ class UiPrefsNotifier extends Notifier<UiPrefsState> {
       'sleep.stop_after_current',
       enabled ? 'true' : 'false',
     );
+  }
+
+  Future<void> setQueueShuffleLock(bool enabled) async {
+    if (state.queueShuffleLocked == enabled) return;
+    state = state.copyWith(queueShuffleLocked: enabled);
+    try {
+      await rust_pb.setShuffleLock(enabled: enabled);
+    } catch (_) {
+      // Safe fallback in widget tests without live Rust runtime
+    }
   }
 
   Future<void> setLanguage(WindChimeLanguage language) async {

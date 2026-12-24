@@ -124,6 +124,16 @@ class WindChimeL10n {
   // Queue Page
   String get playlistHeaderTitle => isEn ? 'Playlist' : '播放列表';
   String get locatePlayingTrack => isEn ? 'Locate current track' : '定位当前播放歌曲';
+  String get shuffleQueueSemantic => isEn ? 'Shuffle queue' : '一键打乱播放列表';
+  String get shuffleLockedSemantic =>
+      isEn ? 'Auto-shuffle locked' : '已锁定载入自动打乱';
+  String get queueShuffledToast => isEn ? 'Queue shuffled' : '已打乱当前播放列表';
+  String get queueShuffleInsufficientToast =>
+      isEn ? 'Not enough tracks to shuffle' : '歌曲数量不足，无法打乱';
+  String get shuffleLockEnabledToast =>
+      isEn ? 'Auto-shuffle locked for new playlists' : '已锁定：载入新列表时自动打乱';
+  String get shuffleLockDisabledToast =>
+      isEn ? 'Auto-shuffle unlocked' : '已解除自动打乱锁定';
   String get emptyQueuePrompt =>
       isEn ? 'Queue is empty — pick a song in Library ~' : '队列里还没有歌曲，去曲库挑一首吧 ~';
   String get loadingQueueItem => isEn ? 'Loading...' : '加载中...';

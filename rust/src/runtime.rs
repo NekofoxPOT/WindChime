@@ -55,10 +55,12 @@ struct DbHandle {
 /// stream arbitrary slices on-demand via `query_queue_page` with zero truncation!
 const INLINE_QUEUE_SNAPSHOT_LIMIT: usize = 500;
 pub(crate) const SETTING_KEY_SLEEP_STOP_AFTER_CURRENT: &str = "sleep.stop_after_current";
+pub(crate) const SETTING_KEY_QUEUE_SHUFFLE_LOCK: &str = "queue.shuffle_lock";
 
 struct QueueState {
     track_ids: Vec<i64>,
     navigator: QueueNavigator,
+    play_next_insert_offset: usize,
 }
 
 pub(crate) struct EngineRuntime {
@@ -76,6 +78,7 @@ pub(crate) struct EngineRuntime {
     sleep_timer: Mutex<SleepTimerEvent>,
     sleep_stop_after_current_pref: AtomicBool,
     sleep_waiting_track_end: AtomicBool,
+    shuffle_lock: AtomicBool,
     pending_resume_position_ms: AtomicU64,
     queue_dirty: AtomicBool,
     state_dirty: AtomicBool,
@@ -123,6 +126,7 @@ impl EngineRuntime {
             queue: Mutex::new(QueueState {
                 track_ids: Vec::new(),
                 navigator: QueueNavigator::new(seed),
+                play_next_insert_offset: 0,
             }),
             sleep_timer: Mutex::new(SleepTimerEvent {
                 active: false,
@@ -131,6 +135,7 @@ impl EngineRuntime {
             }),
             sleep_stop_after_current_pref: AtomicBool::new(false),
             sleep_waiting_track_end: AtomicBool::new(false),
+            shuffle_lock: AtomicBool::new(false),
             pending_resume_position_ms: AtomicU64::new(0),
             queue_dirty: AtomicBool::new(false),
             state_dirty: AtomicBool::new(false),
@@ -250,6 +255,7 @@ impl EngineRuntime {
                 .queue
                 .lock()
                 .map_err(|_| ApiError::internal("queue mutex poisoned"))?;
+            q.play_next_insert_offset = 0;
             match q.navigator.next(false) {
                 NavigationOutcome::Select { queue_index, toast } => (Some(queue_index), toast),
                 NavigationOutcome::StopPlayback { toast } => (None, toast),
@@ -331,6 +337,13 @@ impl EngineRuntime {
         if let Ok(mut timer) = self.sleep_timer.lock() {
             timer.stop_after_current = saved_stop_after_current;
         }
+
+        let saved_shuffle_lock = library::get_kv(&conn, SETTING_KEY_QUEUE_SHUFFLE_LOCK)
+            .map_err(|e| ApiError::storage(e.to_string()))?
+            .as_deref()
+            .is_some_and(|v| v == "true" || v == "1");
+        self.shuffle_lock
+            .store(saved_shuffle_lock, Ordering::Release);
 
         let mut guard = self
             .db
@@ -448,6 +461,7 @@ impl EngineRuntime {
         if saved_ids.is_empty() {
             if let Ok(mut q) = self.queue.lock() {
                 q.track_ids.clear();
+                q.play_next_insert_offset = 0;
                 q.navigator.set_mode(domain_mode);
                 q.navigator.set_queue(0, None);
             }
@@ -486,6 +500,7 @@ impl EngineRuntime {
             .min(saved_ids.len() - 1);
 
         if let Ok(mut q) = self.queue.lock() {
+            q.play_next_insert_offset = 0;
             q.navigator.set_mode(domain_mode);
             q.navigator.set_queue(saved_ids.len(), Some(restored_idx));
             q.track_ids = saved_ids;
@@ -519,6 +534,7 @@ impl EngineRuntime {
         }
         self.sleep_stop_after_current_pref
             .store(false, Ordering::Release);
+        self.shuffle_lock.store(false, Ordering::Release);
         let _ = self.cancel_sleep_timer();
         if let Ok(mut b) = self.breaker.lock() {
             b.record_success();
@@ -541,6 +557,7 @@ impl EngineRuntime {
         let gen_id = self.bump_generation();
         if let Ok(mut q) = self.queue.lock() {
             q.track_ids.clear();
+            q.play_next_insert_offset = 0;
             q.navigator.set_mode(PlayMode::ListLoop);
             q.navigator.set_queue(0, None);
         }
@@ -1013,6 +1030,9 @@ impl EngineRuntime {
 
     pub(crate) fn stop(&'static self) -> Result<(), ApiError> {
         self.cancel_waiting_sleep_timer_on_track_switch();
+        if let Ok(mut q) = self.queue.lock() {
+            q.play_next_insert_offset = 0;
+        }
         if let Some(engine) = self.audio_engine.get() {
             engine.stop();
         }
@@ -1136,9 +1156,173 @@ impl EngineRuntime {
         Ok(gen_id)
     }
 
+    pub(crate) fn get_shuffle_lock(&self) -> bool {
+        self.shuffle_lock.load(Ordering::Acquire)
+    }
+
+    pub(crate) fn set_shuffle_lock_memory_only(&self, enabled: bool) {
+        self.shuffle_lock.store(enabled, Ordering::Release);
+    }
+
+    pub(crate) fn set_shuffle_lock(&self, enabled: bool) -> Result<(), ApiError> {
+        self.shuffle_lock.store(enabled, Ordering::Release);
+        let encoded = if enabled { "true" } else { "false" };
+        let _ = self.with_db(|conn| {
+            library::set_kv(conn, SETTING_KEY_QUEUE_SHUFFLE_LOCK, encoded, now_unix_ms())
+                .map_err(|e| ApiError::storage(e.to_string()))
+        });
+        self.emit_library_updated(vec![LibraryScopeDto::Settings]);
+        Ok(())
+    }
+
+    pub(crate) fn shuffle_queue(&'static self) -> Result<u64, ApiError> {
+        let len = self
+            .queue
+            .lock()
+            .map_err(|_| ApiError::internal("queue mutex poisoned"))?
+            .track_ids
+            .len();
+        if len == 0 {
+            return Ok(self.current_generation());
+        }
+
+        let gen_id = self.bump_generation();
+        {
+            let mut q = self
+                .queue
+                .lock()
+                .map_err(|_| ApiError::internal("queue mutex poisoned"))?;
+            q.play_next_insert_offset = 0;
+            let len = q.track_ids.len();
+            if len > 1 {
+                let anchor = q.navigator.current_index().unwrap_or(0).min(len - 1);
+                let before = (anchor == 0 && len >= 3).then(|| q.track_ids.clone());
+                let QueueState {
+                    track_ids,
+                    navigator,
+                    ..
+                } = &mut *q;
+                navigator.shuffle_slice_anchoring_first(track_ids, anchor);
+                if before.as_deref() == Some(track_ids.as_slice()) && len >= 3 {
+                    track_ids.swap(1, 2);
+                }
+                navigator.set_queue(len, Some(0));
+            } else {
+                q.navigator.set_queue(1, Some(0));
+            }
+        }
+
+        self.queue_dirty.store(true, Ordering::Release);
+        let snapshot_event = self.build_queue_snapshot_event(gen_id)?;
+        self.emit_queue(snapshot_event);
+
+        // Refresh neighbor previews & queue_index WITHOUT interrupting active audio playback!
+        let (prev_track, next_track) = self.resolve_neighbor_previews();
+        let updated_np = if let Ok(mut np) = self.now_playing.lock() {
+            np.generation_id = gen_id;
+            if np.track.is_some() {
+                np.queue_index = Some(0);
+            }
+            np.prev_track = prev_track;
+            np.next_track = next_track;
+            Some(np.clone())
+        } else {
+            None
+        };
+        if let Some(ev) = updated_np {
+            self.emit_now_playing(ev);
+        }
+
+        self.schedule_gapless_preload();
+        if len <= 5_000 {
+            self.persist_playback_snapshot(true);
+        } else {
+            self.persist_playback_snapshot(false);
+        }
+        Ok(gen_id)
+    }
+
+    pub(crate) fn append_to_queue(&'static self, track_id: i64) -> Result<u64, ApiError> {
+        let gen_id = self.bump_generation();
+        let (was_empty, queue_len) = {
+            let mut q = self
+                .queue
+                .lock()
+                .map_err(|_| ApiError::internal("queue mutex poisoned"))?;
+            if q.track_ids.is_empty() {
+                q.track_ids.push(track_id);
+                q.navigator.set_queue(1, Some(0));
+                q.play_next_insert_offset = 0;
+                (true, 1usize)
+            } else {
+                let insert_idx = q.track_ids.len();
+                q.track_ids.push(track_id);
+                q.navigator.on_item_inserted(insert_idx);
+                (false, q.track_ids.len())
+            }
+        };
+
+        self.queue_dirty.store(true, Ordering::Release);
+        let snapshot_event = self.build_queue_snapshot_event(gen_id)?;
+        self.emit_queue(snapshot_event);
+
+        if was_empty {
+            self.publish_now_playing_for_index(0, gen_id, 0)?;
+        } else {
+            self.refresh_neighbor_previews();
+            self.schedule_gapless_preload();
+        }
+        if queue_len <= 5_000 {
+            self.persist_playback_snapshot(true);
+        } else {
+            self.persist_playback_snapshot(false);
+        }
+        Ok(gen_id)
+    }
+
+    pub(crate) fn insert_play_next(&'static self, track_id: i64) -> Result<u64, ApiError> {
+        let gen_id = self.bump_generation();
+        let (was_empty, queue_len) = {
+            let mut q = self
+                .queue
+                .lock()
+                .map_err(|_| ApiError::internal("queue mutex poisoned"))?;
+            if q.track_ids.is_empty() {
+                q.track_ids.push(track_id);
+                q.navigator.set_queue(1, Some(0));
+                q.play_next_insert_offset = 0;
+                (true, 1usize)
+            } else {
+                let cur = q.navigator.current_index().unwrap_or(0);
+                let insert_idx = (cur + 1 + q.play_next_insert_offset).min(q.track_ids.len());
+                q.track_ids.insert(insert_idx, track_id);
+                q.navigator.on_item_inserted(insert_idx);
+                q.play_next_insert_offset += 1;
+                (false, q.track_ids.len())
+            }
+        };
+
+        self.queue_dirty.store(true, Ordering::Release);
+        let snapshot_event = self.build_queue_snapshot_event(gen_id)?;
+        self.emit_queue(snapshot_event);
+
+        if was_empty {
+            self.publish_now_playing_for_index(0, gen_id, 0)?;
+        } else {
+            self.refresh_neighbor_previews();
+            self.schedule_gapless_preload();
+        }
+        if queue_len <= 5_000 {
+            self.persist_playback_snapshot(true);
+        } else {
+            self.persist_playback_snapshot(false);
+        }
+        Ok(gen_id)
+    }
+
     pub(crate) fn set_queue_and_play(
         &'static self,
-        track_ids: Vec<i64>,
+        mut track_ids: Vec<i64>,
         start_index: u32,
     ) -> Result<u64, ApiError> {
         if !track_ids.is_empty() && start_index as usize >= track_ids.len() {
@@ -1150,7 +1334,7 @@ impl EngineRuntime {
 
         self.cancel_waiting_sleep_timer_on_track_switch();
         let gen_id = self.bump_generation();
-        let selected_idx = if track_ids.is_empty() {
+        let mut selected_idx = if track_ids.is_empty() {
             None
         } else {
             Some(start_index as usize)
@@ -1162,6 +1346,12 @@ impl EngineRuntime {
                 .queue
                 .lock()
                 .map_err(|_| ApiError::internal("queue mutex poisoned"))?;
+            q.play_next_insert_offset = 0;
+            if !track_ids.is_empty() && self.shuffle_lock.load(Ordering::Acquire) {
+                q.navigator
+                    .shuffle_slice_anchoring_first(&mut track_ids, start_index as usize);
+                selected_idx = Some(0);
+            }
             q.navigator.set_queue(track_ids.len(), selected_idx);
             q.track_ids = track_ids;
         }
@@ -1253,6 +1443,7 @@ impl EngineRuntime {
                     ),
                 ));
             }
+            q.play_next_insert_offset = 0;
         }
         self.load_queue_index_into_engine(index as usize, gen_id)?;
         Ok(gen_id)
@@ -1268,7 +1459,14 @@ impl EngineRuntime {
                 .queue
                 .lock()
                 .map_err(|_| ApiError::internal("queue mutex poisoned"))?;
-            q.navigator.next(manual)
+            let out = q.navigator.next(manual);
+            if matches!(
+                out,
+                NavigationOutcome::Select { .. } | NavigationOutcome::StopPlayback { .. }
+            ) {
+                q.play_next_insert_offset = 0;
+            }
+            out
         };
 
         match outcome {
@@ -1297,7 +1495,11 @@ impl EngineRuntime {
                 .queue
                 .lock()
                 .map_err(|_| ApiError::internal("queue mutex poisoned"))?;
-            q.navigator.prev()
+            let out = q.navigator.prev();
+            if matches!(out, NavigationOutcome::Select { .. }) {
+                q.play_next_insert_offset = 0;
+            }
+            out
         };
 
         if let NavigationOutcome::Select { queue_index, toast } = outcome {
@@ -1529,7 +1731,16 @@ impl EngineRuntime {
                     "queue index {index} out of range"
                 )));
             }
-            let was_current = q.navigator.current_index() == Some(index as usize);
+            let old_cur = q.navigator.current_index();
+            let was_current = old_cur == Some(index as usize);
+            if was_current {
+                q.play_next_insert_offset = 0;
+            } else if let Some(cur) = old_cur {
+                let removed = index as usize;
+                if removed > cur && removed <= cur + q.play_next_insert_offset {
+                    q.play_next_insert_offset = q.play_next_insert_offset.saturating_sub(1);
+                }
+            }
             q.track_ids.remove(index as usize);
             q.navigator.on_item_removed(index as usize);
             let next_idx = q.navigator.current_index();
@@ -2435,7 +2646,79 @@ mod tests {
         assert_eq!(runtime().current_generation(), higher);
         assert_eq!(runtime().position.lock().unwrap().generation_id, higher);
 
+        // W33: Verify shuffle_queue anchors current track at 0, preserves multiset & keeps Playing
+        let sample_ids: Vec<i64> = (1..=12).collect();
+        playback::set_queue_and_play(sample_ids.clone(), 4).expect("set 12-track queue");
+        assert_eq!(
+            runtime().playback.lock().unwrap().status,
+            PlaybackStatusDto::Playing
+        );
+        playback::shuffle_queue().expect("shuffle_queue");
+        {
+            let q = runtime().queue.lock().unwrap();
+            assert_eq!(q.navigator.current_index(), Some(0));
+            assert_eq!(q.track_ids[0], 5);
+            let mut sorted = q.track_ids.clone();
+            sorted.sort();
+            assert_eq!(sorted, sample_ids);
+        }
+        assert_eq!(
+            runtime().playback.lock().unwrap().status,
+            PlaybackStatusDto::Playing
+        );
+
+        // W33: Verify shuffle_lock persistence across cold restart & auto-shuffle on load
+        playback::set_shuffle_lock(true).expect("enable shuffle_lock");
+        assert!(playback::get_shuffle_lock().expect("get shuffle_lock"));
+        app::init_engine(
+            db_path.to_string_lossy().into_owned(),
+            cache_dir.to_string_lossy().into_owned(),
+        )
+        .expect("re-init engine should restore shuffle_lock");
+        assert!(playback::get_shuffle_lock().expect("shuffle_lock persisted"));
+        playback::set_queue_and_play(sample_ids.clone(), 5).expect("load with shuffle_lock");
+        {
+            let q = runtime().queue.lock().unwrap();
+            assert_eq!(q.navigator.current_index(), Some(0));
+            assert_eq!(q.track_ids[0], 6);
+            let mut sorted = q.track_ids.clone();
+            sorted.sort();
+            assert_eq!(sorted, sample_ids);
+        }
+        playback::set_shuffle_lock(false).expect("disable shuffle_lock");
+        playback::set_queue_and_play(sample_ids.clone(), 5).expect("ordered load after unlock");
+        {
+            let q = runtime().queue.lock().unwrap();
+            assert_eq!(q.track_ids, sample_ids);
+            assert_eq!(q.navigator.current_index(), Some(5));
+        }
+
+        // W33: Verify append_to_queue & insert_play_next multi-insert memory + reset on switch
+        playback::set_queue_and_play(vec![10, 20, 30], 0).expect("queue for play-next test");
+        playback::append_to_queue(40).expect("append 40");
+        assert_eq!(
+            runtime().queue.lock().unwrap().track_ids,
+            vec![10, 20, 30, 40]
+        );
+        playback::insert_play_next(901).expect("insert 901");
+        playback::insert_play_next(902).expect("insert 902");
+        assert_eq!(
+            runtime().queue.lock().unwrap().track_ids,
+            vec![10, 901, 902, 20, 30, 40]
+        );
+        playback::next_track().expect("advance to 901 resets play-next offset");
+        assert_eq!(
+            runtime().queue.lock().unwrap().navigator.current_index(),
+            Some(1)
+        );
+        playback::insert_play_next(903).expect("insert 903 after track switch");
+        assert_eq!(
+            runtime().queue.lock().unwrap().track_ids,
+            vec![10, 901, 903, 902, 20, 30, 40]
+        );
+
         // Verify reset_app_data wipes roots, settings, tracks, queue & cover cache cleanly
+        playback::set_shuffle_lock(true).expect("enable shuffle_lock before reset");
         std::fs::write(cache_dir.join("dummy.webp"), b"test").expect("write dummy cover");
         app::reset_app_data().expect("reset_app_data");
         assert!(lib_cmd::list_library_roots()
@@ -2447,6 +2730,7 @@ mod tests {
         );
         assert!(runtime().queue.lock().unwrap().track_ids.is_empty());
         assert!(!runtime().sleep_timer.lock().unwrap().stop_after_current);
+        assert!(!playback::get_shuffle_lock().expect("shuffle_lock reset"));
         assert!(!cache_dir.join("dummy.webp").exists());
 
         let _ = std::fs::remove_dir_all(&dir);

@@ -28,6 +28,9 @@ pub fn set_setting(key: String, value: String) -> Result<(), ApiError> {
     if trimmed_key == crate::runtime::SETTING_KEY_SLEEP_STOP_AFTER_CURRENT {
         let enabled = value.trim() == "true" || value.trim() == "1";
         runtime().set_sleep_stop_after_current_pref(enabled)?;
+    } else if trimmed_key == crate::runtime::SETTING_KEY_QUEUE_SHUFFLE_LOCK {
+        let enabled = value.trim() == "true" || value.trim() == "1";
+        runtime().set_shuffle_lock_memory_only(enabled);
     }
     runtime().emit_library_updated(vec![LibraryScopeDto::Settings]);
     Ok(())

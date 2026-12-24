@@ -73,6 +73,25 @@ Future<void> reorderQueueItem({required int fromIndex, required int toIndex}) =>
       toIndex: toIndex,
     );
 
+Future<BigInt> shuffleQueue() =>
+    RustLib.instance.api.crateApiCommandsPlaybackShuffleQueue();
+
+Future<void> setShuffleLock({required bool enabled}) => RustLib.instance.api
+    .crateApiCommandsPlaybackSetShuffleLock(enabled: enabled);
+
+Future<bool> getShuffleLock() =>
+    RustLib.instance.api.crateApiCommandsPlaybackGetShuffleLock();
+
+Future<BigInt> appendToQueue({required PlatformInt64 trackId}) => RustLib
+    .instance
+    .api
+    .crateApiCommandsPlaybackAppendToQueue(trackId: trackId);
+
+Future<BigInt> insertPlayNext({required PlatformInt64 trackId}) => RustLib
+    .instance
+    .api
+    .crateApiCommandsPlaybackInsertPlayNext(trackId: trackId);
+
 Future<void> setSleepTimer({
   required int durationSec,
   required bool stopAfterCurrent,

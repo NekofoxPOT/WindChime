@@ -21,6 +21,7 @@ import 'package:windchime/ui/fluid_ui/widgets/tactile_glass_button.dart';
 import 'package:windchime/ui/fluid_ui/widgets/windchime_icons.dart';
 import 'package:windchime/ui/fluid_ui/features/player/player_page.dart';
 import 'package:windchime/ui/fluid_ui/features/player/sleep_timer_modal.dart';
+import 'package:windchime/ui/fluid_ui/features/queue/queue_page.dart';
 import 'package:windchime/ui/fluid_ui/features/settings/settings_page.dart';
 import 'package:windchime/src/rust/api/dto.dart';
 
@@ -700,5 +701,138 @@ void main() {
       expect(en.noFavoritesTitle, isNot(en.noTracksTitle));
       expect(en.noPlaylistsTitle, isNot(en.noTracksTitle));
     });
+
+    test('UiPrefsNotifier hydrates and toggles queue.shuffle_lock (W33)', () async {
+      final container = ProviderContainer();
+      addTearDown(container.dispose);
+
+      expect(container.read(uiPrefsProvider).queueShuffleLocked, isFalse);
+      container.read(uiPrefsProvider.notifier).hydrateFromSettings(const [
+        SettingEntryDto(key: 'queue.shuffle_lock', value: 'true'),
+      ]);
+      expect(container.read(uiPrefsProvider).queueShuffleLocked, isTrue);
+
+      await container.read(uiPrefsProvider.notifier).setQueueShuffleLock(false);
+      expect(container.read(uiPrefsProvider).queueShuffleLocked, isFalse);
+      await container.read(uiPrefsProvider.notifier).setQueueShuffleLock(true);
+      expect(container.read(uiPrefsProvider).queueShuffleLocked, isTrue);
+    });
+
+    test(
+      'PlaybackPositionNotifier preserves positionMs when same trackId gets bumped generationId (W33)',
+      () {
+        final container = ProviderContainer();
+        addTearDown(container.dispose);
+        final pos = container.read(playbackPositionProvider.notifier);
+
+        pos.applyTrackChanged(
+          generationId: BigInt.from(2),
+          durationMs: 240000,
+          clearTrack: false,
+          trackId: 42,
+        );
+        pos.applyPosition(
+          PositionEvent(
+            generationId: BigInt.from(2),
+            positionMs: BigInt.from(65000),
+            durationMs: BigInt.from(240000),
+          ),
+        );
+        expect(container.read(playbackPositionProvider).positionMs, 65000);
+
+        // Same trackId with bumped generationId (e.g. shuffle_queue) must NOT reset position to 0
+        pos.applyTrackChanged(
+          generationId: BigInt.from(5),
+          durationMs: 240000,
+          clearTrack: false,
+          trackId: 42,
+        );
+        expect(container.read(playbackPositionProvider).positionMs, 65000);
+        expect(
+          container.read(playbackPositionProvider).generationId,
+          BigInt.from(5),
+        );
+
+        // Switching to a different trackId resets position to 0
+        pos.applyTrackChanged(
+          generationId: BigInt.from(6),
+          durationMs: 180000,
+          clearTrack: false,
+          trackId: 99,
+        );
+        expect(container.read(playbackPositionProvider).positionMs, 0);
+      },
+    );
+
+    testWidgets(
+      'Queue top bar renders shuffle button: short tap shows toast and long press toggles shuffle lock icon (W33)',
+      (tester) async {
+        tester.view.physicalSize = const Size(412, 915);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.reset);
+
+        final container = ProviderContainer();
+        addTearDown(container.dispose);
+
+        await tester.pumpWidget(
+          UncontrolledProviderScope(
+            container: container,
+            child: MaterialApp(
+              theme: buildWindChimeThemeData(WindChimeGlassTheme.fromState()),
+              home: const Scaffold(body: WindChimeQueuePage()),
+            ),
+          ),
+        );
+        await tester.pump(const Duration(milliseconds: 200));
+
+        final shuffleBtn = find.byKey(
+          const ValueKey<String>('queue_shuffle_button'),
+        );
+        expect(shuffleBtn, findsOneWidget);
+
+        WindChimeIcon currentIcon() => tester.widget<WindChimeIcon>(
+          find.descendant(
+            of: shuffleBtn,
+            matching: find.byType(WindChimeIcon),
+          ),
+        );
+
+        expect(currentIcon().icon, WindChimeIconData.playShuffle);
+        expect(container.read(uiPrefsProvider).queueShuffleLocked, isFalse);
+
+        // Short tap on empty queue shows insufficient-tracks toast without locking
+        await tester.tap(shuffleBtn);
+        await tester.pump(const Duration(milliseconds: 100));
+        expect(
+          container.read(toastProvider).message,
+          const WindChimeL10n(WindChimeLanguage.zh).queueShuffleInsufficientToast,
+        );
+        expect(container.read(uiPrefsProvider).queueShuffleLocked, isFalse);
+
+        // Long press (>500ms) locks auto-shuffle and switches icon even when queue is empty
+        final gesture = await tester.startGesture(tester.getCenter(shuffleBtn));
+        await tester.pump(const Duration(milliseconds: 550));
+        await gesture.up();
+        await tester.pump(const Duration(milliseconds: 100));
+        expect(container.read(uiPrefsProvider).queueShuffleLocked, isTrue);
+        expect(currentIcon().icon, WindChimeIconData.shuffleLocked);
+        expect(
+          container.read(toastProvider).message,
+          const WindChimeL10n(WindChimeLanguage.zh).shuffleLockEnabledToast,
+        );
+
+        // Second long press unlocks and restores playShuffle icon
+        final gesture2 = await tester.startGesture(tester.getCenter(shuffleBtn));
+        await tester.pump(const Duration(milliseconds: 550));
+        await gesture2.up();
+        await tester.pump(const Duration(milliseconds: 100));
+        expect(container.read(uiPrefsProvider).queueShuffleLocked, isFalse);
+        expect(currentIcon().icon, WindChimeIconData.playShuffle);
+        expect(
+          container.read(toastProvider).message,
+          const WindChimeL10n(WindChimeLanguage.zh).shuffleLockDisabledToast,
+        );
+      },
+    );
   });
 }
