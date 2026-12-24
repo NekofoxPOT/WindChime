@@ -4,7 +4,7 @@ description: WindChime（铃音）Rust + 纯原生 Flutter 重构项目持久记
 
 # AGENTS.md — WindChime（铃音）项目记忆点与工作台
 
-> **最后更新**：2026-12-24（已完成 **W30**：① 新增 Rust 内嵌（`FLAC`/`ID3v2 USLT+SYLT`/`MP4`/`APE`/`WAV`/`DSF`）+ 同目录 `.lrc`（UTF-8/UTF-16/GB18030/Shift-JIS 自动解码、双语合并、`[offset:]`）歌词解析引擎与 FRB `get_track_lyrics`（零漂移）；② 播放页实现 1:1 顺滑跟手左右滑动封面 ↔ 歌词切换（方向性逐级进入、零回弹、稳定 `ValueKey` 与恒定子树消除切换完成闪烁）；③ 歌词顶栏左侧切换 `内嵌优先 / LRC优先`、右侧调节字号 `A-/18/A+`（首帧即时中心锚定无位移）；④ 纯纵向 `_scrollController` 居中滚动彻底根治整屏横向位移，结合 Rust `issued_pos_seq`/`applied_pos_seq` 与 Flutter `commitSeek` 原子提交实现点击歌词无闪烁跳转；⑤ 切歌升级为整屏等距锁步纵向卷轴（下一首：旧歌词上滑出、新歌词从下往上滑入；上一首反向）；⑥ 无歌词不再回退封面，居中显示 `...静听松风寒...`，已在 Redmi K20 Pro 实机通过）
+> **最后更新**：2026-12-24（`Version 0.8.2` 已发布 Latest；已完成 **v0.8.3 规划定稿**，见 [`doc/10_v0.8.3功能演进与多主题底座工程规划书.md`](doc/10_v0.8.3功能演进与多主题底座工程规划书.md)：锁定 D14–D19、建立四形态多主题底座（`fluid_ui`/`simple_ui`/`agile_ui`/`web_ui` 零 WebView）及 W31–W39 实施路线图，覆盖 10 项交互功能增强与修复 + 设置页 5 大板块重组 + Schema v2 + `.nwce` 备份；代码暂未开动，待用户确认 §6 细节后从 W31 起步）
 > **冲突裁决规则**：一切设计规格冲突以 [`doc/08_Rust与Flutter重构实施规划书.md`](doc/08_Rust与Flutter重构实施规划书.md) §9 决策日志（D1–D10）及下方新增拍板决策（D9 修订、D11、D12、D13）为准；视觉、布局与动效细节以 `[Archive] LinMusic/Build_with_Android/app/build/intermediates/assets/debug/mergeDebugAssets/ui/web_ui/glass_ui/` 实码为 1:1 基准。
 
 ---
@@ -32,6 +32,8 @@ description: WindChime（铃音）Rust + 纯原生 Flutter 重构项目持久记
 | `doc/06_历史代码审阅与架构债务清单.md` | 双端差异与 P0/P1/P2 源码级 Bug 红线档案（严禁移植历史缺陷） |
 | `doc/07_Rust与Flutter重构总体架构与实施路线图.md` | 7 Crate Workspace、Flutter Feature-First 分层、7 条响应式事件流、零拷贝封面管线 |
 | `doc/08_Rust与Flutter重构实施规划书.md` | **最高优先级执行总纲**：交付面、范围表、G0–G6 能力门禁、迁移对账、风险 R1–R12、决策 D1–D10 |
+| `doc/09_FFI契约与事件流规范.md` | FRB v2 正式 FFI 契约、DTO、错误码与 7 条响应式事件流规范 |
+| `doc/10_v0.8.3功能演进与多主题底座工程规划书.md` | **v0.8.3 当前执行蓝图**：D14–D19、四形态多主题 UI 底座、9 项功能增强、设置页 5 大板块重组、Schema v2、`.nwce` 规范与 W31–W39 路线图 |
 | `[Archive] LinMusic/` | 已归档的旧版双端参考实现源码快照：HarmonyOS NEXT v0.8 原版（`AppScope/`、`entry/`、`hvigor/`）+ Android 移植版（`Build_with_Android/`，含 `ArkWebBridge.kt` 44 个 `@JavascriptInterface`、`glass_ui` 资产与常量基线）；预编译 `.so`/`.so.*` 与构建产物由 `.gitignore` 排除 |
 | `reference/README.md` + `scripts/fetch-reference.ps1` | HarmonyOS v0.8 上游独立仓库指针（sha1 仓库，不嵌子模块；如需完整 git 历史可按需拉取到被忽略的 `reference/LinMusic/`） |
 
@@ -41,7 +43,7 @@ description: WindChime（铃音）Rust + 纯原生 Flutter 重构项目持久记
 
 ### 核心决策速查
 - **D1 / D10（平台定位）**：**Android 是 v1 唯一交付平台**；**Windows 仅作开发靶场**（领域 Crate 必须保持跨平台可编译/可跑 `cargo test`，视觉签署必须在 Android 真机）；本期不做 iOS/macOS/Linux/HarmonyOS。
-- **D2（单一形态）**：v1 只做 `ui_mode = 0`（液态玻璃），不向用户暴露 `ui_mode` 概念。
+- **D2（单一形态 → 已由 D14 修订）**：v1 仅交付 `fluid_ui`（液态玻璃）；v0.8.3 起按 **D14** 搭好多主题扩展底座。
 - **D3（单一主力内核）**：删除用户可见「双内核」引导选择题，Rust 风铃内核唯一主力，仅在高级设置保留输出后端回退；**新概念计数 = 0**。
 - **D4 / D5（发烧后置项）**：EQ 引擎先内建在 DSP 链（默认 Flat），EQ 界面与基础 LRC 歌词后置至 R3；AutoEQ / 逐字歌词 / DST 不进 v1。
 - **D6（最小迁移面）**：只迁移 4 份不可再生数据（`like.json`、`play_list.json`、`audio_player.json`、`config.json` + `web_ui` 偏好），不迁 8 个扫描缓存 JSON（靠 rescan 重建）。
@@ -70,6 +72,13 @@ description: WindChime（铃音）Rust + 纯原生 Flutter 重构项目持久记
     - 拆分独立 5Hz 进度 Provider，**严禁**在 `MainShellPage` / `PlayerPage` / `FloatingTaskbar` 顶层无筛选 `ref.watch(playbackProvider)` 引发 5Hz 全屏重建；
     - 严禁在 `build()` 主线程调用 `File.existsSync()`；全屏模糊背景与旋转黑胶必须用 `RepaintBoundary` + `ValueNotifier` 隔离（背景降采样 `cacheWidth: 160`，隐藏态停转迷你黑胶 `Ticker`）；
     - 曲库歌曲行对齐原版平铺（去掉每行独立 `MaskFilter.blur` 玻璃盒），`WindChimeTactileButton` 改原始 `Listener` 消除 `100ms` 点击延迟并隔离 `RepaintBoundary`。
+- **D14–D19（2026-12-24 · v0.8.3 演进锁定决策，详见 [`doc/10`](doc/10_v0.8.3功能演进与多主题底座工程规划书.md)）**：
+  - **D14（多主题 UI 底座，修订 D2）**：按前身 `pages/ui/` 建立 `lib/core/` + `lib/ui/{shared,fluid_ui,simple_ui,agile_ui,web_ui}/` 架构（`fluid_ui` 液态为主力、`simple_ui` 简约 / `agile_ui` 灵动 / `web_ui` 个性化 HTML 主题占位）；**本期严禁引入 WebView 依赖**，零 WebView 红线不变。
+  - **D15（队列打乱与无记忆随机）**：播放列表顶栏新增一键打乱（短按打乱一次，长按锁定/解锁每次载入新列表自动打乱）；`PlayMode::Shuffle` 移除 `shuffle_order` 记忆列表改为无记忆防连重实时随机。
+  - **D16（播放列表双区隔离 · Schema v2）**：`playlists` 表新增 `kind ('internal'|'external')`；快扫仅同步外部 `.m3u/.m3u8`（显示「来自 xxx」），用户自建/导入的内部播放列表永久独立。
+  - **D17（高反差封面明暗字体引擎）**：`windchime_visual` 升级 WCAG 2.1 感知亮度 + 上/中/下分区亮度 + `luma_std`，叠加高反差微光晕护底，并支持设置「字体显示：自动/浅色/深色」。
+  - **D18（四级音频链路诚实上报）**：进度条中部简报与长按 PowerAmp 风格展开面板诚实上报 `音频 → 音轨 → 输出接口 → 硬件输出`（含蓝牙协议与 USB 系统路由；为未来 USB 独占驱动预留枚举槽，不虚假宣称独占）。
+  - **D19（`.nwce` 备份格式）**：导出/导入后缀 `.nwce`，包含 `app_kv`、指纹收藏、内部播放列表与可选头像，带版本与 SHA-256 校验，不含音频本体与封面缓存。
 
 ### 不可逾越的工程红线
 1. **纯原生 Flutter UI 铁律（零 WebView 套壳）**：严禁引入 WebView 或把旧版 `glass_ui` 的 HTML/CSS/JS 直接嵌入运行；一切液态玻璃视觉、黑胶动画、四屏拓扑与手势必须用 Flutter 原生渲染管线实现。
@@ -185,15 +194,18 @@ description: WindChime（铃音）Rust + 纯原生 Flutter 重构项目持久记
   - **CI 完整打通**：`.github/workflows/ci.yml` 除 SHA-256 仓库检出外，同步补齐 Ubuntu `libasound2-dev pkg-config`（`cpal/alsa-sys`）、`cargo-expand` 与 `ANDROID_NDK_VERSION` 环境变量支持。
   - **设置页**：关于铃音项及页内显示 `Version 0.8.1`，制作署名改为「笙尘 x 洛铃 共同制作」/ `Build with "Nekofox POT" and "Nekofox LIN"`，新增 QQ 群 `1080024537`、GitHub 项目地址与「讨点吃的」（含 `assets/images/save.jpg` 图文弹窗），新增带确认弹窗的「重置软件」。
 
-### 5.3 下一阶段演进蓝图（R1 真机日用收口 → R2/R3 发烧扩展）
-1. **R1 真机日用收口与已标记待办**：
-   - **已标记待办（S-5）**：设置页「音频与诊断」中切换输出后端（AAudio / OpenSL ES / AudioTrack）目前仅写入偏好，尚未实际热切底层 Rust 音频输出流，留待后续专项打通；
-   - 2 小时息屏续航与 0 xrun 长烤实测、千曲级真实库扫描与滑动帧率实测、正式发布签名配置。
-3. **R2/R3 发烧友能力扩展（按 `doc/08` §2.3 排期）**：
-   - 曲库搜索体系重设计（大改后再重新开放）；
-   - **10 段 EQ 液态玻璃界面 + Preamp + 预设管理**（Rust `windchime_dsp::TenBandEqChain` 与 `eq_profiles` SQLite 表已内建就绪）；
-   - **基础 LRC 歌词引擎**（内嵌 SYLT/USLT → 同名 `.lrc` 解析与播放页轻切显示）；
-   - **Android 7（API 24）兼容分支**：基于 `windchime_audio::AudioSink` trait 补齐 OpenSL ES / `AudioTrack` 后端。
+### 5.3 下一阶段演进台账（v0.8.3：W31–W39，待用户确认 `doc/10` §6 后启动）
+- [ ] **W31**：多主题 UI 与接口底座重组（`lib/core/` + `lib/ui/{shared,fluid_ui,simple_ui,agile_ui,web_ui}/`），零 WebView。
+- [ ] **W32**：速赢体验项（Taskbar 气泡放大去震动、歌词字号中心锚定缩放动效、睡眠定时「开始计时」主题色流光动效、列表选项拖拽排序去掉半透明主题色遮罩）。
+- [ ] **W33**：队列一键打乱 / 长按锁定、随机播放去记忆列表、「下一首播放」插队记忆与切歌重置。
+- [ ] **W34**：SQLite Schema v2、内/外部播放列表双区（创建/导入/导出 `.m3u8`/重命名/删除）、歌曲详情 2-2-1 五胶囊（含分享/删除连同 `.lrc`）。
+- [ ] **W35**：文件浏览 0 号负一屏搜索页 + 音量条式变形搜索栏 + 分类归属角标与播放界限。
+- [ ] **W36**：`windchime_visual` WCAG 2.1 高反差明暗字体引擎 + 封面自动主题色（默认封面回退用户色）。
+- [ ] **W37**：音频高级控制（淡入淡出/Gapless/缓冲/SRC）+ 进度条中部简报与长按 PowerAmp 风格四级链路展开（含蓝牙协议/USB 状态）+ 绝对/相对/混合拖拽模式。
+- [ ] **W38**：设置页 5 大板块大改造（UI 设置 / 音频设置 / 语言 / 大详情栏目录管理去手动输入+启动快扫 / 软件设置 `.nwce` 导入导出+重置副标题）+ 封面点按上飞下出与左右滑功能二选一。
+- [ ] **W39**：升版 `0.8.3`、全链路回归测试、真机验收与正式签名打包。
+
+*(注：旧 R1/R2/R3 规划项中的 LRC 歌词已于 W30 落地，Android 7 API 24 + OpenSL ES 已于 W29 落地，正式签名发布已于 `0.8.2` 落地；10 段 EQ 界面仍作为后续独立发烧里程碑保留。)*
 
 ### 5.4 新机器首次拉取验活清单
 - **工具链要求**：Flutter `stable`（≥3.47，本项目实测 `3.50.2`）、Rust `stable`（含 `aarch64-linux-android` + `clippy` + `rustfmt`，**不装 `armv7`**）、Android NDK（`android/app/build.gradle.kts` 当前固定 `ndkVersion = "30.0.16248370"`，若新机 NDK 版本不同可按需同步）、Android SDK `android-36`、`flutter_rust_bridge_codegen@2.13.0`。
