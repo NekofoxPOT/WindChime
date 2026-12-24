@@ -1,7 +1,7 @@
 name: windchime
 description: "铃音（WindChime）— Rust + 纯原生 Flutter 本地无损/DSD 液态玻璃音乐播放器"
 publish_to: 'none'
-version: 0.8.1+82
+version: 0.8.2+83
 
 environment:
   sdk: ">=3.9.0 <4.0.0"
