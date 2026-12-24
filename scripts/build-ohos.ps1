@@ -1,16 +1,15 @@
-# Build the WindChime HarmonyOS (ohos) HAP end-to-end.
+﻿# Build the WindChime HarmonyOS (ohos) HAP end-to-end.
 #
 # Prerequisites (one-time, machine setup):
 #   1. HarmonyOS Flutter SDK at C:\HarmonyOS\ohos_flutter
-#   2. OpenHarmony SDK API 26 under C:\HarmonyOS\sdk (legacy `default/openharmony` layout),
-#      plus a versioned view at C:\HarmonyOS\ohos_sdk_hv\26.0.1 (junctions to the legacy
-#      component dirs) because hvigor 26 rejects the legacy layout directly.
-#   3. ohos/local.properties -> sdk.dir=C:/HarmonyOS/ohos_sdk_hv
+#   2. OpenHarmony SDK API 26 at C:\HarmonyOS\sdk (sdk.dir in ohos/local.properties)
+#   3. Signing is owned by DevEco Studio: ohos/.sign/sign-config.json5 (git-ignored).
+#      Keep ohos/build-profile.json5 as a copy of build-profile.example.json5 (empty
+#      signingConfigs) so hvigor falls back to .sign for the certificate material.
 #
-# Usage:  powershell -ExecutionPolicy Bypass -File scripts/build-ohos.ps1 [-Release] [-Sign]
+# Usage:  powershell -ExecutionPolicy Bypass -File scripts/build-ohos.ps1 [-Release]
 param(
-  [switch]$Release,
-  [switch]$Sign
+  [switch]$Release
 )
 
 $ErrorActionPreference = 'Stop'
@@ -68,24 +67,4 @@ Write-Host "==> flutter build hap $mode"
 Push-Location $root
 try { & $ohosFlutter build hap $mode --no-pub } finally { Pop-Location }
 
-if ($Sign) {
-  $signDir = Join-Path $root 'ohos\signing'
-  $unsigned = Join-Path $root 'ohos\entry\build\default\outputs\default\entry-default-unsigned.hap'
-  $signed = Join-Path $signDir 'windchime-signed.hap'
-  if (-not (Test-Path (Join-Path $signDir 'windchime.p12'))) {
-    Write-Warning "Signing materials missing under $signDir; skip signing."
-    exit 0
-  }
-  $java = 'C:\HarmonyOS\tool\jre\bin\java.exe'
-  $tool = 'C:\HarmonyOS\sdk\default\openharmony\toolchains\lib\hap-sign-tool.jar'
-  $pwd = 'windchime_ohos_debug_signing_pass_2026'
-  Write-Host '==> sign-app'
-  & $java -jar $tool sign-app `
-    -keyAlias 'openharmony application release' `
-    -signAlg SHA256withECDSA -mode localSign `
-    -appCertFile (Join-Path $signDir 'app-cert-chain.cer') `
-    -profileFile (Join-Path $signDir 'windchime.p7b') `
-    -inFile $unsigned -keystoreFile (Join-Path $signDir 'windchime.p12') -outFile $signed `
-    -keyPwd $pwd -keystorePwd $pwd
-  Write-Host "==> signed: $signed"
-}
+
