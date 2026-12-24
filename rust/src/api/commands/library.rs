@@ -20,8 +20,7 @@ use crate::runtime::{map_root_kind_to_domain, map_root_to_dto, now_unix_ms, runt
 /// Removes a single imported external track from the index (source file untouched).
 pub fn remove_external_track(track_id: i64) -> Result<bool, ApiError> {
     let removed = runtime().with_db(|conn| {
-        library::delete_external_track(conn, track_id)
-            .map_err(|e| ApiError::storage(e.to_string()))
+        library::delete_external_track(conn, track_id).map_err(|e| ApiError::storage(e.to_string()))
     })?;
     if removed {
         runtime().emit_library_updated(vec![LibraryScopeDto::Tracks]);
