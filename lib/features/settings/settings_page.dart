@@ -89,15 +89,28 @@ class _WindChimeSettingsPageState extends ConsumerState<WindChimeSettingsPage> {
         filter: const TrackFilterDto.external_(),
         page: const PageRequestDto(offset: 0, limit: 100),
       );
-      final allTracks = await rust_lib.queryTracks(
-        filter: const TrackFilterDto.all(),
-        page: const PageRequestDto(offset: 0, limit: 1),
-      );
+      // The "Download" counter must reflect the music library root only. `TrackFilter.all()`
+      // also counts separately imported external songs, which produced a phantom count for an
+      // otherwise empty Download folder — so read the root's own (external-free) folder count.
+      final rootListing = await rust_lib.listFolderEntries();
       if (!mounted) return;
+      var downloadCount = 0;
+      final downloadRoots = roots
+          .where((r) => r.kind == LibraryRootKindDto.legacyDownloadDir)
+          .toList(growable: false);
+      for (final root in downloadRoots) {
+        for (final folder in rootListing.folders) {
+          if (folder.path == root.path) {
+            downloadCount = folder.trackCount;
+            break;
+          }
+        }
+        if (downloadCount > 0) break;
+      }
       setState(() {
         _roots = roots;
         _externalTracks = external.items;
-        _downloadTrackCount = allTracks.totalCount;
+        _downloadTrackCount = downloadCount;
       });
     } catch (_) {
       // Safe no-op in headless widget tests
