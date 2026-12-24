@@ -4,7 +4,7 @@ description: WindChime（铃音）Rust + 纯原生 Flutter 重构项目持久记
 
 # AGENTS.md — WindChime（铃音）项目记忆点与工作台
 
-> **最后更新**：2026-12-24（`Version 0.8.2` 已发布 Latest；已完成 **v0.8.3 规划定稿**，见 [`doc/10_v0.8.3功能演进与多主题底座工程规划书.md`](doc/10_v0.8.3功能演进与多主题底座工程规划书.md)：锁定 D14–D19、建立四形态多主题底座（`fluid_ui`/`simple_ui`/`agile_ui`/`web_ui` 零 WebView）及 W31–W39 实施路线图，覆盖 10 项交互功能增强与修复 + 设置页 5 大板块重组 + Schema v2 + `.nwce` 备份；代码暂未开动，待用户确认 §6 细节后从 W31 起步）
+> **最后更新**：2026-12-24（**`Version 0.8.3`（W31–W39）全部落地并通过全链路自动化回归与 Redmi K20 Pro 真机验收**，详见 [`doc/10_v0.8.3功能演进与多主题底座工程规划书.md`](doc/10_v0.8.3功能演进与多主题底座工程规划书.md)：锁定 D14–D19、四形态多主题底座（零 WebView）、10 项交互增强与修复、设置页 5 大板块重组、Schema v2、纯 Rust `.nwce` 备份及 `MainActivity.configureFlutterEngine` 启动竞态修复；ARM64 Release 签名包已就绪，待用户确认推送/发版）
 > **冲突裁决规则**：一切设计规格冲突以 [`doc/08_Rust与Flutter重构实施规划书.md`](doc/08_Rust与Flutter重构实施规划书.md) §9 决策日志（D1–D10）及下方新增拍板决策（D9 修订、D11、D12、D13）为准；视觉、布局与动效细节以 `[Archive] LinMusic/Build_with_Android/app/build/intermediates/assets/debug/mergeDebugAssets/ui/web_ui/glass_ui/` 实码为 1:1 基准。
 
 ---
@@ -194,7 +194,7 @@ description: WindChime（铃音）Rust + 纯原生 Flutter 重构项目持久记
   - **CI 完整打通**：`.github/workflows/ci.yml` 除 SHA-256 仓库检出外，同步补齐 Ubuntu `libasound2-dev pkg-config`（`cpal/alsa-sys`）、`cargo-expand` 与 `ANDROID_NDK_VERSION` 环境变量支持。
   - **设置页**：关于铃音项及页内显示 `Version 0.8.1`，制作署名改为「笙尘 x 洛铃 共同制作」/ `Build with "Nekofox POT" and "Nekofox LIN"`，新增 QQ 群 `1080024537`、GitHub 项目地址与「讨点吃的」（含 `assets/images/save.jpg` 图文弹窗），新增带确认弹窗的「重置软件」。
 
-### 5.3 下一阶段演进台账（v0.8.3：W31–W39，待用户确认 `doc/10` §6 后启动）
+### 5.3 v0.8.3 演进台账（W31–W39，已全部完成并真机验收通关）
 - [x] **W31**：多主题 UI 与接口底座重组（`lib/core/` + `lib/ui/{shared,fluid_ui,simple_ui,agile_ui,web_ui}/`），零 WebView（`46/46` Flutter 测试通过）。
 - [x] **W32**：速赢体验项（Taskbar 气泡放大去震动、歌词字号中心锚定缩放动效、睡眠定时「开始计时」主题色流光动效、列表选项拖拽排序去掉半透明主题色遮罩）。
 - [x] **W33**：队列一键打乱 / 长按锁定、随机播放去记忆列表、「下一首播放」插队记忆与切歌重置（`42` Rust 单测 + `50/50` Flutter 测试通过）。
@@ -203,7 +203,7 @@ description: WindChime（铃音）Rust + 纯原生 Flutter 重构项目持久记
 - [x] **W36**：`windchime_visual` WCAG 2.1 高反差明暗字体引擎 + 封面自动主题色（默认封面回退用户色）（`46` Rust 单测 + `55/55` Flutter 测试通过）。
 - [x] **W37**：音频高级控制（淡入淡出/Gapless/缓冲/SRC）+ 进度条中部简报与长按 PowerAmp 风格四级链路展开（含蓝牙协议/USB 状态）+ 绝对/相对/混合拖拽模式（`46` Rust 单测 + `57/57` Flutter 测试通过）。
 - [x] **W38**：设置页 5 大板块大改造（UI 设置 / 音频设置 / 语言 / 大详情栏目录管理去手动输入+启动快扫 / 软件设置 `.nwce` 导入导出+重置副标题）+ 封面点按上飞下出与左右滑功能二选一。
-- [ ] **W39**：升版 `0.8.3`、全链路回归测试、真机验收与正式签名打包。
+- [x] **W39**：升版 `0.8.3+84`、全链路回归测试（Rust 49/49、Flutter 59/59、clippy/analyze 零警告）、修复 `MainActivity.configureFlutterEngine` 中 `audioManager` 延迟初始化竞态、签名 ARM64 Release APK 编译（26.8 MB）与 Redmi K20 Pro 真机冷启/核心页面验收通过。
 
 *(注：旧 R1/R2/R3 规划项中的 LRC 歌词已于 W30 落地，Android 7 API 24 + OpenSL ES 已于 W29 落地，正式签名发布已于 `0.8.2` 落地；10 段 EQ 界面仍作为后续独立发烧里程碑保留。)*
 

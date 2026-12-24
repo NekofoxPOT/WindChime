@@ -125,6 +125,9 @@ class MainActivity : FlutterActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        if (!::audioManager.isInitialized) {
+            audioManager = getSystemService(AudioManager::class.java)
+        }
         val channel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, PLATFORM_CHANNEL)
         platformChannel = channel
 
