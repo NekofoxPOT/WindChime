@@ -14,6 +14,8 @@ import 'package:windchime/app/widgets/windchime_toast.dart';
 import 'package:windchime/features/library/tab_editor_modal.dart';
 import 'package:windchime/features/onboarding/onboarding_overlay.dart';
 import 'package:windchime/features/player/play_pause_morph_icon.dart';
+import 'package:windchime/features/player/player_lyrics_stage.dart';
+import 'package:windchime/features/player/player_page.dart';
 import 'package:windchime/features/player/vinyl_cover_disc.dart';
 import 'package:windchime/features/queue/queue_page.dart';
 import 'package:windchime/features/settings/avatar_crop_modal.dart';
@@ -848,6 +850,349 @@ void main() {
           scaleTransform.transform.entry(0, 0),
           closeTo(scaleTransform.transform.entry(1, 1), 0.0001),
         );
+      },
+    );
+  });
+
+  group('Player Lyrics: Sync Lookup, Directional Stagger, Controls & Fallback', () {
+    test('findActiveLyricIndex locates exact synced row and handles edge cases', () {
+      final lines = [
+        LyricLineDto(timeMs: BigInt.from(1000), text: 'Line 1'),
+        LyricLineDto(timeMs: BigInt.from(5000), text: 'Line 2', translation: '译文 2'),
+        LyricLineDto(timeMs: BigInt.from(12000), text: 'Line 3'),
+      ];
+      expect(findActiveLyricIndex(const [], 2000), -1);
+      expect(findActiveLyricIndex(lines, 500), -1);
+      expect(findActiveLyricIndex(lines, 1000), 0);
+      expect(findActiveLyricIndex(lines, 4999), 0);
+      expect(findActiveLyricIndex(lines, 5000), 1);
+      expect(findActiveLyricIndex(lines, 99999), 2);
+
+      // Unsynced plain lyrics return -1
+      expect(
+        findActiveLyricIndex(const [LyricLineDto(text: 'Plain')], 5000),
+        -1,
+      );
+    });
+
+    test('computeDirectionalStaggerTransform honors swipe direction and staggered tiers', () {
+      // Swiped LEFT (direction = +1): enters from RIGHT (+dx), tier 3 lags behind tier 0
+      final leftTier0 = computeDirectionalStaggerTransform(
+        progress: 0.14,
+        tierIndex: 0,
+        direction: 1,
+        isEntering: true,
+      );
+      final leftTier3 = computeDirectionalStaggerTransform(
+        progress: 0.14,
+        tierIndex: 3,
+        direction: 1,
+        isEntering: true,
+      );
+      expect(leftTier0.dx, greaterThan(0));
+      expect(leftTier3.dx, greaterThan(leftTier0.dx));
+      expect(leftTier0.opacity, greaterThan(leftTier3.opacity));
+
+      // Swiped RIGHT (direction = -1): exact horizontal mirror entering from LEFT (-dx)
+      final rightTier0 = computeDirectionalStaggerTransform(
+        progress: 0.14,
+        tierIndex: 0,
+        direction: -1,
+        isEntering: true,
+      );
+      expect(rightTier0.dx, closeTo(-leftTier0.dx, 0.001));
+      expect(rightTier0.opacity, closeTo(leftTier0.opacity, 0.001));
+
+      // Settled at progress = 1.0 -> exact 0 offset & full opacity
+      final settled = computeDirectionalStaggerTransform(
+        progress: 1.0,
+        tierIndex: 5,
+        direction: 1,
+        isEntering: true,
+      );
+      expect(settled.dx, closeTo(0.0, 0.001));
+      expect(settled.opacity, closeTo(1.0, 0.001));
+
+      // Continuous drag exit: starts at exact startDragDx (-54px) and moves monotonically LEFT (no rebound!)
+      final exitStart = computeDirectionalStaggerTransform(
+        progress: 0.0,
+        tierIndex: 0,
+        direction: 1,
+        isEntering: false,
+        startDragDx: -54.0,
+      );
+      final exitMid = computeDirectionalStaggerTransform(
+        progress: 0.15,
+        tierIndex: 0,
+        direction: 1,
+        isEntering: false,
+        startDragDx: -54.0,
+      );
+      expect(exitStart.dx, closeTo(-54.0, 0.001));
+      expect(exitMid.dx, lessThan(exitStart.dx));
+    });
+
+    test('computeTrackRollTransform slides Next UP (old UP / new from bottom) and Prev DOWN (old DOWN / new from top)', () {
+      // Next (+1): old slides UP (dy < 0), new slides UP from bottom (dy > 0 -> 0)
+      final nextOutStart = computeTrackRollTransform(
+        progress: 0.0,
+        trackDirection: 1,
+        isEntering: false,
+      );
+      final nextOutMid = computeTrackRollTransform(
+        progress: 0.30,
+        trackDirection: 1,
+        isEntering: false,
+      );
+      final nextInEarly = computeTrackRollTransform(
+        progress: 0.30,
+        trackDirection: 1,
+        isEntering: true,
+      );
+      final nextInDone = computeTrackRollTransform(
+        progress: 1.0,
+        trackDirection: 1,
+        isEntering: true,
+      );
+      expect(nextOutStart.dy, closeTo(0.0, 0.001));
+      expect(nextOutMid.dy, lessThan(0));
+      expect(nextInEarly.dy, greaterThan(0));
+      // Lockstep full-viewport separation: inDy - outDy == travelPx at EVERY frame (0px overlap!)
+      for (double p = 0.0; p <= 1.001; p += 0.05) {
+        final outT = computeTrackRollTransform(
+          progress: p.clamp(0.0, 1.0),
+          trackDirection: 1,
+          isEntering: false,
+          travelPx: 360.0,
+        );
+        final inT = computeTrackRollTransform(
+          progress: p.clamp(0.0, 1.0),
+          trackDirection: 1,
+          isEntering: true,
+          travelPx: 360.0,
+        );
+        expect(inT.dy - outT.dy, closeTo(360.0, 0.001));
+      }
+      expect(nextInDone.dy, closeTo(0.0, 0.001));
+      expect(nextInDone.opacity, closeTo(1.0, 0.001));
+
+      // Prev (-1): exact vertical mirror — old slides DOWN (dy > 0), new slides DOWN from top (dy < 0 -> 0)
+      final prevOutMid = computeTrackRollTransform(
+        progress: 0.30,
+        trackDirection: -1,
+        isEntering: false,
+      );
+      final prevInEarly = computeTrackRollTransform(
+        progress: 0.30,
+        trackDirection: -1,
+        isEntering: true,
+      );
+      expect(prevOutMid.dy, closeTo(-nextOutMid.dy, 0.001));
+      expect(prevInEarly.dy, closeTo(-nextInEarly.dy, 0.001));
+    });
+
+    test('PlaybackPositionNotifier commitSeek drops stale pre-seek ticks preventing jump flicker', () {
+      final container = ProviderContainer();
+      addTearDown(container.dispose);
+      final notifier = container.read(playbackPositionProvider.notifier);
+
+      // Simulate active seek to 95_000ms returning generationId = 5
+      notifier.setScrubbing(true, previewPositionMs: 95000);
+      // Stale tick arriving while seek is in flight MUST be ignored
+      notifier.applyPosition(
+        PositionEvent(
+          positionMs: BigInt.from(42000),
+          durationMs: BigInt.from(200000),
+          generationId: BigInt.from(4),
+        ),
+      );
+      expect(container.read(playbackPositionProvider).positionMs, 95000);
+
+      // Commit seek with new generationId = 5 -> late gen=4 tick STILL rejected!
+      notifier.commitSeek(positionMs: 95000, generationId: BigInt.from(5));
+      notifier.applyPosition(
+        PositionEvent(
+          positionMs: BigInt.from(42500),
+          durationMs: BigInt.from(200000),
+          generationId: BigInt.from(4),
+        ),
+      );
+      expect(container.read(playbackPositionProvider).positionMs, 95000);
+
+      // New gen=5 tick advances normally
+      notifier.applyPosition(
+        PositionEvent(
+          positionMs: BigInt.from(95200),
+          durationMs: BigInt.from(200000),
+          generationId: BigInt.from(5),
+        ),
+      );
+      expect(container.read(playbackPositionProvider).positionMs, 95200);
+    });
+
+    test('UiPrefsNotifier hydrates and persists lyrics priority & font size', () async {
+      final container = ProviderContainer();
+      addTearDown(container.dispose);
+      final notifier = container.read(uiPrefsProvider.notifier);
+
+      notifier.hydrateFromSettings([
+        const SettingEntryDto(key: 'ui.lyrics_priority', value: 'lrc'),
+        const SettingEntryDto(key: 'ui.lyrics_font_size', value: '24'),
+      ]);
+      expect(
+        container.read(uiPrefsProvider).lyricsPriority,
+        LyricsSourcePriorityDto.lrcFirst,
+      );
+      expect(container.read(uiPrefsProvider).lyricsFontSize, 24.0);
+
+      await notifier.setLyricsFontSize(99.0);
+      expect(
+        container.read(uiPrefsProvider).lyricsFontSize,
+        UiPrefsState.maxLyricsFontSize,
+      );
+
+      notifier.resetToDefaults();
+      expect(
+        container.read(uiPrefsProvider).lyricsPriority,
+        LyricsSourcePriorityDto.embeddedFirst,
+      );
+      expect(
+        container.read(uiPrefsProvider).lyricsFontSize,
+        UiPrefsState.defaultLyricsFontSize,
+      );
+    });
+
+    testWidgets(
+      'Player page swipes Cover <-> Lyrics both ways, exposes left priority & right font controls, and shows "...静听松风寒..." when lyrics are absent',
+      (tester) async {
+        tester.view.physicalSize = const Size(412, 915);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.reset);
+
+        final container = ProviderContainer();
+        addTearDown(container.dispose);
+
+        container.read(trackLyricsProvider.notifier).setResolvedLyrics(
+          TrackLyricsDto(
+            trackId: 42,
+            activeSource: LyricsSourceKindDto.embedded,
+            hasEmbedded: true,
+            hasLrcFile: true,
+            isSynced: true,
+            lines: [
+              LyricLineDto(
+                timeMs: BigInt.from(0),
+                text: '薄紅の時を彩る花びら',
+                translation: '点缀淡红时光的花瓣',
+              ),
+              LyricLineDto(
+                timeMs: BigInt.from(5000),
+                text: 'ひらひら舞う光の中',
+              ),
+            ],
+          ),
+        );
+
+        await tester.pumpWidget(
+          UncontrolledProviderScope(
+            container: container,
+            child: MaterialApp(
+              theme: buildWindChimeThemeData(WindChimeGlassTheme.fromState()),
+              home: const Scaffold(body: WindChimePlayerPage()),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        // Initially shows Cover (lyrics hidden)
+        expect(find.byType(WindChimeVinylDisc), findsOneWidget);
+        expect(find.text('内嵌优先'), findsNothing);
+
+        // Swipe LEFT on cover -> switches to Lyrics entering from RIGHT (+1)
+        final zone = find.byKey(
+          const ValueKey<String>('player_cover_lyrics_gesture_zone'),
+        );
+        await tester.drag(zone, const Offset(-140, 0));
+        await tester.pumpAndSettle();
+
+        expect(
+          container.read(shellNavigationProvider).playerLyricsVisible,
+          isTrue,
+        );
+        expect(
+          container.read(shellNavigationProvider).playerLyricsDirection,
+          1,
+        );
+        expect(find.text('内嵌优先'), findsOneWidget);
+        expect(find.text('LRC优先'), findsOneWidget);
+        expect(find.text('A-'), findsOneWidget);
+        expect(find.text('18'), findsOneWidget);
+        expect(find.text('A+'), findsOneWidget);
+        expect(find.text('薄紅の時を彩る花びら'), findsOneWidget);
+        expect(find.text('点缀淡红时光的花瓣'), findsOneWidget);
+
+        // Left control: switch to LRC优先; Right control: increase font size 18 -> 20
+        await tester.tap(find.text('LRC优先'));
+        await tester.tap(find.text('A+'));
+        await tester.pumpAndSettle();
+        expect(
+          container.read(uiPrefsProvider).lyricsPriority,
+          LyricsSourcePriorityDto.lrcFirst,
+        );
+        expect(container.read(uiPrefsProvider).lyricsFontSize, 20.0);
+        expect(find.text('20'), findsOneWidget);
+
+        // Swipe RIGHT on lyrics -> returns to Album Cover entering from LEFT (-1)
+        await tester.drag(zone, const Offset(140, 0));
+        await tester.pumpAndSettle();
+        expect(
+          container.read(shellNavigationProvider).playerLyricsVisible,
+          isFalse,
+        );
+        expect(
+          container.read(shellNavigationProvider).playerLyricsDirection,
+          -1,
+        );
+        expect(find.byType(WindChimeVinylDisc), findsOneWidget);
+
+        // Swipe RIGHT on cover -> switches to Lyrics entering from LEFT (-1)
+        await tester.drag(zone, const Offset(140, 0));
+        await tester.pumpAndSettle();
+        expect(
+          container.read(shellNavigationProvider).playerLyricsVisible,
+          isTrue,
+        );
+        expect(
+          container.read(shellNavigationProvider).playerLyricsDirection,
+          -1,
+        );
+
+        // Switching to a track with NO lyrics stays on Lyrics view and displays "...静听松风寒..."!
+        container.read(trackLyricsProvider.notifier).setResolvedLyrics(
+          const TrackLyricsDto(
+            trackId: 99,
+            activeSource: LyricsSourceKindDto.none,
+            hasEmbedded: false,
+            hasLrcFile: false,
+            isSynced: false,
+            lines: [],
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(
+          container.read(shellNavigationProvider).playerLyricsVisible,
+          isTrue,
+        );
+        expect(find.text('...静听松风寒...'), findsOneWidget);
+        expect(find.byType(WindChimeVinylDisc), findsNothing);
+
+        // Even from Cover on a no-lyrics track, swiping left opens Lyrics showing "...静听松风寒..."
+        await tester.drag(zone, const Offset(140, 0));
+        await tester.pumpAndSettle();
+        expect(find.byType(WindChimeVinylDisc), findsOneWidget);
+        await tester.drag(zone, const Offset(-140, 0));
+        await tester.pumpAndSettle();
+        expect(find.text('...静听松风寒...'), findsOneWidget);
       },
     );
   });

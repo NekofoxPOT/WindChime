@@ -2,9 +2,14 @@
 //! multi-value artist splitting, and unified tag/cover extraction for WindChime (铃音).
 
 pub mod extractor;
+pub mod lyrics;
 
 pub use extractor::{
     extract_audio_metadata, is_supported_audio_path, ExtractedAudioFile, MetadataError,
+};
+pub use lyrics::{
+    decode_lyrics_bytes, extract_embedded_lyrics, load_sidecar_lrc, parse_lyrics_text,
+    resolve_track_lyrics, LyricLine, LyricsSourceKind, LyricsSourcePriority, ResolvedTrackLyrics,
 };
 
 use std::fs::File;

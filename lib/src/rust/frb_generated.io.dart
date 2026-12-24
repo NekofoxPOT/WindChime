@@ -106,6 +106,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   int dco_decode_box_autoadd_u_32(dynamic raw);
 
   @protected
+  BigInt dco_decode_box_autoadd_u_64(dynamic raw);
+
+  @protected
   CoverPaletteDto dco_decode_cover_palette_dto(dynamic raw);
 
   @protected
@@ -169,6 +172,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<LibraryScopeDto> dco_decode_list_library_scope_dto(dynamic raw);
 
   @protected
+  List<LyricLineDto> dco_decode_list_lyric_line_dto(dynamic raw);
+
+  @protected
   Int64List dco_decode_list_prim_i_64_strict(dynamic raw);
 
   @protected
@@ -185,6 +191,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<TrackSummaryDto> dco_decode_list_track_summary_dto(dynamic raw);
+
+  @protected
+  LyricLineDto dco_decode_lyric_line_dto(dynamic raw);
+
+  @protected
+  LyricsSourceKindDto dco_decode_lyrics_source_kind_dto(dynamic raw);
+
+  @protected
+  LyricsSourcePriorityDto dco_decode_lyrics_source_priority_dto(dynamic raw);
 
   @protected
   M3uImportReportDto dco_decode_m_3_u_import_report_dto(dynamic raw);
@@ -214,6 +229,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   int? dco_decode_opt_box_autoadd_u_32(dynamic raw);
+
+  @protected
+  BigInt? dco_decode_opt_box_autoadd_u_64(dynamic raw);
 
   @protected
   PageRequestDto dco_decode_page_request_dto(dynamic raw);
@@ -259,6 +277,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   TrackFilterDto dco_decode_track_filter_dto(dynamic raw);
+
+  @protected
+  TrackLyricsDto dco_decode_track_lyrics_dto(dynamic raw);
 
   @protected
   TrackPageDto dco_decode_track_page_dto(dynamic raw);
@@ -383,6 +404,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   int sse_decode_box_autoadd_u_32(SseDeserializer deserializer);
 
   @protected
+  BigInt sse_decode_box_autoadd_u_64(SseDeserializer deserializer);
+
+  @protected
   CoverPaletteDto sse_decode_cover_palette_dto(SseDeserializer deserializer);
 
   @protected
@@ -462,6 +486,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  List<LyricLineDto> sse_decode_list_lyric_line_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   Int64List sse_decode_list_prim_i_64_strict(SseDeserializer deserializer);
 
   @protected
@@ -482,6 +511,19 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<TrackSummaryDto> sse_decode_list_track_summary_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  LyricLineDto sse_decode_lyric_line_dto(SseDeserializer deserializer);
+
+  @protected
+  LyricsSourceKindDto sse_decode_lyrics_source_kind_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  LyricsSourcePriorityDto sse_decode_lyrics_source_priority_dto(
     SseDeserializer deserializer,
   );
 
@@ -521,6 +563,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   int? sse_decode_opt_box_autoadd_u_32(SseDeserializer deserializer);
+
+  @protected
+  BigInt? sse_decode_opt_box_autoadd_u_64(SseDeserializer deserializer);
 
   @protected
   PageRequestDto sse_decode_page_request_dto(SseDeserializer deserializer);
@@ -570,6 +615,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   TrackFilterDto sse_decode_track_filter_dto(SseDeserializer deserializer);
+
+  @protected
+  TrackLyricsDto sse_decode_track_lyrics_dto(SseDeserializer deserializer);
 
   @protected
   TrackPageDto sse_decode_track_page_dto(SseDeserializer deserializer);
@@ -718,6 +766,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_box_autoadd_u_32(int self, SseSerializer serializer);
 
   @protected
+  void sse_encode_box_autoadd_u_64(BigInt self, SseSerializer serializer);
+
+  @protected
   void sse_encode_cover_palette_dto(
     CoverPaletteDto self,
     SseSerializer serializer,
@@ -823,6 +874,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_lyric_line_dto(
+    List<LyricLineDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_prim_i_64_strict(
     Int64List self,
     SseSerializer serializer,
@@ -855,6 +912,21 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_list_track_summary_dto(
     List<TrackSummaryDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_lyric_line_dto(LyricLineDto self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_lyrics_source_kind_dto(
+    LyricsSourceKindDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_lyrics_source_priority_dto(
+    LyricsSourcePriorityDto self,
     SseSerializer serializer,
   );
 
@@ -902,6 +974,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_opt_box_autoadd_u_32(int? self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_opt_box_autoadd_u_64(BigInt? self, SseSerializer serializer);
 
   @protected
   void sse_encode_page_request_dto(
@@ -969,6 +1044,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_track_filter_dto(
     TrackFilterDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_track_lyrics_dto(
+    TrackLyricsDto self,
     SseSerializer serializer,
   );
 

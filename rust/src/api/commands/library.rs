@@ -4,13 +4,16 @@ use windchime_bridge::library::{
     self, CoverRecord, FolderListing, GroupKind, GroupSummaryRow, TrackDetailRow, TrackFilter,
     TrackSummaryRow,
 };
-use windchime_bridge::metadata::{AudioFormat, QualityBadge};
+use windchime_bridge::metadata::{
+    resolve_track_lyrics, AudioFormat, LyricsSourceKind, LyricsSourcePriority, QualityBadge,
+};
 
 use crate::api::dto::{
     ApiError, AudioFormatDto, CoverPaletteDto, FolderEntryDto, FolderListingDto, FolderPlaylistDto,
     GroupKindDto, GroupPageDto, GroupSummaryDto, LibraryRootDto, LibraryRootKindDto,
-    LibraryScopeDto, M3uImportReportDto, PageRequestDto, QualityBadgeDto, TrackDetailDto,
-    TrackFilterDto, TrackPageDto, TrackSummaryDto,
+    LibraryScopeDto, LyricLineDto, LyricsSourceKindDto, LyricsSourcePriorityDto,
+    M3uImportReportDto, PageRequestDto, QualityBadgeDto, TrackDetailDto, TrackFilterDto,
+    TrackLyricsDto, TrackPageDto, TrackSummaryDto,
 };
 use crate::runtime::{map_root_kind_to_domain, map_root_to_dto, now_unix_ms, runtime};
 
@@ -205,6 +208,48 @@ pub fn get_track_detail(track_id: i64) -> Result<TrackDetailDto, ApiError> {
             .map_err(|e| ApiError::storage(e.to_string()))?
             .ok_or_else(|| ApiError::not_found(format!("track {track_id} not found")))?;
         Ok(map_track_detail(row))
+    })
+}
+
+/// Resolves embedded or same-directory `.lrc` lyrics for `track_id` honoring `priority`.
+pub fn get_track_lyrics(
+    track_id: i64,
+    priority: LyricsSourcePriorityDto,
+) -> Result<TrackLyricsDto, ApiError> {
+    let track_path = runtime().with_db(|conn| {
+        let row = library::get_track_detail(conn, track_id)
+            .map_err(|e| ApiError::storage(e.to_string()))?
+            .ok_or_else(|| ApiError::not_found(format!("track {track_id} not found")))?;
+        Ok(row.path)
+    })?;
+
+    let domain_priority = match priority {
+        LyricsSourcePriorityDto::EmbeddedFirst => LyricsSourcePriority::EmbeddedFirst,
+        LyricsSourcePriorityDto::LrcFirst => LyricsSourcePriority::LrcFirst,
+    };
+    let resolved = resolve_track_lyrics(std::path::Path::new(&track_path), domain_priority);
+
+    let active_source = match resolved.active_source {
+        LyricsSourceKind::None => LyricsSourceKindDto::None,
+        LyricsSourceKind::Embedded => LyricsSourceKindDto::Embedded,
+        LyricsSourceKind::LrcFile => LyricsSourceKindDto::LrcFile,
+    };
+
+    Ok(TrackLyricsDto {
+        track_id,
+        active_source,
+        has_embedded: resolved.has_embedded,
+        has_lrc_file: resolved.has_lrc_file,
+        is_synced: resolved.is_synced,
+        lines: resolved
+            .lines
+            .into_iter()
+            .map(|line| LyricLineDto {
+                time_ms: line.time_ms,
+                text: line.text,
+                translation: line.translation,
+            })
+            .collect(),
     })
 }
 

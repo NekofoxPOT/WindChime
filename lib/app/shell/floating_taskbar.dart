@@ -467,6 +467,9 @@ class _WindChimeFloatingTaskbarState
     final targetOffset = goNext ? -_miniSlotWidth : _miniSlotWidth;
 
     // Trigger Rust track switch right away so audio responds with zero artificial delay
+    ref
+        .read(playbackProvider.notifier)
+        .hintTrackSwitchDirection(goNext ? 1 : -1);
     if (goNext) {
       unawaited(rust_pb.nextTrack());
     } else {

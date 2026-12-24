@@ -153,6 +153,8 @@ class PlaybackViewState {
     this.positionMs = 0,
     this.durationMs = 0,
     this.isScrubbing = false,
+    this.trackSwitchDirection = 1,
+    this.trackSwitchSeq = 0,
   });
 
   factory PlaybackViewState.initial() =>
@@ -171,6 +173,9 @@ class PlaybackViewState {
   final int positionMs;
   final int durationMs;
   final bool isScrubbing;
+  /// `+1` for Next track / auto-advance, `-1` for Previous track.
+  final int trackSwitchDirection;
+  final int trackSwitchSeq;
 
   // Guard: never report Playing (nor spin vinyl) when no track is loaded.
   bool get isPlaying => status == PlaybackStatusDto.playing && track != null;
@@ -230,6 +235,8 @@ class PlaybackViewState {
     int? positionMs,
     int? durationMs,
     bool? isScrubbing,
+    int? trackSwitchDirection,
+    int? trackSwitchSeq,
   }) {
     return PlaybackViewState(
       generationId: generationId ?? this.generationId,
@@ -247,6 +254,9 @@ class PlaybackViewState {
       positionMs: positionMs ?? this.positionMs,
       durationMs: durationMs ?? this.durationMs,
       isScrubbing: isScrubbing ?? this.isScrubbing,
+      trackSwitchDirection:
+          trackSwitchDirection ?? this.trackSwitchDirection,
+      trackSwitchSeq: trackSwitchSeq ?? this.trackSwitchSeq,
     );
   }
 }
@@ -389,6 +399,8 @@ class UiPrefsState {
     this.buttonHighlightEnabled = true,
     this.hapticEnabled = true,
     this.hapticStrength = WindChimeHaptics.defaultStrength,
+    this.lyricsPriority = LyricsSourcePriorityDto.embeddedFirst,
+    this.lyricsFontSize = 18.0,
     this.tabs = defaultTabs,
     this.audioBackendPref = AudioBackendPreferenceDto.aAudio,
     this.onboardingDone = true,
@@ -414,11 +426,17 @@ class UiPrefsState {
     LibraryTabEntry(id: LibraryTabId.dsd, enabled: true),
   ];
 
+  static const double minLyricsFontSize = 14.0;
+  static const double maxLyricsFontSize = 28.0;
+  static const double defaultLyricsFontSize = 18.0;
+
   final Color accentColor;
   final double blurIntensity;
   final bool buttonHighlightEnabled;
   final bool hapticEnabled;
   final double hapticStrength;
+  final LyricsSourcePriorityDto lyricsPriority;
+  final double lyricsFontSize;
   final List<LibraryTabEntry> tabs;
   final AudioBackendPreferenceDto audioBackendPref;
   final bool onboardingDone;
@@ -438,6 +456,8 @@ class UiPrefsState {
     bool? buttonHighlightEnabled,
     bool? hapticEnabled,
     double? hapticStrength,
+    LyricsSourcePriorityDto? lyricsPriority,
+    double? lyricsFontSize,
     List<LibraryTabEntry>? tabs,
     AudioBackendPreferenceDto? audioBackendPref,
     bool? onboardingDone,
@@ -456,6 +476,8 @@ class UiPrefsState {
           buttonHighlightEnabled ?? this.buttonHighlightEnabled,
       hapticEnabled: hapticEnabled ?? this.hapticEnabled,
       hapticStrength: hapticStrength ?? this.hapticStrength,
+      lyricsPriority: lyricsPriority ?? this.lyricsPriority,
+      lyricsFontSize: lyricsFontSize ?? this.lyricsFontSize,
       tabs: tabs ?? this.tabs,
       audioBackendPref: audioBackendPref ?? this.audioBackendPref,
       onboardingDone: onboardingDone ?? this.onboardingDone,
@@ -499,8 +521,23 @@ final engineBootstrapProvider =
     );
 
 class PlaybackNotifier extends Notifier<PlaybackViewState> {
+  int? _pendingSwitchDir;
+  DateTime? _pendingSwitchAt;
+
   @override
-  PlaybackViewState build() => PlaybackViewState.initial();
+  PlaybackViewState build() {
+    _pendingSwitchDir = null;
+    _pendingSwitchAt = null;
+    return PlaybackViewState.initial();
+  }
+
+  /// Hints the intentional track transition direction (`+1` Next, `-1` Prev) right before
+  /// invoking Rust `nextTrack()` / `prevTrack()` so lyrics roll in the authentic direction
+  /// even across wrap-around or shuffle jumps.
+  void hintTrackSwitchDirection(int direction) {
+    _pendingSwitchDir = direction < 0 ? -1 : 1;
+    _pendingSwitchAt = DateTime.now();
+  }
 
   void applyPlaybackState(PlaybackStateEvent ev) {
     if (ev.generationId < state.generationId) return;
@@ -516,6 +553,29 @@ class PlaybackNotifier extends Notifier<PlaybackViewState> {
   void applyNowPlaying(NowPlayingEvent ev) {
     if (ev.generationId < state.generationId) return;
     final dur = ev.track?.durationMs.toInt() ?? 0;
+    final bool trackChanged =
+        ev.track != null &&
+        state.track != null &&
+        ev.track!.id != state.track!.id;
+    int switchDir = state.trackSwitchDirection;
+    int switchSeq = state.trackSwitchSeq;
+    if (trackChanged) {
+      final hasFreshHint =
+          _pendingSwitchDir != null &&
+          _pendingSwitchAt != null &&
+          DateTime.now().difference(_pendingSwitchAt!) <
+              const Duration(milliseconds: 1500);
+      if (hasFreshHint) {
+        switchDir = _pendingSwitchDir!;
+      } else if (ev.queueIndex != null && state.queueIndex != null) {
+        switchDir = ev.queueIndex! < state.queueIndex! ? -1 : 1;
+      } else {
+        switchDir = 1;
+      }
+      _pendingSwitchDir = null;
+      _pendingSwitchAt = null;
+      switchSeq += 1;
+    }
     state = state.copyWith(
       generationId: ev.generationId,
       queueIndex: ev.queueIndex,
@@ -531,6 +591,8 @@ class PlaybackNotifier extends Notifier<PlaybackViewState> {
       isFavorite: ev.track?.isFavorite ?? state.isFavorite,
       durationMs: dur > 0 ? dur : (ev.track == null ? 0 : state.durationMs),
       positionMs: ev.track == null ? 0 : state.positionMs,
+      trackSwitchDirection: switchDir,
+      trackSwitchSeq: switchSeq,
     );
   }
 
@@ -621,6 +683,22 @@ class PlaybackPositionNotifier extends Notifier<PlaybackPositionState> {
     state = state.copyWith(
       isScrubbing: scrubbing,
       positionMs: previewPositionMs ?? state.positionMs,
+    );
+  }
+
+  /// Atomically commits a completed seek with its returned [generationId] so any in-flight
+  /// pre-seek `PositionEvent` from an older generation is strictly dropped (zero bounce!).
+  void commitSeek({
+    required int positionMs,
+    required BigInt generationId,
+  }) {
+    final nextGen = generationId > state.generationId
+        ? generationId
+        : state.generationId;
+    state = state.copyWith(
+      generationId: nextGen,
+      positionMs: positionMs,
+      isScrubbing: false,
     );
   }
 }
@@ -1040,6 +1118,8 @@ class UiPrefsNotifier extends Notifier<UiPrefsState> {
     bool highlight = state.buttonHighlightEnabled;
     bool hapticEnabled = state.hapticEnabled;
     double hapticStrength = state.hapticStrength;
+    LyricsSourcePriorityDto lyricsPriority = state.lyricsPriority;
+    double lyricsFontSize = state.lyricsFontSize;
     List<LibraryTabEntry> tabs = state.tabs;
     AudioBackendPreferenceDto backend = state.audioBackendPref;
     bool onboardingDone = false;
@@ -1073,6 +1153,20 @@ class UiPrefsNotifier extends Notifier<UiPrefsState> {
             hapticStrength = normalized.clamp(
               WindChimeHaptics.minStrength,
               WindChimeHaptics.maxStrength,
+            );
+          }
+          break;
+        case 'ui.lyrics_priority':
+          lyricsPriority = entry.value.trim().toLowerCase() == 'lrc'
+              ? LyricsSourcePriorityDto.lrcFirst
+              : LyricsSourcePriorityDto.embeddedFirst;
+          break;
+        case 'ui.lyrics_font_size':
+          final parsed = double.tryParse(entry.value);
+          if (parsed != null) {
+            lyricsFontSize = parsed.clamp(
+              UiPrefsState.minLyricsFontSize,
+              UiPrefsState.maxLyricsFontSize,
             );
           }
           break;
@@ -1115,6 +1209,8 @@ class UiPrefsNotifier extends Notifier<UiPrefsState> {
       buttonHighlightEnabled: highlight,
       hapticEnabled: hapticEnabled,
       hapticStrength: hapticStrength,
+      lyricsPriority: lyricsPriority,
+      lyricsFontSize: lyricsFontSize,
       tabs: tabs,
       audioBackendPref: backend,
       onboardingDone: onboardingDone,
@@ -1197,6 +1293,25 @@ class UiPrefsNotifier extends Notifier<UiPrefsState> {
       'ui.haptic_strength',
       (clamped * 100).round().toString(),
     );
+  }
+
+  Future<void> setLyricsPriority(LyricsSourcePriorityDto priority) async {
+    if (state.lyricsPriority == priority) return;
+    state = state.copyWith(lyricsPriority: priority);
+    await _persistSetting(
+      'ui.lyrics_priority',
+      priority == LyricsSourcePriorityDto.lrcFirst ? 'lrc' : 'embedded',
+    );
+  }
+
+  Future<void> setLyricsFontSize(double size) async {
+    final clamped = size.clamp(
+      UiPrefsState.minLyricsFontSize,
+      UiPrefsState.maxLyricsFontSize,
+    );
+    if ((state.lyricsFontSize - clamped).abs() < 0.01) return;
+    state = state.copyWith(lyricsFontSize: clamped);
+    await _persistSetting('ui.lyrics_font_size', clamped.toStringAsFixed(0));
   }
 
   Future<void> markOnboardingDone() async {
@@ -1329,6 +1444,122 @@ class UiPrefsNotifier extends Notifier<UiPrefsState> {
 final uiPrefsProvider = NotifierProvider<UiPrefsNotifier, UiPrefsState>(
   UiPrefsNotifier.new,
 );
+
+/// Resolved lyrics state for the currently active playback track.
+@immutable
+class TrackLyricsViewState {
+  const TrackLyricsViewState({
+    this.trackId,
+    this.priority = LyricsSourcePriorityDto.embeddedFirst,
+    this.loading = false,
+    this.data,
+  });
+
+  final int? trackId;
+  final LyricsSourcePriorityDto priority;
+  final bool loading;
+  final TrackLyricsDto? data;
+
+  bool get hasLyrics =>
+      data != null &&
+      data!.activeSource != LyricsSourceKindDto.none &&
+      data!.lines.isNotEmpty;
+
+  TrackLyricsViewState copyWith({
+    int? trackId,
+    bool clearTrackId = false,
+    LyricsSourcePriorityDto? priority,
+    bool? loading,
+    TrackLyricsDto? data,
+    bool clearData = false,
+  }) {
+    return TrackLyricsViewState(
+      trackId: clearTrackId ? null : (trackId ?? this.trackId),
+      priority: priority ?? this.priority,
+      loading: loading ?? this.loading,
+      data: clearData ? null : (data ?? this.data),
+    );
+  }
+}
+
+class TrackLyricsNotifier extends Notifier<TrackLyricsViewState> {
+  int _requestSeq = 0;
+
+  @override
+  TrackLyricsViewState build() => const TrackLyricsViewState();
+
+  /// Loads embedded/LRC lyrics for [trackId] under [priority], dropping stale out-of-order responses.
+  Future<void> loadForTrack(
+    int? trackId,
+    LyricsSourcePriorityDto priority, {
+    bool forceReload = false,
+  }) async {
+    if (trackId == null) {
+      _requestSeq++;
+      if (state.trackId != null || state.data != null || state.loading) {
+        state = TrackLyricsViewState(priority: priority);
+      }
+      return;
+    }
+
+    if (!forceReload &&
+        state.trackId == trackId &&
+        state.priority == priority &&
+        (state.loading || state.data?.trackId == trackId)) {
+      return;
+    }
+
+    final seq = ++_requestSeq;
+    // Keep previous track's `data` intact for the ~2ms Rust lookup so the Lyrics viewport
+    // can snapshot old lines and roll smoothly Old -> New without a blank-frame flash!
+    state = state.copyWith(
+      trackId: trackId,
+      priority: priority,
+      loading: true,
+    );
+
+    try {
+      final resolved = await rust_lib.getTrackLyrics(
+        trackId: trackId,
+        priority: priority,
+      );
+      if (seq != _requestSeq) return;
+      state = TrackLyricsViewState(
+        trackId: trackId,
+        priority: priority,
+        loading: false,
+        data: resolved,
+      );
+    } catch (_) {
+      if (seq != _requestSeq) return;
+      state = TrackLyricsViewState(
+        trackId: trackId,
+        priority: priority,
+        loading: false,
+        data: null,
+      );
+    }
+  }
+
+  /// Directly injects resolved lyrics state (used by widget tests without live Rust runtime).
+  void setResolvedLyrics(
+    TrackLyricsDto? data, {
+    LyricsSourcePriorityDto? priority,
+  }) {
+    _requestSeq++;
+    state = TrackLyricsViewState(
+      trackId: data?.trackId,
+      priority: priority ?? state.priority,
+      loading: false,
+      data: data,
+    );
+  }
+}
+
+final trackLyricsProvider =
+    NotifierProvider<TrackLyricsNotifier, TrackLyricsViewState>(
+      TrackLyricsNotifier.new,
+    );
 
 /// Derived O(1) Liquid Glass theme combining persisted UI prefs + active cover luminance.
 final windChimeGlassThemeProvider = Provider<WindChimeGlassTheme>((ref) {
@@ -1586,11 +1817,22 @@ class WindChimeEngineController {
 
   Future<void> seekAndSync(int positionMs) async {
     final clamped = positionMs < 0 ? 0 : positionMs;
+    // Lock incoming 5Hz ticks to the optimistic target while Rust advances its seek generation,
+    // preventing stale pre-seek ticks from snapping lyrics/progress back and forth!
     _ref
         .read(playbackPositionProvider.notifier)
-        .setScrubbing(false, previewPositionMs: clamped);
-    await rust_pb.seekTo(positionMs: BigInt.from(clamped));
-    await _syncAndroidNotification(reason: 'seek');
+        .setScrubbing(true, previewPositionMs: clamped);
+    try {
+      final nextGen = await rust_pb.seekTo(positionMs: BigInt.from(clamped));
+      _ref
+          .read(playbackPositionProvider.notifier)
+          .commitSeek(positionMs: clamped, generationId: nextGen);
+      await _syncAndroidNotification(reason: 'seek');
+    } catch (_) {
+      _ref
+          .read(playbackPositionProvider.notifier)
+          .setScrubbing(false, previewPositionMs: clamped);
+    }
   }
 
   Future<void> toggleCurrentFavorite() async {
@@ -1655,9 +1897,11 @@ class WindChimeEngineController {
           }
           break;
         case 'next':
+          _ref.read(playbackProvider.notifier).hintTrackSwitchDirection(1);
           await rust_pb.nextTrack();
           break;
         case 'prev':
+          _ref.read(playbackProvider.notifier).hintTrackSwitchDirection(-1);
           await rust_pb.prevTrack();
           break;
         case 'stop':

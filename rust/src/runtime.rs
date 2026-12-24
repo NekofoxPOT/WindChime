@@ -1809,34 +1809,38 @@ fn run_ticker_loop() {
         let rt = runtime();
         let mut is_actively_playing = false;
 
-        // 1. Position stream: push ONLY while playing (zero idle traffic when paused)
+        // 1. Position stream: push ONLY while playing (zero idle traffic when paused),
+        //    and NEVER emit while an async Seek/LoadAndPlay is still in flight on the decode
+        //    thread (prevents pre-seek position from getting stamped with the new generation_id!).
         if let Some(engine) = rt.audio_engine.get() {
             let snap = engine.snapshot();
             if snap.is_playing {
                 is_actively_playing = true;
-                let ev = if let Ok(mut pos) = rt.position.lock() {
-                    let dur = if snap.duration_ms > 0 {
-                        snap.duration_ms
+                if !snap.position_pending {
+                    let ev = if let Ok(mut pos) = rt.position.lock() {
+                        let dur = if snap.duration_ms > 0 {
+                            snap.duration_ms
+                        } else {
+                            pos.duration_ms
+                        };
+                        let clamped_pos = if dur > 0 {
+                            snap.position_ms.min(dur)
+                        } else {
+                            snap.position_ms
+                        };
+                        let next = PositionEvent {
+                            generation_id: rt.current_generation(),
+                            position_ms: clamped_pos,
+                            duration_ms: dur,
+                        };
+                        *pos = next;
+                        Some(next)
                     } else {
-                        pos.duration_ms
+                        None
                     };
-                    let clamped_pos = if dur > 0 {
-                        snap.position_ms.min(dur)
-                    } else {
-                        snap.position_ms
-                    };
-                    let next = PositionEvent {
-                        generation_id: rt.current_generation(),
-                        position_ms: clamped_pos,
-                        duration_ms: dur,
-                    };
-                    *pos = next;
-                    Some(next)
-                } else {
-                    None
-                };
-                if let Some(ev) = ev {
-                    rt.emit_position(ev);
+                    if let Some(ev) = ev {
+                        rt.emit_position(ev);
+                    }
                 }
             }
         }
