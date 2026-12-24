@@ -49,9 +49,32 @@ Copy-Item -LiteralPath $soSrc -Destination (Join-Path $soDir 'librust_lib_windch
 Write-Host "==> staged $soSrc"
 
 $mode = if ($Release) { '--release' } else { '--debug' }
+
+# Signing: patch ohos/build-profile.json5 from ohos/key.properties (or WINDCHIME_* env vars)
+# for the duration of the build only, then put the original file back so no password is ever
+# left in a tracked file. Run scripts/setup-signing.ps1 -Check to see what would be used.
+$signingScript = Join-Path $PSScriptRoot 'setup-signing.ps1'
+$signingPatched = $false
+$keyProps = Join-Path $root 'ohos\key.properties'
+if ((Test-Path -LiteralPath $keyProps) -or -not [string]::IsNullOrWhiteSpace($env:WINDCHIME_STORE_FILE)) {
+  & powershell -ExecutionPolicy Bypass -File $signingScript -PropertiesFile $keyProps
+  if ($LASTEXITCODE -eq 0) {
+    $signingPatched = $true
+  } else {
+    Write-Warning 'Signing config not applied; the HAP will be built unsigned.'
+  }
+} else {
+  Write-Host "==> no ohos/key.properties (see key.properties.example); building without release signing"
+}
+
 Write-Host "==> flutter build hap $mode"
 Push-Location $root
-try { & $ohosFlutter build hap $mode --no-pub } finally { Pop-Location }
+try { & $ohosFlutter build hap $mode --no-pub } finally {
+  Pop-Location
+  if ($signingPatched) {
+    & powershell -ExecutionPolicy Bypass -File $signingScript -Restore
+  }
+}
 
 if ($Sign) {
   $signDir = Join-Path $root 'ohos\signing'
@@ -61,16 +84,40 @@ if ($Sign) {
     Write-Warning "Signing materials missing under $signDir; skip signing."
     exit 0
   }
+  # hap-sign-tool signs the *unsigned* package by hand; passwords/alias come from
+  # ohos/key.properties (or the WINDCHIME_* env vars) as well.
+  $propsPath = Join-Path $root 'ohos\key.properties'
+  $props = @{}
+  if (Test-Path -LiteralPath $propsPath) {
+    foreach ($line in Get-Content -LiteralPath $propsPath) {
+      $t = $line.Trim()
+      if ($t -eq '' -or $t.StartsWith('#') -or $t.IndexOf('=') -le 0) { continue }
+      $props[$t.Substring(0, $t.IndexOf('=')).Trim()] = $t.Substring($t.IndexOf('=') + 1).Trim()
+    }
+  }
+  $pick = {
+    param($envName, $propName, $fallback)
+    $v = [Environment]::GetEnvironmentVariable($envName)
+    if ([string]::IsNullOrWhiteSpace($v)) { $v = $props[$propName] }
+    if ([string]::IsNullOrWhiteSpace($v)) { $v = $fallback }
+    return $v
+  }
+  $pwd = & $pick 'WINDCHIME_STORE_PASSWORD' 'storePassword' 'windchime_ohos_debug_signing_pass_2026'
+  $keyPwdUsed = & $pick 'WINDCHIME_KEY_PASSWORD' 'keyPassword' $pwd
+  $keyAliasUsed = & $pick 'WINDCHIME_KEY_ALIAS' 'keyAlias' 'openharmony application release'
+  $certUsed = & $pick 'WINDCHIME_CERT_PATH' 'certpath' (Join-Path $signDir 'app-cert-chain.cer')
+  $profileUsed = & $pick 'WINDCHIME_PROFILE' 'profile' (Join-Path $signDir 'windchime.p7b')
+  if (-not [System.IO.Path]::IsPathRooted($certUsed)) { $certUsed = Join-Path $root "ohos\$certUsed" }
+  if (-not [System.IO.Path]::IsPathRooted($profileUsed)) { $profileUsed = Join-Path $root "ohos\$profileUsed" }
   $java = 'C:\HarmonyOS\tool\jre\bin\java.exe'
   $tool = 'C:\HarmonyOS\sdk\default\openharmony\toolchains\lib\hap-sign-tool.jar'
-  $pwd = 'windchime_ohos_debug_signing_pass_2026'
   Write-Host '==> sign-app'
   & $java -jar $tool sign-app `
-    -keyAlias 'openharmony application release' `
+    -keyAlias $keyAliasUsed `
     -signAlg SHA256withECDSA -mode localSign `
-    -appCertFile (Join-Path $signDir 'app-cert-chain.cer') `
-    -profileFile (Join-Path $signDir 'windchime.p7b') `
+    -appCertFile $certUsed `
+    -profileFile $profileUsed `
     -inFile $unsigned -keystoreFile (Join-Path $signDir 'windchime.p12') -outFile $signed `
-    -keyPwd $pwd -keystorePwd $pwd
+    -keyPwd $keyPwdUsed -keystorePwd $pwd
   Write-Host "==> signed: $signed"
 }
