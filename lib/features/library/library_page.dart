@@ -1401,7 +1401,8 @@ class _LibraryTabCardState extends ConsumerState<_LibraryTabCard>
     }
 
     // Virtualized Flat Track List (`SliverFixedExtentList`, NO per-row glass borders!)
-    return NotificationListener<ScrollNotification>(
+    final bool isExternalTab = tab == LibraryTabId.externalTracks;
+    final Widget trackList = NotificationListener<ScrollNotification>(
       onNotification: (notification) {
         if (_hasMoreTracks &&
             !_loading &&
@@ -1422,19 +1423,11 @@ class _LibraryTabCardState extends ConsumerState<_LibraryTabCard>
             parent: AlwaysScrollableScrollPhysics(),
           ),
           slivers: [
-            if (tab == LibraryTabId.externalTracks)
-              SliverToBoxAdapter(
-                child: Padding(
-                  padding: const EdgeInsets.only(top: 12, bottom: 6),
-                  child: Center(
-                    child: _buildAddExternalSongsButton(glass, l10n),
-                  ),
-                ),
-              ),
             SliverPadding(
               padding: EdgeInsets.only(
                 top: drill != null ? 10 : 16,
-                bottom: bottomPad,
+                // Leave room for the floating "add external songs" pill (72 + gap).
+                bottom: bottomPad + (isExternalTab ? 80 : 0),
               ),
               sliver: SliverFixedExtentList.builder(
                 itemExtent: _trackRowExtent,
@@ -1464,17 +1457,33 @@ class _LibraryTabCardState extends ConsumerState<_LibraryTabCard>
         ),
       ),
     );
+
+    if (!isExternalTab) {
+      return trackList;
+    }
+    // External tab: the pill floats above the list, pinned to the bottom of the page.
+    return Stack(
+      children: [
+        Positioned.fill(child: trackList),
+        Positioned(
+          left: 0,
+          right: 0,
+          bottom: 10,
+          child: Center(child: _buildAddExternalSongsButton(glass, l10n)),
+        ),
+      ],
+    );
   }
 
-  /// "Add external songs" pill. Must stay on screen permanently in the external tab, so it is
-  /// shared by the empty prompt and the list header (it disappears if it only lives in the
-  /// empty state, which was the case before).
+  /// "Add external songs" pill. It floats above the list (real backdrop blur), pinned to the
+  /// bottom of the page instead of living inside the scroll flow.
   Widget _buildAddExternalSongsButton(
     WindChimeGlassTheme glass,
     WindChimeL10n l10n,
   ) {
     return WindChimeTactileButton(
       useGlassContainer: true,
+      forceBackdropBlur: true,
       height: 52,
       borderRadius: BorderRadius.circular(26),
       padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 10),
@@ -1487,6 +1496,7 @@ class _LibraryTabCardState extends ConsumerState<_LibraryTabCard>
             height: 32,
             borderRadius: BorderRadius.circular(16),
             alignment: Alignment.center,
+            forceBackdropBlur: true,
             child: Icon(Icons.add_rounded, size: 18, color: fg),
           ),
           const SizedBox(width: 8),
