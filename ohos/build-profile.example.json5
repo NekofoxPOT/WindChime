@@ -1,0 +1,65 @@
+// Template for ohos/build-profile.json5 (the real file is git-ignored).
+//
+//   copy ohos\build-profile.example.json5 ohos\build-profile.json5
+//
+// and replace the "signingConfigs" block with your own signing material.
+// Material paths may be absolute (e.g. E:\key\WindChime\WindChime.p12) or relative to ohos/.
+// Everything inside "material" is a secret: never commit the filled-in build-profile.json5.
+//
+// NOTE: passwords live in this file in plain text (hvigor has no indirection for them),
+// which is exactly why build-profile.json5 is git-ignored.
+//
+// Minimal unsigned version = "signingConfigs": [] (what this template ships with).
+{
+  "app": {
+    "signingConfigs": [
+      // {
+      //   "name": "default",
+      //   "type": "HarmonyOS",
+      //   "material": {
+      //     "storeFile": "E:\\key\\WindChime\\WindChime.p12",
+      //     "storePassword": "<keystore password>",
+      //     "keyAlias": "<key alias>",
+      //     "keyPassword": "<key password>",
+      //     "certpath": "E:\\key\\WindChime\\WindChime.cer",
+      //     "profile": "E:\\key\\WindChime\\WindChime.p7b",
+      //     "signAlg": "SHA256withECDSA"
+      //   }
+      // }
+    ],
+    "products": [
+      {
+        "name": "default",
+        "signingConfig": "default",
+        "compatibleSdkVersion": "26.0.0",
+        "targetSdkVersion": "26.0.1",
+        "runtimeOS": "HarmonyOS",
+      }
+    ],
+    "buildModeSet": [
+      {
+        "name": "debug"
+      },
+      {
+        "name": "profile"
+      },
+      {
+        "name": "release"
+      }
+    ]
+  },
+  "modules": [
+    {
+      "name": "entry",
+      "srcPath": "./entry",
+      "targets": [
+        {
+          "name": "default",
+          "applyToProducts": [
+            "default"
+          ]
+        }
+      ]
+    }
+  ]
+}

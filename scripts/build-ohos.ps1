@@ -16,15 +16,17 @@ param(
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 $ohosFlutter = 'C:\HarmonyOS\ohos_flutter\bin\flutter.bat'
-$sdkHv = 'C:\HarmonyOS\ohos_sdk_hv'
-$ndk = Join-Path $sdkHv '26.0.1\native'
+# SDK root as recorded in ohos/local.properties (sdk.dir). Keep both in sync: hvigor resolves
+# devEco/OpenHarmony SDKs from here, so pointing it at a partial mirror breaks the HAP step.
+$sdk = 'C:\HarmonyOS\sdk'
+$ndk = $sdk + '\default\openharmony\native'
 
 if (-not (Test-Path $ndk)) {
-  Write-Error "Versioned SDK view not found: $ndk (create junctions to C:\HarmonyOS\sdk\default\openharmony\* first)"
+  Write-Error "OpenHarmony native SDK not found: $ndk"
 }
 
-$env:DEVECO_SDK_HOME = $sdkHv
-$env:OHOS_BASE_SDK_HOME = $sdkHv
+$env:DEVECO_SDK_HOME = $sdk
+$env:OHOS_BASE_SDK_HOME = $sdk
 $env:OHOS_SDK_HOME = $ndk
 
 $clang = Join-Path $ndk 'llvm\bin\clang.exe'
@@ -49,6 +51,19 @@ Copy-Item -LiteralPath $soSrc -Destination (Join-Path $soDir 'librust_lib_windch
 Write-Host "==> staged $soSrc"
 
 $mode = if ($Release) { '--release' } else { '--debug' }
+
+# ohos/build-profile.json5 is git-ignored (it carries signing secrets); bootstrap it from the
+# committed template on a fresh checkout so hvigor always has a build profile.
+$buildProfile = Join-Path $root 'ohos\build-profile.json5'
+if (-not (Test-Path -LiteralPath $buildProfile)) {
+  $example = Join-Path $root 'ohos\build-profile.example.json5'
+  if (-not (Test-Path -LiteralPath $example)) {
+    Write-Error "Missing ohos/build-profile.json5 and its template $example"
+  }
+  Copy-Item -LiteralPath $example -Destination $buildProfile -Force
+  Write-Host '==> created ohos/build-profile.json5 from build-profile.example.json5 (unsigned)'
+}
+
 Write-Host "==> flutter build hap $mode"
 Push-Location $root
 try { & $ohosFlutter build hap $mode --no-pub } finally { Pop-Location }
