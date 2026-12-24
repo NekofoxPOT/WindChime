@@ -364,6 +364,19 @@ class WindChimeL10n {
   String get accentColorTitle => isEn ? 'Theme Accent Color' : '修改主题色';
   String get accentColorSubtitle =>
       isEn ? 'Customize UI accent highlight color' : '修改ui的主题高亮颜色';
+  String get accentFromCoverTitle =>
+      isEn ? 'Auto Accent from Cover' : '根据歌曲封面自动配置';
+  String get accentFromCoverSubtitle => isEn
+      ? 'Uses your chosen color when default CD artwork is shown'
+      : '若为默认封面则使用用户设置的主题色';
+  String get fontDisplayTitle => isEn ? 'Font Display' : '字体显示';
+  String fontDisplayModeLabel(FontDisplayMode mode) {
+    return switch (mode) {
+      FontDisplayMode.auto => isEn ? 'Auto' : '自动',
+      FontDisplayMode.light => isEn ? 'Light Text' : '浅色',
+      FontDisplayMode.dark => isEn ? 'Dark Text' : '深色',
+    };
+  }
   String get blurIntensityTitle => isEn ? 'Background Blur' : '背景模糊度';
   String blurIntensitySubtitle(double blur) => blur <= 10
       ? (isEn

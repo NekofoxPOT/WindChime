@@ -389,12 +389,33 @@ class ToastViewState {
   final int seq;
 }
 
+/// User-selectable foreground font contrast polarity (D17 / Settings UI).
+enum FontDisplayMode {
+  auto('auto'),
+  light('light'),
+  dark('dark');
+
+  const FontDisplayMode(this.key);
+  final String key;
+
+  static FontDisplayMode fromKey(String? raw) {
+    final normalized = raw?.trim().toLowerCase();
+    return switch (normalized) {
+      'light' => FontDisplayMode.light,
+      'dark' => FontDisplayMode.dark,
+      _ => FontDisplayMode.auto,
+    };
+  }
+}
+
 /// Persisted UI preferences backed by SQLite `app_kv`.
 @immutable
 class UiPrefsState {
   const UiPrefsState({
     this.uiMode = WindChimeUiMode.fluid,
     this.accentColor = kWindChimeSakuraPink,
+    this.accentFromCover = false,
+    this.fontDisplayMode = FontDisplayMode.auto,
     this.blurIntensity = 50.0,
     this.buttonHighlightEnabled = true,
     this.hapticEnabled = true,
@@ -432,6 +453,8 @@ class UiPrefsState {
 
   final WindChimeUiMode uiMode;
   final Color accentColor;
+  final bool accentFromCover;
+  final FontDisplayMode fontDisplayMode;
   final double blurIntensity;
   final bool buttonHighlightEnabled;
   final bool hapticEnabled;
@@ -455,6 +478,8 @@ class UiPrefsState {
   UiPrefsState copyWith({
     WindChimeUiMode? uiMode,
     Color? accentColor,
+    bool? accentFromCover,
+    FontDisplayMode? fontDisplayMode,
     double? blurIntensity,
     bool? buttonHighlightEnabled,
     bool? hapticEnabled,
@@ -476,6 +501,8 @@ class UiPrefsState {
     return UiPrefsState(
       uiMode: uiMode ?? this.uiMode,
       accentColor: accentColor ?? this.accentColor,
+      accentFromCover: accentFromCover ?? this.accentFromCover,
+      fontDisplayMode: fontDisplayMode ?? this.fontDisplayMode,
       blurIntensity: blurIntensity ?? this.blurIntensity,
       buttonHighlightEnabled:
           buttonHighlightEnabled ?? this.buttonHighlightEnabled,
@@ -1121,6 +1148,8 @@ class UiPrefsNotifier extends Notifier<UiPrefsState> {
   void hydrateFromSettings(List<SettingEntryDto> entries) {
     WindChimeUiMode uiMode = state.uiMode;
     Color accent = state.accentColor;
+    bool accentFromCover = state.accentFromCover;
+    FontDisplayMode fontDisplayMode = state.fontDisplayMode;
     double blur = state.blurIntensity;
     bool highlight = state.buttonHighlightEnabled;
     bool hapticEnabled = state.hapticEnabled;
@@ -1144,6 +1173,12 @@ class UiPrefsNotifier extends Notifier<UiPrefsState> {
         case 'active_color':
           final parsed = _parseHexColor(entry.value);
           if (parsed != null) accent = parsed;
+          break;
+        case 'ui.accent_from_cover':
+          accentFromCover = entry.value == 'true' || entry.value == '1';
+          break;
+        case 'ui.font_display_mode':
+          fontDisplayMode = FontDisplayMode.fromKey(entry.value);
           break;
         case 'ui.blur_intensity':
         case 'blur':
@@ -1220,6 +1255,8 @@ class UiPrefsNotifier extends Notifier<UiPrefsState> {
     state = state.copyWith(
       uiMode: uiMode,
       accentColor: accent,
+      accentFromCover: accentFromCover,
+      fontDisplayMode: fontDisplayMode,
       blurIntensity: blur,
       buttonHighlightEnabled: highlight,
       hapticEnabled: hapticEnabled,
@@ -1359,6 +1396,18 @@ class UiPrefsNotifier extends Notifier<UiPrefsState> {
   }
 
   Future<void> resetAccentColor() => setAccentColor(kWindChimeSakuraPink);
+
+  Future<void> setAccentFromCover(bool enabled) async {
+    if (state.accentFromCover == enabled) return;
+    state = state.copyWith(accentFromCover: enabled);
+    await _persistSetting('ui.accent_from_cover', enabled ? 'true' : 'false');
+  }
+
+  Future<void> setFontDisplayMode(FontDisplayMode mode) async {
+    if (state.fontDisplayMode == mode) return;
+    state = state.copyWith(fontDisplayMode: mode);
+    await _persistSetting('ui.font_display_mode', mode.key);
+  }
 
   void setBlurIntensityPreview(double sigma) {
     state = state.copyWith(blurIntensity: sigma.clamp(0.0, 50.0));
@@ -1593,15 +1642,40 @@ final trackLyricsProvider =
       TrackLyricsNotifier.new,
     );
 
-/// Derived O(1) Liquid Glass theme combining persisted UI prefs + active cover luminance.
+/// Derived O(1) Liquid Glass theme combining persisted UI prefs + active cover luminance
+/// (D17 high-contrast WCAG engine + cover auto-accent with default `CD.png` fallback).
 final windChimeGlassThemeProvider = Provider<WindChimeGlassTheme>((ref) {
   final prefs = ref.watch(uiPrefsProvider);
-  final isLightCover = ref.watch(
+  final autoIsLight = ref.watch(
     playbackProvider.select((s) => s.isLightCover),
   );
+  final palette = ref.watch(playbackProvider.select((s) => s.coverPalette));
+  final mediumCoverPath = ref.watch(
+    playbackProvider.select((s) => s.activeMediumCoverPath),
+  );
+
+  final effectiveIsLight = switch (prefs.fontDisplayMode) {
+    FontDisplayMode.auto => autoIsLight,
+    FontDisplayMode.light => false,
+    FontDisplayMode.dark => true,
+  };
+  final isHighContrast =
+      prefs.fontDisplayMode == FontDisplayMode.auto &&
+      (palette?.isHighContrast ?? false);
+  final hasCustomCover =
+      mediumCoverPath != null && mediumCoverPath.isNotEmpty;
+  final effectiveAccent = resolveCoverAutoAccentColor(
+    userAccent: prefs.accentColor,
+    accentFromCover: prefs.accentFromCover,
+    hasCustomCover: hasCustomCover,
+    palette: palette,
+    isLightCover: effectiveIsLight,
+  );
+
   return WindChimeGlassTheme.fromState(
-    accentColor: prefs.accentColor,
-    isLightCover: isLightCover,
+    accentColor: effectiveAccent,
+    isLightCover: effectiveIsLight,
+    isHighContrastCover: isHighContrast,
     blurIntensity: prefs.blurIntensity,
     buttonHighlightEnabled: prefs.buttonHighlightEnabled,
   );

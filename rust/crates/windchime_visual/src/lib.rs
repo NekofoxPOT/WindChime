@@ -78,11 +78,15 @@ impl RgbColor {
     }
 }
 
-/// Extracted ambient visual attributes of a cover image.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// Extracted ambient visual attributes of a cover image (WCAG 2.1 + regional luminance, D17).
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct CoverPalette {
     pub avg_luma: u8,
     pub is_light: bool,
+    pub is_high_contrast: bool,
+    pub luma_std: f32,
+    pub top_luma: u8,
+    pub bottom_luma: u8,
     pub primary_color: RgbColor,
     pub dominant_colors: [RgbColor; 3],
 }
@@ -92,6 +96,10 @@ impl CoverPalette {
         Self {
             avg_luma,
             is_light: avg_luma > COVER_LIGHT_LUMA_THRESHOLD,
+            is_high_contrast: false,
+            luma_std: 0.0,
+            top_luma: avg_luma,
+            bottom_luma: avg_luma,
             primary_color: dominant_colors[0],
             dominant_colors,
         }
@@ -99,7 +107,7 @@ impl CoverPalette {
 }
 
 /// Result of hashing, analyzing, and persisting a two-tier WebP cover into disk cache.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct ProcessedCover {
     pub cover_hash: String,
     pub thumb_path: PathBuf,
@@ -154,20 +162,57 @@ pub fn cover_cache_paths(cache_dir: &Path, cover_hash: &str) -> (PathBuf, PathBu
     (thumb, medium)
 }
 
-/// Runs the WindChime visual analysis algorithm on RGBA8 pixel data (doc/05 §3.2):
-/// 1. Full-pixel channel averages `(R̄, Ḡ, B̄)` -> BT.601 luminance (`L > 128` => light cover).
-/// 2. 4-bit quantized color histogram (4,096 buckets) filtering `a < 128` and `r+g+b < 45`,
-///    using per-bucket mean RGB for accurate primary color.
-/// 3. Greedy 3-dominant color extraction with squared Euclidean distance `>= 32^2 (1024)`.
+fn srgb_channel_to_linear(c: u8) -> f64 {
+    let s = f64::from(c) / 255.0;
+    if s <= 0.04045 {
+        s / 12.92
+    } else {
+        ((s + 0.055) / 1.055).powf(2.4)
+    }
+}
+
+fn linear_y_to_srgb_luma_u8(y: f64) -> u8 {
+    let clamped = y.clamp(0.0, 1.0);
+    let approx = clamped.powf(1.0 / 2.2) * 255.0;
+    approx.round().clamp(0.0, 255.0) as u8
+}
+
+/// Runs the WindChime WCAG 2.1 + regional luminance + dominant color analysis (doc/05 §3.2 + D17).
 pub fn analyze_rgba_pixels(rgba: &[u8]) -> Result<CoverPalette, VisualError> {
+    let pixel_count = (rgba.len() / 4) as u32;
+    analyze_rgba_image(rgba, pixel_count, 1)
+}
+
+/// Runs the WindChime WCAG 2.1 + top/mid/bottom regional luminance + `luma_std` + dominant color
+/// analysis on RGBA8 image pixel data of dimensions `width × height` (D17).
+pub fn analyze_rgba_image(
+    rgba: &[u8],
+    width: u32,
+    height: u32,
+) -> Result<CoverPalette, VisualError> {
     let pixel_count = rgba.len() / 4;
     if pixel_count == 0 {
         return Err(VisualError::EmptyImage);
     }
 
+    let w = width.max(1) as usize;
+    let h = height.max(1) as usize;
+    let top_end = ((h as f64) * 0.30).ceil() as usize;
+    let mid_end = ((h as f64) * 0.65).ceil() as usize;
+
     let mut total_r: u64 = 0;
     let mut total_g: u64 = 0;
     let mut total_b: u64 = 0;
+    let mut bt601_sum: f64 = 0.0;
+    let mut bt601_sq_sum: f64 = 0.0;
+
+    let mut top_y_sum: f64 = 0.0;
+    let mut top_count: u64 = 0;
+    let mut mid_y_sum: f64 = 0.0;
+    let mut mid_count: u64 = 0;
+    let mut bottom_y_sum: f64 = 0.0;
+    let mut bottom_count: u64 = 0;
+    let mut total_y_sum: f64 = 0.0;
 
     // 4-bit quantized histogram: 16 * 16 * 16 = 4096 buckets
     let mut bucket_count = vec![0u32; 4096];
@@ -175,10 +220,33 @@ pub fn analyze_rgba_pixels(rgba: &[u8]) -> Result<CoverPalette, VisualError> {
     let mut bucket_g_sum = vec![0u64; 4096];
     let mut bucket_b_sum = vec![0u64; 4096];
 
-    for &[r, g, b, a] in rgba.as_chunks::<4>().0 {
+    for (i, &[r, g, b, a]) in rgba.as_chunks::<4>().0.iter().enumerate() {
         total_r += u64::from(r);
         total_g += u64::from(g);
         total_b += u64::from(b);
+
+        let l_bt = 0.299 * f64::from(r) + 0.587 * f64::from(g) + 0.114 * f64::from(b);
+        bt601_sum += l_bt;
+        bt601_sq_sum += l_bt * l_bt;
+
+        let y_lin = 0.2126 * srgb_channel_to_linear(r)
+            + 0.7152 * srgb_channel_to_linear(g)
+            + 0.0722 * srgb_channel_to_linear(b);
+        total_y_sum += y_lin;
+
+        if h > 1 {
+            let row = (i / w).min(h - 1);
+            if row < top_end {
+                top_y_sum += y_lin;
+                top_count += 1;
+            } else if row < mid_end {
+                mid_y_sum += y_lin;
+                mid_count += 1;
+            } else {
+                bottom_y_sum += y_lin;
+                bottom_count += 1;
+            }
+        }
 
         if a < 128 || (u16::from(r) + u16::from(g) + u16::from(b)) < 45 {
             continue;
@@ -190,12 +258,42 @@ pub fn analyze_rgba_pixels(rgba: &[u8]) -> Result<CoverPalette, VisualError> {
         bucket_b_sum[idx] += u64::from(b);
     }
 
-    let mean_r = (total_r as f64) / (pixel_count as f64);
-    let mean_g = (total_g as f64) / (pixel_count as f64);
-    let mean_b = (total_b as f64) / (pixel_count as f64);
+    let n = pixel_count as f64;
+    let mean_r = (total_r as f64) / n;
+    let mean_g = (total_g as f64) / n;
+    let mean_b = (total_b as f64) / n;
     let avg_luma = (0.299 * mean_r + 0.587 * mean_g + 0.114 * mean_b)
         .floor()
         .clamp(0.0, 255.0) as u8;
+
+    let mean_bt601 = bt601_sum / n;
+    let variance = (bt601_sq_sum / n - mean_bt601 * mean_bt601).max(0.0);
+    let luma_std = variance.sqrt() as f32;
+
+    let mean_y = total_y_sum / n;
+    let top_y = if top_count > 0 {
+        top_y_sum / (top_count as f64)
+    } else {
+        mean_y
+    };
+    let mid_y = if mid_count > 0 {
+        mid_y_sum / (mid_count as f64)
+    } else {
+        mean_y
+    };
+    let bottom_y = if bottom_count > 0 {
+        bottom_y_sum / (bottom_count as f64)
+    } else {
+        mean_y
+    };
+
+    let top_luma = linear_y_to_srgb_luma_u8(top_y);
+    let bottom_luma = linear_y_to_srgb_luma_u8(bottom_y);
+    let effective_y = 0.25 * top_y + 0.30 * mid_y + 0.45 * bottom_y;
+    let contrast_dark = (effective_y + 0.05) / 0.05;
+    let contrast_light = 1.05 / (effective_y + 0.05);
+    let is_light = contrast_dark > contrast_light;
+    let is_high_contrast = luma_std >= 52.0 || top_luma.abs_diff(bottom_luma) >= 75;
 
     let mut ranked: Vec<(u32, RgbColor)> = Vec::new();
     for idx in 0..4096 {
@@ -243,7 +341,11 @@ pub fn analyze_rgba_pixels(rgba: &[u8]) -> Result<CoverPalette, VisualError> {
 
     Ok(CoverPalette {
         avg_luma,
-        is_light: avg_luma > COVER_LIGHT_LUMA_THRESHOLD,
+        is_light,
+        is_high_contrast,
+        luma_std,
+        top_luma,
+        bottom_luma,
         primary_color: primary,
         dominant_colors: [dominant[0], dominant[1], dominant[2]],
     })
@@ -272,7 +374,8 @@ pub fn process_and_cache_cover(
     }
 
     let thumb_img = resize_to_max_edge(&decoded, CoverTier::Thumb128.max_edge_px());
-    let palette = analyze_rgba_pixels(thumb_img.to_rgba8().as_raw())?;
+    let rgba_buf = thumb_img.to_rgba8();
+    let palette = analyze_rgba_image(rgba_buf.as_raw(), thumb_img.width(), thumb_img.height())?;
 
     if !thumb_path.exists() {
         save_webp_atomic(&thumb_img, &thumb_path)?;
@@ -378,5 +481,36 @@ mod tests {
     fn cover_tiers_expose_expected_dimensions() {
         assert_eq!(CoverTier::Thumb128.max_edge_px(), 128);
         assert_eq!(CoverTier::Medium720.max_edge_px(), 720);
+    }
+
+    #[test]
+    fn wcag_regional_luminance_detects_high_contrast_and_biases_bottom_zone() {
+        // 10x10 split cover: top half pure black, bottom half pure white
+        let split = ImageBuffer::from_fn(10, 10, |_, y| {
+            if y < 5 {
+                Rgba([0, 0, 0, 255])
+            } else {
+                Rgba([255, 255, 255, 255])
+            }
+        });
+        let pal_split = analyze_rgba_image(split.as_raw(), 10, 10).unwrap();
+        assert!(pal_split.is_high_contrast);
+        assert!(pal_split.luma_std > 100.0);
+        assert!(pal_split.top_luma.abs_diff(pal_split.bottom_luma) > 200);
+        // Bottom-heavy weighting (0.45) favors the bright bottom zone -> light cover!
+        assert!(pal_split.is_light);
+
+        // Uniform mid-pastel cover: low std, not high contrast
+        let uniform = ImageBuffer::from_fn(10, 10, |_, _| Rgba([244, 198, 206, 255]));
+        let pal_uniform = analyze_rgba_image(uniform.as_raw(), 10, 10).unwrap();
+        assert!(!pal_uniform.is_high_contrast);
+        assert!(pal_uniform.luma_std < 5.0);
+        assert!(pal_uniform.is_light);
+
+        // Pure black & pure white sanity
+        let black = ImageBuffer::from_fn(4, 4, |_, _| Rgba([0, 0, 0, 255]));
+        assert!(!analyze_rgba_image(black.as_raw(), 4, 4).unwrap().is_light);
+        let white = ImageBuffer::from_fn(4, 4, |_, _| Rgba([255, 255, 255, 255]));
+        assert!(analyze_rgba_image(white.as_raw(), 4, 4).unwrap().is_light);
     }
 }

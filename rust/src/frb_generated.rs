@@ -2478,6 +2478,10 @@ impl SseDecode for crate::api::dto::CoverPaletteDto {
         let mut var_mediumPath = <String>::sse_decode(deserializer);
         let mut var_avgLuma = <u8>::sse_decode(deserializer);
         let mut var_isLight = <bool>::sse_decode(deserializer);
+        let mut var_isHighContrast = <bool>::sse_decode(deserializer);
+        let mut var_lumaStd = <f32>::sse_decode(deserializer);
+        let mut var_topLuma = <u8>::sse_decode(deserializer);
+        let mut var_bottomLuma = <u8>::sse_decode(deserializer);
         let mut var_primaryColorArgb = <u32>::sse_decode(deserializer);
         let mut var_dominantColorsArgb = <Vec<u32>>::sse_decode(deserializer);
         return crate::api::dto::CoverPaletteDto {
@@ -2486,6 +2490,10 @@ impl SseDecode for crate::api::dto::CoverPaletteDto {
             medium_path: var_mediumPath,
             avg_luma: var_avgLuma,
             is_light: var_isLight,
+            is_high_contrast: var_isHighContrast,
+            luma_std: var_lumaStd,
+            top_luma: var_topLuma,
+            bottom_luma: var_bottomLuma,
             primary_color_argb: var_primaryColorArgb,
             dominant_colors_argb: var_dominantColorsArgb,
         };
@@ -4162,6 +4170,10 @@ impl flutter_rust_bridge::IntoDart for crate::api::dto::CoverPaletteDto {
             self.medium_path.into_into_dart().into_dart(),
             self.avg_luma.into_into_dart().into_dart(),
             self.is_light.into_into_dart().into_dart(),
+            self.is_high_contrast.into_into_dart().into_dart(),
+            self.luma_std.into_into_dart().into_dart(),
+            self.top_luma.into_into_dart().into_dart(),
+            self.bottom_luma.into_into_dart().into_dart(),
             self.primary_color_argb.into_into_dart().into_dart(),
             self.dominant_colors_argb.into_into_dart().into_dart(),
         ]
@@ -5440,6 +5452,10 @@ impl SseEncode for crate::api::dto::CoverPaletteDto {
         <String>::sse_encode(self.medium_path, serializer);
         <u8>::sse_encode(self.avg_luma, serializer);
         <bool>::sse_encode(self.is_light, serializer);
+        <bool>::sse_encode(self.is_high_contrast, serializer);
+        <f32>::sse_encode(self.luma_std, serializer);
+        <u8>::sse_encode(self.top_luma, serializer);
+        <u8>::sse_encode(self.bottom_luma, serializer);
         <u32>::sse_encode(self.primary_color_argb, serializer);
         <Vec<u32>>::sse_encode(self.dominant_colors_argb, serializer);
     }

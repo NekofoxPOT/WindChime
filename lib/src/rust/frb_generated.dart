@@ -2512,16 +2512,20 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   CoverPaletteDto dco_decode_cover_palette_dto(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 7)
-      throw Exception('unexpected arr length: expect 7 but see ${arr.length}');
+    if (arr.length != 11)
+      throw Exception('unexpected arr length: expect 11 but see ${arr.length}');
     return CoverPaletteDto(
       coverHash: dco_decode_String(arr[0]),
       thumbPath: dco_decode_String(arr[1]),
       mediumPath: dco_decode_String(arr[2]),
       avgLuma: dco_decode_u_8(arr[3]),
       isLight: dco_decode_bool(arr[4]),
-      primaryColorArgb: dco_decode_u_32(arr[5]),
-      dominantColorsArgb: dco_decode_list_prim_u_32_strict(arr[6]),
+      isHighContrast: dco_decode_bool(arr[5]),
+      lumaStd: dco_decode_f_32(arr[6]),
+      topLuma: dco_decode_u_8(arr[7]),
+      bottomLuma: dco_decode_u_8(arr[8]),
+      primaryColorArgb: dco_decode_u_32(arr[9]),
+      dominantColorsArgb: dco_decode_list_prim_u_32_strict(arr[10]),
     );
   }
 
@@ -3526,6 +3530,10 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_mediumPath = sse_decode_String(deserializer);
     var var_avgLuma = sse_decode_u_8(deserializer);
     var var_isLight = sse_decode_bool(deserializer);
+    var var_isHighContrast = sse_decode_bool(deserializer);
+    var var_lumaStd = sse_decode_f_32(deserializer);
+    var var_topLuma = sse_decode_u_8(deserializer);
+    var var_bottomLuma = sse_decode_u_8(deserializer);
     var var_primaryColorArgb = sse_decode_u_32(deserializer);
     var var_dominantColorsArgb = sse_decode_list_prim_u_32_strict(deserializer);
     return CoverPaletteDto(
@@ -3534,6 +3542,10 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       mediumPath: var_mediumPath,
       avgLuma: var_avgLuma,
       isLight: var_isLight,
+      isHighContrast: var_isHighContrast,
+      lumaStd: var_lumaStd,
+      topLuma: var_topLuma,
+      bottomLuma: var_bottomLuma,
       primaryColorArgb: var_primaryColorArgb,
       dominantColorsArgb: var_dominantColorsArgb,
     );
@@ -4884,6 +4896,10 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_String(self.mediumPath, serializer);
     sse_encode_u_8(self.avgLuma, serializer);
     sse_encode_bool(self.isLight, serializer);
+    sse_encode_bool(self.isHighContrast, serializer);
+    sse_encode_f_32(self.lumaStd, serializer);
+    sse_encode_u_8(self.topLuma, serializer);
+    sse_encode_u_8(self.bottomLuma, serializer);
     sse_encode_u_32(self.primaryColorArgb, serializer);
     sse_encode_list_prim_u_32_strict(self.dominantColorsArgb, serializer);
   }

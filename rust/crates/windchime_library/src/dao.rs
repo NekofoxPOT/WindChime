@@ -12,13 +12,17 @@ use crate::sort_key::compute_sort_key;
 use crate::{LibraryError, LibraryRoot, LibraryRootKind};
 
 /// Normalized cover art cache record persisted in `covers`.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct CoverRecord {
     pub cover_hash: String,
     pub thumb_path: String,
     pub medium_path: String,
     pub avg_light: u8,
     pub is_light: bool,
+    pub is_high_contrast: bool,
+    pub luma_std: f32,
+    pub top_luma: u8,
+    pub bottom_luma: u8,
     pub primary_color_argb: u32,
     pub dominant_colors_argb: [u32; 3],
 }
@@ -366,8 +370,9 @@ pub fn upsert_cover(conn: &Connection, cover: &CoverRecord) -> Result<(), Librar
     conn.execute(
         "INSERT INTO covers (
              cover_hash, thumb_path, medium_path, avg_light,
-             primary_color_argb, dominant_1_argb, dominant_2_argb, dominant_3_argb
-         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+             primary_color_argb, dominant_1_argb, dominant_2_argb, dominant_3_argb,
+             is_high_contrast, luma_std, top_luma, bottom_luma
+         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
          ON CONFLICT(cover_hash) DO UPDATE SET
              thumb_path = excluded.thumb_path,
              medium_path = excluded.medium_path,
@@ -375,7 +380,11 @@ pub fn upsert_cover(conn: &Connection, cover: &CoverRecord) -> Result<(), Librar
              primary_color_argb = excluded.primary_color_argb,
              dominant_1_argb = excluded.dominant_1_argb,
              dominant_2_argb = excluded.dominant_2_argb,
-             dominant_3_argb = excluded.dominant_3_argb",
+             dominant_3_argb = excluded.dominant_3_argb,
+             is_high_contrast = excluded.is_high_contrast,
+             luma_std = excluded.luma_std,
+             top_luma = excluded.top_luma,
+             bottom_luma = excluded.bottom_luma",
         params![
             cover.cover_hash,
             cover.thumb_path,
@@ -385,6 +394,10 @@ pub fn upsert_cover(conn: &Connection, cover: &CoverRecord) -> Result<(), Librar
             i64::from(cover.dominant_colors_argb[0]),
             i64::from(cover.dominant_colors_argb[1]),
             i64::from(cover.dominant_colors_argb[2]),
+            i64::from(cover.is_high_contrast),
+            f64::from(cover.luma_std),
+            i64::from(cover.top_luma),
+            i64::from(cover.bottom_luma),
         ],
     )?;
     Ok(())
@@ -393,7 +406,8 @@ pub fn upsert_cover(conn: &Connection, cover: &CoverRecord) -> Result<(), Librar
 pub fn get_cover(conn: &Connection, cover_hash: &str) -> Result<Option<CoverRecord>, LibraryError> {
     conn.query_row(
         "SELECT cover_hash, thumb_path, medium_path, avg_light,
-                primary_color_argb, dominant_1_argb, dominant_2_argb, dominant_3_argb
+                primary_color_argb, dominant_1_argb, dominant_2_argb, dominant_3_argb,
+                is_high_contrast, luma_std, top_luma, bottom_luma
          FROM covers
          WHERE cover_hash = ?1",
         params![cover_hash],
@@ -411,6 +425,10 @@ pub fn get_cover(conn: &Connection, cover_hash: &str) -> Result<Option<CoverReco
                     row.get::<_, i64>(6)? as u32,
                     row.get::<_, i64>(7)? as u32,
                 ],
+                is_high_contrast: row.get::<_, i64>(8)? != 0,
+                luma_std: row.get::<_, f64>(9)? as f32,
+                top_luma: row.get::<_, i64>(10)?.clamp(0, 255) as u8,
+                bottom_luma: row.get::<_, i64>(11)?.clamp(0, 255) as u8,
             })
         },
     )

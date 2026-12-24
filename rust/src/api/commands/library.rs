@@ -670,6 +670,10 @@ fn map_cover_palette(cover: CoverRecord) -> CoverPaletteDto {
         medium_path: cover.medium_path,
         avg_luma: cover.avg_light,
         is_light: cover.is_light,
+        is_high_contrast: cover.is_high_contrast,
+        luma_std: cover.luma_std,
+        top_luma: cover.top_luma,
+        bottom_luma: cover.bottom_luma,
         primary_color_argb: cover.primary_color_argb,
         dominant_colors_argb: cover.dominant_colors_argb.to_vec(),
     }

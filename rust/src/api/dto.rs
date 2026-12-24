@@ -237,13 +237,17 @@ pub struct LibraryRootDto {
 }
 
 /// Extracted ambient visual palette for an album cover (zero Base64 across FFI).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct CoverPaletteDto {
     pub cover_hash: String,
     pub thumb_path: String,
     pub medium_path: String,
     pub avg_luma: u8,
     pub is_light: bool,
+    pub is_high_contrast: bool,
+    pub luma_std: f32,
+    pub top_luma: u8,
+    pub bottom_luma: u8,
     pub primary_color_argb: u32,
     pub dominant_colors_argb: Vec<u32>,
 }
@@ -496,7 +500,7 @@ pub struct MiniTrackPreviewDto {
 }
 
 /// Stream 2: Active track & ambient cover palette (guarded by monotonic `generation_id`).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct NowPlayingEvent {
     pub generation_id: u64,
     pub queue_index: Option<u32>,

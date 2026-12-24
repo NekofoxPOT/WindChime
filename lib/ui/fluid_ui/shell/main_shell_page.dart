@@ -223,10 +223,13 @@ class _ShellAmbientBackdropLayer extends ConsumerWidget {
       uiPrefsProvider.select((s) => s.blurIntensity),
     );
     final accentColor = ref.watch(uiPrefsProvider.select((s) => s.accentColor));
+    final glass = WindChimeGlassTheme.of(context);
     return WindChimeAmbientBackdrop(
       coverPath: coverPath,
       blurIntensity: blurIntensity,
       accentColor: accentColor,
+      isHighContrastCover: glass.isHighContrastCover,
+      isLightCover: glass.isLightCover,
     );
   }
 }

@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -1175,6 +1177,96 @@ void main() {
         expect(find.text('Sakura Song'), findsOneWidget);
         expect(find.text('Sakura List'), findsOneWidget);
         expect(find.text('Sakura LP'), findsOneWidget);
+      },
+    );
+
+    test(
+      'High-contrast theme boosts legibility, auto-accent falls back on default CD, and fontDisplayMode overrides polarity (W36)',
+      () async {
+        final stdLight = WindChimeGlassTheme.fromState(isLightCover: true);
+        final hcLight = WindChimeGlassTheme.fromState(
+          isLightCover: true,
+          isHighContrastCover: true,
+        );
+        expect(hcLight.foregroundColor.a, greaterThan(stdLight.foregroundColor.a));
+        expect(hcLight.adaptiveTextShadows, isNotEmpty);
+        expect(stdLight.adaptiveTextShadows, isEmpty);
+
+        final hcDark = WindChimeGlassTheme.fromState(
+          isLightCover: false,
+          isHighContrastCover: true,
+        );
+        expect(hcDark.foregroundColor.a, greaterThan(0.80));
+        expect(hcDark.adaptiveTextShadows, isNotEmpty);
+
+        const userAccent = kWindChimeSakuraPink;
+        const vibrantTeal = 0xFF14B8A6;
+        final palette = CoverPaletteDto(
+          coverHash: 'abc',
+          thumbPath: '/cache/thumb/abc.webp',
+          mediumPath: '/cache/medium/abc.webp',
+          avgLuma: 140,
+          isLight: true,
+          isHighContrast: true,
+          lumaStd: 78.5,
+          topLuma: 210,
+          bottomLuma: 40,
+          primaryColorArgb: 0xFF888888,
+          dominantColorsArgb: Uint32List.fromList(const [
+            0xFF888888,
+            vibrantTeal,
+            0xFF999999,
+          ]),
+        );
+
+        // Fallback to userAccent when disabled or on default CD artwork
+        expect(
+          resolveCoverAutoAccentColor(
+            userAccent: userAccent,
+            accentFromCover: false,
+            hasCustomCover: true,
+            palette: palette,
+            isLightCover: true,
+          ),
+          userAccent,
+        );
+        expect(
+          resolveCoverAutoAccentColor(
+            userAccent: userAccent,
+            accentFromCover: true,
+            hasCustomCover: false,
+            palette: palette,
+            isLightCover: true,
+          ),
+          userAccent,
+        );
+        // Picks vibrant teal when enabled with real cover
+        final picked = resolveCoverAutoAccentColor(
+          userAccent: userAccent,
+          accentFromCover: true,
+          hasCustomCover: true,
+          palette: palette,
+          isLightCover: true,
+        );
+        expect(picked.toARGB32(), isNot(userAccent.toARGB32()));
+        expect(HSLColor.fromColor(picked).hue, closeTo(173.0, 4.0));
+
+        // UiPrefsNotifier hydration & windChimeGlassThemeProvider polarity overrides
+        final container = ProviderContainer();
+        addTearDown(container.dispose);
+        container.read(uiPrefsProvider.notifier).hydrateFromSettings(const [
+          SettingEntryDto(key: 'ui.font_display_mode', value: 'light'),
+          SettingEntryDto(key: 'ui.accent_from_cover', value: 'true'),
+        ]);
+        expect(container.read(uiPrefsProvider).fontDisplayMode, FontDisplayMode.light);
+        expect(container.read(uiPrefsProvider).accentFromCover, isTrue);
+        // Forced light text -> dark cover theme polarity (isLightCover == false)
+        expect(container.read(windChimeGlassThemeProvider).isLightCover, isFalse);
+
+        await container
+            .read(uiPrefsProvider.notifier)
+            .setFontDisplayMode(FontDisplayMode.dark);
+        expect(container.read(windChimeGlassThemeProvider).isLightCover, isTrue);
       },
     );
   });

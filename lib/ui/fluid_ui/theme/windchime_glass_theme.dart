@@ -1,6 +1,7 @@
 import 'dart:ui';
 
 import 'package:material_ui/material_ui.dart';
+import 'package:windchime/src/rust/api/dto.dart';
 
 /// Brand signature color: WindChime Sakura Pink (#F4C6CE, doc/01 §3.1).
 const Color kWindChimeSakuraPink = Color(0xFFF4C6CE);
@@ -18,6 +19,8 @@ class WindChimeGlassTheme extends ThemeExtension<WindChimeGlassTheme> {
   const WindChimeGlassTheme({
     required this.accentColor,
     required this.isLightCover,
+    this.isHighContrastCover = false,
+    this.adaptiveTextShadows = const [],
     required this.blurIntensity,
     required this.buttonHighlightEnabled,
     required this.foregroundColor,
@@ -34,26 +37,39 @@ class WindChimeGlassTheme extends ThemeExtension<WindChimeGlassTheme> {
   factory WindChimeGlassTheme.fromState({
     Color accentColor = kWindChimeSakuraPink,
     bool isLightCover = false,
+    bool isHighContrastCover = false,
     double blurIntensity = 50.0,
     bool buttonHighlightEnabled = true,
   }) {
     final clampedBlur = blurIntensity.clamp(0.0, 50.0);
-    // Readability decision (AGENTS.md / doc/02):
-    // Light cover (L > 128) uses rgba(0, 0, 0, 0.55) primary etched foreground;
-    // Dark cover (L <= 128) uses luminous frosted white foreground.
+    // Readability decision (AGENTS.md / doc/02 + D17 high-contrast enhancement):
+    // Standard clean covers keep original delicate glass etching alphas (`0.55` light / `0.72` dark);
+    // high-contrast covers automatically boost foreground legibility + subtle opposing micro-halo.
     final fg = isLightCover
-        ? const Color.fromRGBO(0, 0, 0, 0.55)
-        : const Color.fromRGBO(255, 255, 255, 0.72);
+        ? Color.fromRGBO(0, 0, 0, isHighContrastCover ? 0.78 : 0.55)
+        : Color.fromRGBO(255, 255, 255, isHighContrastCover ? 0.86 : 0.72);
     final fgStrong = isLightCover
-        ? const Color.fromRGBO(0, 0, 0, 0.62)
-        : const Color.fromRGBO(255, 255, 255, 0.88);
+        ? Color.fromRGBO(0, 0, 0, isHighContrastCover ? 0.88 : 0.62)
+        : Color.fromRGBO(255, 255, 255, isHighContrastCover ? 0.96 : 0.88);
     final fgMuted = isLightCover
-        ? const Color.fromRGBO(0, 0, 0, 0.38)
-        : const Color.fromRGBO(255, 255, 255, 0.50);
+        ? Color.fromRGBO(0, 0, 0, isHighContrastCover ? 0.56 : 0.38)
+        : Color.fromRGBO(255, 255, 255, isHighContrastCover ? 0.68 : 0.50);
+    final shadows = isHighContrastCover
+        ? <Shadow>[
+            Shadow(
+              color: isLightCover
+                  ? const Color.fromRGBO(255, 255, 255, 0.50)
+                  : const Color.fromRGBO(0, 0, 0, 0.52),
+              blurRadius: 8,
+            ),
+          ]
+        : const <Shadow>[];
 
     return WindChimeGlassTheme(
       accentColor: accentColor,
       isLightCover: isLightCover,
+      isHighContrastCover: isHighContrastCover,
+      adaptiveTextShadows: shadows,
       blurIntensity: clampedBlur,
       buttonHighlightEnabled: buttonHighlightEnabled,
       foregroundColor: fg,
@@ -71,8 +87,14 @@ class WindChimeGlassTheme extends ThemeExtension<WindChimeGlassTheme> {
   /// User-selected or default Sakura Pink (#F4C6CE) accent color.
   final Color accentColor;
 
-  /// True when active album cover BT.601 average luminance > 128.
+  /// True when active album cover resolves to light background (dark text).
   final bool isLightCover;
+
+  /// True when cover luminance variance / top-bottom split is high (D17).
+  final bool isHighContrastCover;
+
+  /// Subtle opposing micro-halo text shadows applied on high-contrast artwork.
+  final List<Shadow> adaptiveTextShadows;
 
   /// Fullscreen backdrop Gaussian blur sigma in [0, 50].
   final double blurIntensity;
@@ -129,6 +151,8 @@ class WindChimeGlassTheme extends ThemeExtension<WindChimeGlassTheme> {
   WindChimeGlassTheme copyWith({
     Color? accentColor,
     bool? isLightCover,
+    bool? isHighContrastCover,
+    List<Shadow>? adaptiveTextShadows,
     double? blurIntensity,
     bool? buttonHighlightEnabled,
     Color? foregroundColor,
@@ -144,6 +168,8 @@ class WindChimeGlassTheme extends ThemeExtension<WindChimeGlassTheme> {
     return WindChimeGlassTheme(
       accentColor: accentColor ?? this.accentColor,
       isLightCover: isLightCover ?? this.isLightCover,
+      isHighContrastCover: isHighContrastCover ?? this.isHighContrastCover,
+      adaptiveTextShadows: adaptiveTextShadows ?? this.adaptiveTextShadows,
       blurIntensity: blurIntensity ?? this.blurIntensity,
       buttonHighlightEnabled:
           buttonHighlightEnabled ?? this.buttonHighlightEnabled,
@@ -170,6 +196,10 @@ class WindChimeGlassTheme extends ThemeExtension<WindChimeGlassTheme> {
     return WindChimeGlassTheme(
       accentColor: Color.lerp(accentColor, other.accentColor, t) ?? accentColor,
       isLightCover: t < 0.5 ? isLightCover : other.isLightCover,
+      isHighContrastCover:
+          t < 0.5 ? isHighContrastCover : other.isHighContrastCover,
+      adaptiveTextShadows:
+          t < 0.5 ? adaptiveTextShadows : other.adaptiveTextShadows,
       blurIntensity: lerpDouble(blurIntensity, other.blurIntensity, t) ??
           blurIntensity,
       buttonHighlightEnabled:
@@ -203,9 +233,48 @@ class WindChimeGlassTheme extends ThemeExtension<WindChimeGlassTheme> {
   }
 }
 
+/// Resolves the effective global accent color when "Auto-accent from cover" is enabled.
+///
+/// Strictly falls back to [userAccent] whenever [accentFromCover] is disabled, the active
+/// track uses the default `CD.png` artwork ([hasCustomCover] == false), or [palette] is null.
+Color resolveCoverAutoAccentColor({
+  required Color userAccent,
+  required bool accentFromCover,
+  required bool hasCustomCover,
+  required CoverPaletteDto? palette,
+  required bool isLightCover,
+}) {
+  if (!accentFromCover || !hasCustomCover || palette == null) {
+    return userAccent;
+  }
+  final candidates = <Color>[
+    Color(palette.primaryColorArgb),
+    for (final argb in palette.dominantColorsArgb) Color(argb),
+  ];
+  Color best = Color(palette.primaryColorArgb);
+  double bestSat = -1.0;
+  for (final c in candidates) {
+    final hsl = HSLColor.fromColor(c);
+    if (hsl.saturation > bestSat) {
+      bestSat = hsl.saturation;
+      best = c;
+    }
+  }
+  if (bestSat < 0.12) {
+    best = Color(palette.primaryColorArgb);
+  }
+  final hsl = HSLColor.fromColor(best);
+  final clampedLightness = isLightCover
+      ? hsl.lightness.clamp(0.36, 0.64)
+      : hsl.lightness.clamp(0.54, 0.80);
+  return hsl.withLightness(clampedLightness).toColor();
+}
+
 /// Builds a complete Flutter `ThemeData` embedding [WindChimeGlassTheme] with O(1) transitions.
 ThemeData buildWindChimeThemeData(WindChimeGlassTheme glass) {
   final brightness = glass.isLightCover ? Brightness.light : Brightness.dark;
+  final shadows =
+      glass.adaptiveTextShadows.isNotEmpty ? glass.adaptiveTextShadows : null;
   return ThemeData(
     useMaterial3: true,
     brightness: brightness,
@@ -222,26 +291,31 @@ ThemeData buildWindChimeThemeData(WindChimeGlassTheme glass) {
         fontSize: 24,
         fontWeight: FontWeight.w700,
         color: glass.foregroundStrongColor,
+        shadows: shadows,
       ),
       titleLarge: TextStyle(
         fontSize: 18,
         fontWeight: FontWeight.w700,
         color: glass.foregroundStrongColor,
+        shadows: shadows,
       ),
       titleMedium: TextStyle(
         fontSize: 15,
         fontWeight: FontWeight.w600,
         color: glass.foregroundStrongColor,
+        shadows: shadows,
       ),
       bodyMedium: TextStyle(
         fontSize: 13.5,
         fontWeight: FontWeight.w500,
         color: glass.foregroundColor,
+        shadows: shadows,
       ),
       bodySmall: TextStyle(
         fontSize: 12,
         fontWeight: FontWeight.w400,
         color: glass.foregroundMutedColor,
+        shadows: shadows,
       ),
     ),
     extensions: [glass],

@@ -287,6 +287,10 @@ where
                     medium_path: normalize_file_path(&processed.medium_path.to_string_lossy()),
                     avg_light: processed.palette.avg_luma,
                     is_light: processed.palette.is_light,
+                    is_high_contrast: processed.palette.is_high_contrast,
+                    luma_std: processed.palette.luma_std,
+                    top_luma: processed.palette.top_luma,
+                    bottom_luma: processed.palette.bottom_luma,
                     primary_color_argb: processed.palette.primary_color.to_argb_u32(0xFF),
                     dominant_colors_argb: [
                         processed.palette.dominant_colors[0].to_argb_u32(0xFF),
