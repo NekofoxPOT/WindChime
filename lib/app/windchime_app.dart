@@ -1,10 +1,10 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:windchime/app/shell/main_shell_page.dart';
-import 'package:windchime/app/state/windchime_state.dart';
-import 'package:windchime/app/theme/windchime_glass_theme.dart';
-import 'package:windchime/app/theme/windchime_l10n.dart';
-import 'package:windchime/app/theme/windchime_motion.dart';
+import 'package:windchime/core/state/windchime_state.dart';
+import 'package:windchime/core/l10n/windchime_l10n.dart';
+import 'package:windchime/ui/fluid_ui/theme/windchime_glass_theme.dart';
+import 'package:windchime/ui/fluid_ui/theme/windchime_motion.dart';
+import 'package:windchime/ui/ui_host_router.dart';
 
 /// Root 100% Pure Native Flutter WindChime (铃音) Application.
 class WindChimeApp extends StatelessWidget {
@@ -44,7 +44,7 @@ class _WindChimeThemedRoot extends ConsumerWidget {
       theme: themeData,
       themeAnimationDuration: WindChimeMotion.standard,
       themeAnimationCurve: Curves.ease,
-      home: WindChimeMainShellPage(autoStartEngine: autoStartEngine),
+      home: WindChimeUiHostRouter(autoStartEngine: autoStartEngine),
     );
   }
 }

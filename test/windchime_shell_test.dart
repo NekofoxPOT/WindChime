@@ -1,9 +1,9 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:windchime/app/shell/navigation_state.dart';
-import 'package:windchime/app/state/windchime_state.dart';
-import 'package:windchime/app/theme/windchime_copywriting.dart';
+import 'package:windchime/core/state/navigation_state.dart';
+import 'package:windchime/core/state/windchime_state.dart';
+import 'package:windchime/core/l10n/windchime_copywriting.dart';
 import 'package:windchime/app/windchime_app.dart';
 
 void main() {

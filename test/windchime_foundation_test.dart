@@ -1,25 +1,27 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:windchime/app/platform/platform_bridge.dart';
-import 'package:windchime/app/shell/navigation_state.dart';
-import 'package:windchime/app/state/windchime_state.dart';
-import 'package:windchime/app/theme/windchime_copywriting.dart';
-import 'package:windchime/app/theme/windchime_glass_theme.dart';
-import 'package:windchime/app/theme/windchime_l10n.dart';
-import 'package:windchime/app/theme/windchime_motion.dart';
-import 'package:windchime/app/widgets/ambient_cover_backdrop.dart';
-import 'package:windchime/app/widgets/capsule_progress_bar.dart';
-import 'package:windchime/app/widgets/frosted_backdrop_host.dart';
-import 'package:windchime/app/widgets/glass_container.dart';
-import 'package:windchime/app/widgets/glass_scrollbar.dart';
-import 'package:windchime/app/widgets/glass_toggle.dart';
-import 'package:windchime/app/widgets/marquee_text.dart';
-import 'package:windchime/app/widgets/tactile_glass_button.dart';
-import 'package:windchime/app/widgets/windchime_icons.dart';
-import 'package:windchime/features/player/player_page.dart';
-import 'package:windchime/features/player/sleep_timer_modal.dart';
-import 'package:windchime/features/settings/settings_page.dart';
+import 'package:windchime/core/platform/platform_bridge.dart';
+import 'package:windchime/core/state/navigation_state.dart';
+import 'package:windchime/core/state/windchime_state.dart';
+import 'package:windchime/core/l10n/windchime_copywriting.dart';
+import 'package:windchime/core/ui_host/windchime_ui_mode.dart';
+import 'package:windchime/core/ui_host/windchime_ui_registry.dart';
+import 'package:windchime/ui/fluid_ui/theme/windchime_glass_theme.dart';
+import 'package:windchime/core/l10n/windchime_l10n.dart';
+import 'package:windchime/ui/fluid_ui/theme/windchime_motion.dart';
+import 'package:windchime/ui/fluid_ui/widgets/ambient_cover_backdrop.dart';
+import 'package:windchime/ui/fluid_ui/widgets/capsule_progress_bar.dart';
+import 'package:windchime/ui/fluid_ui/widgets/frosted_backdrop_host.dart';
+import 'package:windchime/ui/fluid_ui/widgets/glass_container.dart';
+import 'package:windchime/ui/fluid_ui/widgets/glass_scrollbar.dart';
+import 'package:windchime/ui/fluid_ui/widgets/glass_toggle.dart';
+import 'package:windchime/ui/fluid_ui/widgets/marquee_text.dart';
+import 'package:windchime/ui/fluid_ui/widgets/tactile_glass_button.dart';
+import 'package:windchime/ui/fluid_ui/widgets/windchime_icons.dart';
+import 'package:windchime/ui/fluid_ui/features/player/player_page.dart';
+import 'package:windchime/ui/fluid_ui/features/player/sleep_timer_modal.dart';
+import 'package:windchime/ui/fluid_ui/features/settings/settings_page.dart';
 import 'package:windchime/src/rust/api/dto.dart';
 
 void main() {
@@ -256,6 +258,39 @@ void main() {
         container.read(shellNavigationProvider).activeLibraryTab,
         LibraryTabId.artists,
       );
+    });
+
+    test('Multi-theme UI host registry and UiPrefsNotifier hydrate/reset ui.theme_mode (D14)', () {
+      expect(WindChimeUiMode.fromKey('fluid_ui'), WindChimeUiMode.fluid);
+      expect(WindChimeUiMode.fromKey('simple_ui'), WindChimeUiMode.simple);
+      expect(WindChimeUiMode.fromKey('agile_ui'), WindChimeUiMode.agile);
+      expect(WindChimeUiMode.fromKey('web_ui'), WindChimeUiMode.web);
+      expect(WindChimeUiMode.fromKey('unknown_mode'), WindChimeUiMode.fluid);
+
+      expect(
+        WindChimeUiRegistry.entries.map((e) => e.mode).toList(),
+        const [
+          WindChimeUiMode.fluid,
+          WindChimeUiMode.simple,
+          WindChimeUiMode.agile,
+          WindChimeUiMode.web,
+        ],
+      );
+      expect(WindChimeUiRegistry.entryFor(WindChimeUiMode.fluid).isImplemented, isTrue);
+      expect(WindChimeUiRegistry.entryFor(WindChimeUiMode.web).isImplemented, isFalse);
+
+      final container = ProviderContainer();
+      addTearDown(container.dispose);
+      final notifier = container.read(uiPrefsProvider.notifier);
+      expect(container.read(uiPrefsProvider).uiMode, WindChimeUiMode.fluid);
+
+      notifier.hydrateFromSettings([
+        const SettingEntryDto(key: 'ui.theme_mode', value: 'simple_ui'),
+      ]);
+      expect(container.read(uiPrefsProvider).uiMode, WindChimeUiMode.simple);
+
+      notifier.resetToDefaults();
+      expect(container.read(uiPrefsProvider).uiMode, WindChimeUiMode.fluid);
     });
   });
 

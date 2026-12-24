@@ -1,0 +1,500 @@
+import 'dart:ui';
+
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:windchime/core/state/windchime_state.dart';
+import 'package:windchime/core/l10n/windchime_copywriting.dart';
+import 'package:windchime/core/ui_host/windchime_ui_mode.dart';
+import 'package:windchime/src/rust/api/dto.dart';
+
+/// Supported application UI languages (persisted in SQLite `app_kv` under `ui.language`).
+enum WindChimeLanguage {
+  zh('zh', '中文'),
+  en('en', 'English');
+
+  const WindChimeLanguage(this.code, this.nativeLabel);
+
+  final String code;
+  final String nativeLabel;
+
+  static WindChimeLanguage fromCode(String? raw) {
+    final normalized = raw?.trim().toLowerCase();
+    if (normalized == 'en' || normalized?.startsWith('en_') == true || normalized?.startsWith('en-') == true) {
+      return WindChimeLanguage.en;
+    }
+    return WindChimeLanguage.zh;
+  }
+
+  static WindChimeLanguage detectSystemDefault() {
+    final code = PlatformDispatcher.instance.locale.languageCode.toLowerCase();
+    return code == 'en' ? WindChimeLanguage.en : WindChimeLanguage.zh;
+  }
+}
+
+/// Strongly-typed bilingual (`zh` / `en`) localization table for WindChime (铃音).
+///
+/// Brand naming rule (AGENTS.md):
+/// - Chinese mode displays `铃音`
+/// - English mode displays `WindChime`
+class WindChimeL10n {
+  const WindChimeL10n(this.language);
+
+  final WindChimeLanguage language;
+
+  bool get isEn => language == WindChimeLanguage.en;
+
+  // Brand name (strict rule: zh = 铃音, en = WindChime)
+  String get appName => isEn ? WindChimeCopy.appNameEn : WindChimeCopy.appNameCn;
+
+  // Multi-theme UI host modes (D14)
+  String uiThemeModeLabel(WindChimeUiMode mode) {
+    return switch (mode) {
+      WindChimeUiMode.fluid => isEn ? 'Fluid' : '液态',
+      WindChimeUiMode.simple => isEn ? 'Simple' : '简约',
+      WindChimeUiMode.agile => isEn ? 'Agile' : '灵动',
+      WindChimeUiMode.web => isEn ? 'Custom HTML' : '个性化',
+    };
+  }
+
+  String get uiThemeComingSoonDesc => isEn
+      ? 'This theme layout is coming soon. Please return to the Fluid UI for now.'
+      : '该主题界面正在建设中，暂请先返回液态主题体验完整功能。';
+  String get uiThemeWebComingSoonDesc => isEn
+      ? 'Personalized HTML theme host is reserved and not yet enabled in this version.'
+      : '个性化 HTML 主题容器已预留接口与目录规范，当前版本尚未启用 WebView 运行时。';
+  String get uiThemeReturnFluidBtn => isEn ? 'Back to Fluid UI' : '返回液态主题';
+
+  // Navigation & Semantics
+  String get navQueue => isEn ? 'Queue' : '播放队列';
+  String get navPlayer => isEn ? 'Player' : '播放';
+  String get navLibrary => isEn ? 'Library' : '曲库';
+  String get navSettings => isEn ? 'Settings' : '设置';
+  String get back => isEn ? 'Back' : '返回';
+  String get cancel => isEn ? 'Cancel' : '取消';
+  String get confirm => isEn ? 'Confirm' : '确认';
+  String get add => isEn ? 'Add' : '添加';
+
+  // Player Page
+  String get unknownTrack => isEn ? 'Unknown Track' : '未知歌曲';
+  String get unknownArtist => isEn ? 'Unknown Artist' : '未知歌手';
+  String get unknownAlbum => isEn ? 'Unknown Album' : '未知专辑';
+  String get unknownAlbumArtist => isEn ? 'Unknown Album Artist' : '未知专辑作家';
+  String get unknownGenre => isEn ? 'Unknown Genre' : '未知流派';
+  String get prevTrack => isEn ? 'Previous' : '上一首';
+  String get nextTrack => isEn ? 'Next' : '下一首';
+  String get play => isEn ? 'Play' : '播放';
+  String get pause => isEn ? 'Pause' : '暂停';
+  String get like => isEn ? 'Like' : '喜欢';
+  String get unlike => isEn ? 'Unlike' : '取消喜欢';
+  String get sleepTimer => isEn ? 'Sleep Timer' : '睡眠定时';
+  String get lyricsEmbeddedFirst => isEn ? 'Embedded' : '内嵌优先';
+  String get lyricsLrcFirst => isEn ? 'LRC First' : 'LRC优先';
+  String get lyricsSourceEmbeddedBadge => isEn ? 'Tag' : '内嵌';
+  String get lyricsSourceLrcBadge => 'LRC';
+  String get lyricsFontSmaller => isEn ? 'Decrease lyric font size' : '减小歌词字号';
+  String get lyricsFontLarger => isEn ? 'Increase lyric font size' : '增大歌词字号';
+  String get lyricsNotFoundToast =>
+      isEn ? 'No lyrics found for this track' : '当前歌曲暂无歌词';
+  String get lyricsEmptyPlaceholder =>
+      isEn ? '...Listening to the Pine Wind...' : '...静听松风寒...';
+  String get lyricsUnsyncedHint => isEn ? 'Unsynced lyrics' : '纯文本歌词';
+
+  String playModeLabel(PlayModeDto mode) {
+    return switch (mode) {
+      PlayModeDto.listLoop => isEn ? 'Repeat All' : '列表循环',
+      PlayModeDto.singleLoop => isEn ? 'Repeat One' : '单曲循环',
+      PlayModeDto.shuffle => isEn ? 'Shuffle' : '随机',
+      PlayModeDto.sequential => isEn ? 'Stop After List' : '列表停止',
+    };
+  }
+
+  // Sleep Timer Modal
+  String remainingTime(String formatted) =>
+      isEn ? 'Remaining $formatted' : '剩余 $formatted';
+  String get sleepWaitingTrackEnd =>
+      isEn ? 'Time up · Stopping after current track' : '计时已到 · 本曲播完后停止';
+  String get hours => isEn ? 'Hours' : '小时';
+  String get minutes => isEn ? 'Minutes' : '分钟';
+  String get startTimer => isEn ? 'Start' : '开始计时';
+  String get cancelTimer => isEn ? 'Stop Timer' : '取消定时';
+  String get stopAfterCurrentTrack =>
+      isEn ? 'Stop after current track finishes.' : '播放完最后一首歌后再停止。';
+  String get selectPositiveDuration =>
+      isEn ? 'Please select a duration greater than 0 min' : '请先选择一个大于 0 分钟的定时哦';
+
+  // Queue Page
+  String get playlistHeaderTitle => isEn ? 'Playlist' : '播放列表';
+  String get locatePlayingTrack => isEn ? 'Locate current track' : '定位当前播放歌曲';
+  String get emptyQueuePrompt =>
+      isEn ? 'Queue is empty — pick a song in Library ~' : '队列里还没有歌曲，去曲库挑一首吧 ~';
+  String get loadingQueueItem => isEn ? 'Loading...' : '加载中...';
+
+  // Library Page
+  String get libraryHeaderTitle => isEn ? 'Files' : '文件浏览';
+  String get libraryTabSettings => isEn ? 'Tab Options' : '分类栏设置';
+  String get listOptions => isEn ? 'List Options' : '列表选项';
+  String get backToMenu => isEn ? 'Back to menu' : '返回菜单';
+  String get keepAtLeastOneTab =>
+      isEn ? 'Keep at least one visible tab' : '至少保留一个可见分类哦';
+  String get musicRootDir => isEn ? 'Music Root' : '音乐根目录';
+  String get returnParentDir => isEn ? 'Parent folder' : '返回上一级目录';
+  String returnToTab(String tabLabel) => isEn ? 'Back to $tabLabel' : '返回$tabLabel';
+  String trackCountLabel(int count) => isEn ? '$count tracks' : '$count 首';
+  String groupCountLabel(int count) => isEn ? '$count' : '$count';
+  String get noTracksTitle => isEn ? 'No Songs Yet' : '暂无歌曲';
+  String get noTracksHint => isEn
+      ? 'Add a local music folder in Settings\nand run a library scan first'
+      : '请先在设置页添加本地音乐文件夹\n并进行一次数据库扫描';
+  String get noFavoritesTitle => isEn ? 'No Favorite Songs Yet' : '还没有喜欢的歌曲';
+  String get noFavoritesHint => isEn
+      ? 'Tap the heart on the Player page\nand your favorites will appear here ~'
+      : '在播放页点亮小心心，\n喜欢的歌曲就会出现在这里 ~';
+  String get noPlaylistsTitle => isEn ? 'No Playlists Yet' : '暂无播放列表';
+  String get noPlaylistsHint => isEn
+      ? '.m3u / .m3u8 playlists in your music folders\nwill appear here after scanning ~'
+      : '曲库目录下的 .m3u / .m3u8 播放列表\n扫描后会自动出现在这里 ~';
+  String get emptyPlaylistTitle => isEn ? 'Playlist Is Empty' : '播放列表为空';
+  String get emptyPlaylistHint => isEn
+      ? 'No playable tracks found in this playlist'
+      : '该播放列表里还没有可播放的歌曲';
+  String get noHiResTitle => isEn ? 'No Hi-Res Tracks Yet' : '暂无 Hi-Res 歌曲';
+  String get noHiResHint => isEn
+      ? 'Audio tracks above 48kHz or 24-bit\nwill be grouped here automatically'
+      : '曲库中采样率 > 48kHz 或 24bit 及以上的\n高解析歌曲会自动归类到这里';
+  String get noDsdTitle => isEn ? 'No DSD Tracks Yet' : '暂无 DSD 歌曲';
+  String get noDsdHint => isEn
+      ? 'Native .dsf / .dff DSD tracks\nwill be grouped here automatically'
+      : '曲库中的 .dsf / .dff 格式 DSD 歌曲\n会自动归类到这里';
+  String get emptyGroupHint =>
+      isEn ? 'There are no songs in this folder or group' : '当前目录或分组里还没有歌曲';
+  String get goToAddFolders => isEn ? 'Manage Music Folders' : '前往添加音乐文件夹';
+  String libraryLoadFailed(String err) =>
+      isEn ? 'Failed to load library: $err' : '曲库加载失败：$err';
+  String scanningProgress(int scanned, int total, String currentFile) => isEn
+      ? 'Scanning $scanned/${total > 0 ? total : "?"}  $currentFile'
+      : '扫描中 $scanned/${total > 0 ? total : "?"}  $currentFile';
+  String get trackDetailsLabel => isEn ? 'Track details' : '曲目详情';
+
+  String libraryTabLabel(LibraryTabId id) {
+    return switch (id) {
+      LibraryTabId.all => isEn ? 'All Songs' : '所有歌曲',
+      LibraryTabId.folders => isEn ? 'Folders' : '文件夹',
+      LibraryTabId.externalTracks => isEn ? 'External' : '外部歌曲',
+      LibraryTabId.favorites => isEn ? 'Favorites' : '我的喜欢',
+      LibraryTabId.artists => isEn ? 'Artists' : '歌手',
+      LibraryTabId.albums => isEn ? 'Albums' : '专辑',
+      LibraryTabId.albumArtists => isEn ? 'Album Artists' : '专辑歌手',
+      LibraryTabId.genres => isEn ? 'Genres' : '流派',
+      LibraryTabId.hiRes => 'Hi-Res',
+      LibraryTabId.dsd => 'DSD',
+      LibraryTabId.playlists => isEn ? 'Playlists' : '播放列表',
+    };
+  }
+
+  // Track Detail Card Overlay
+  String get loadingMetadata => isEn ? 'Loading metadata...' : '正在加载曲目信息...';
+  String loadMetadataFailed(String err) =>
+      isEn ? 'Failed to load: $err' : '加载失败：$err';
+  String get trackNotFound => isEn ? 'Track not found' : '未找到该曲目信息';
+  String get metaArtist => isEn ? 'Artist' : '歌手';
+  String get metaAlbum => isEn ? 'Album' : '专辑';
+  String get metaAlbumArtist => isEn ? 'Album Artist' : '专辑作者';
+  String get metaGenre => isEn ? 'Genre' : '流派';
+  String get metaFileName => isEn ? 'File' : '文件名';
+  String get metaFormat => isEn ? 'Format' : '类型';
+  String get metaChannels => isEn ? 'Channels' : '声道';
+  String get metaSampleRate => isEn ? 'Sample Rate' : '采样率';
+  String get metaBitDepth => isEn ? 'Bit Depth' : '位深';
+  String get metaBitrate => isEn ? 'Bitrate' : '码率';
+  String get metaDuration => isEn ? 'Duration' : '时长';
+
+  // Settings Hub & Subpages
+  String get settingsTitle => isEn ? 'Settings' : '设置';
+  String get changeAvatarSemantic => isEn ? 'Change avatar photo' : '更换头像';
+  String get avatarUpdatedToast => isEn ? 'Avatar updated' : '头像已更新';
+  String get avatarResetToast =>
+      isEn ? 'Restored default icon' : '已恢复默认设置图标';
+  String get resetAvatarTitle => isEn ? 'Restore Default Icon?' : '恢复默认设置图标？';
+  String get resetAvatarMessage => isEn
+      ? 'Remove your custom avatar photo and restore the default settings icon.'
+      : '将移除自定义头像图片，并恢复为默认齿轮图标。';
+  String get resetAvatarConfirm => isEn ? 'Restore' : '恢复默认';
+  String get avatarCropTitle => isEn ? 'Crop Avatar (1:1)' : '裁切头像 (1:1)';
+  String get avatarCropHint =>
+      isEn ? 'Drag or pinch to frame 1:1 area' : '拖动或双指缩放调整 1:1 裁切区域';
+  String get avatarCropReset => isEn ? 'Reset' : '重置';
+  String get avatarCropConfirm => isEn ? 'Apply' : '完成裁切';
+  String get avatarCropFailedToast =>
+      isEn ? 'Failed to save cropped avatar' : '头像裁切保存失败';
+  String get uiAppearanceTitle => isEn ? 'UI Appearance' : 'UI 外观设置';
+  String get audioDiagnosticsTitle => isEn ? 'Audio' : '音频';
+  String get folderManagerTitle => isEn ? 'Library Folders' : '曲库文件夹管理';
+  String get folderManagerSubtitle =>
+      isEn ? 'Manage local music folders & scan library' : '管理本地音乐目录与曲库扫描';
+  String get languageTitle => isEn ? 'Language' : '语言 / Language';
+  String get languageSubtitle =>
+      isEn ? 'Chinese / English UI' : '切换中文与英文界面';
+  String get aboutTitle => isEn ? 'About WindChime' : '关于铃音';
+  String get aboutSlogan =>
+      isEn ? 'Just a music player, nothing much to say.' : WindChimeCopy.pageAboutSlogan;
+  String get aboutCredits => isEn
+      ? 'Build with "Nekofox POT" and "Nekofox LIN"'
+      : '笙尘 x 洛铃 共同制作';
+  String get communityLabel =>
+      isEn ? 'Join Community' : WindChimeCopy.menuCommunity;
+  String get communitySubtitle =>
+      isEn ? 'QQ Group: ${WindChimeCopy.qqGroupNumber}' : 'QQ 群：${WindChimeCopy.qqGroupNumber}';
+  String get projectRepoLabel => isEn ? 'Project Repository' : '访问项目地址';
+  String get projectRepoSubtitle => 'github.com/NekofoxPOT/WindChime';
+  String get donateSnackLabel => isEn ? 'Buy Us a Snack' : '讨点吃的';
+  String get donateSnackMessage => isEn
+      ? 'Haven\'t bought a begging bowl yet — keep the money for yourself.'
+      : '还没买乞讨碗，先把钱留给自己。';
+  String get qqGroupCopiedToast => isEn
+      ? 'QQ group ${WindChimeCopy.qqGroupNumber} copied to clipboard'
+      : '未检测到 QQ，已复制群号 ${WindChimeCopy.qqGroupNumber}';
+  String get linkOpenFailedToast => isEn
+      ? 'Could not open link — copied to clipboard'
+      : '无法打开链接，已复制到剪贴板';
+
+  // Reset App
+  String get resetAppTitle => isEn ? 'Reset App' : '重置软件';
+  String get resetAppSubtitle => isEn
+      ? 'Clear all caches, library data & preferences'
+      : '清除所有缓存、曲库数据与设置并回到初始状态';
+  String get confirmResetAppTitle =>
+      isEn ? 'Reset WindChime?' : '确认重置软件？';
+  String get confirmResetAppMessage => isEn
+      ? 'All music folders, cached covers, playlists, playback history, and preferences will be erased to fresh-install defaults. Your local audio files will NOT be touched.'
+      : '将清除所有音乐目录记录、封面缓存、播放列表、播放进度与个性化设置并恢复到刚安装的初始状态（不会删除本地音频文件）。';
+  String get confirmResetAppAction => isEn ? 'Reset Now' : '确认重置';
+  String get resetAppDoneToast =>
+      isEn ? 'App reset to initial state' : '软件已重置为初始状态';
+  String resetAppFailedToast(String err) =>
+      isEn ? 'Reset failed: $err' : '重置失败：$err';
+
+  // UI Appearance
+  String get buttonHighlightTitle => isEn ? 'Button Press Highlight' : '允许图标点击高亮';
+  String get buttonHighlightSubtitle => isEn
+      ? 'Glow with accent color when pressing controls'
+      : '按下按键时瞬间绽放主题强调色光晕';
+  String get accentColorTitle => isEn ? 'Theme Accent Color' : '修改主题色';
+  String get accentColorSubtitle =>
+      isEn ? 'Customize UI accent highlight color' : '修改ui的主题高亮颜色';
+  String get blurIntensityTitle => isEn ? 'Background Blur' : '背景模糊度';
+  String blurIntensitySubtitle(double blur) => blur <= 10
+      ? (isEn
+            ? 'Secondary frosted glass enabled for readability'
+            : '已自动启用二级局部毛玻璃保护可读性')
+      : (isEn ? 'Adjust fullscreen album cover backdrop blur' : '调节全屏专辑封面氛围模糊强度');
+  String get blurClearLabel => isEn ? '0px Sharp' : '0px 清晰';
+  String get blurAmbientLabel => isEn ? '50px Ambient' : '50px 氛围';
+  String get hapticFeedbackTitle => isEn ? 'Haptic Feedback' : '触感震动';
+  String hapticFeedbackSubtitle({
+    required bool enabled,
+    required int percent,
+  }) => enabled
+      ? (isEn ? 'Strength $percent%' : '当前震动强度 $percent%')
+      : (isEn ? 'Interaction vibration disabled' : '已关闭点击与滑动震动反馈');
+  String get hapticLightLabel => isEn ? 'Light' : '轻';
+  String get hapticStrongLabel => isEn ? 'Strong' : '强';
+
+  // HSV Color Picker
+  String get colorPickerTitle => isEn ? 'Accent Color' : '主题强调色';
+  String get coverSwatchesTitle =>
+      isEn ? 'Cover Dominant Swatches & Sakura Pink' : '当前封面三分推荐色 & 樱花粉';
+  String get defaultSwatchesTitle =>
+      isEn ? 'Recommended Swatches (Sakura Pink)' : '推荐色板（樱花粉）';
+  String get resetDefaultColor => isEn ? 'Reset Default' : '恢复默认';
+  String get applyAccentColor => isEn ? 'Apply Color' : '应用主题色';
+
+  // Audio Output Interface (AAudio default on Android 8+ / OpenSL ES on Android 7)
+  String get backendFallbackTitle => isEn ? 'Audio Output Interface' : '音频输出接口';
+  String get backendFallbackHint => isEn
+      ? 'AAudio low-latency output is used by default. Switch to OpenSL ES if your device encounters compatibility issues.'
+      : '默认使用 AAudio 低延迟输出通道，如遇部分机型兼容性问题可切换为 OpenSL ES。';
+  String get aAudioUnsupportedAndroid7Desc =>
+      isEn ? 'Requires Android 8.0 or above' : '仅支持 Android 8.0 及以上';
+  String backendFallbackHintForDevice({required bool supportsAAudio}) {
+    if (!supportsAAudio) {
+      return isEn
+          ? 'AAudio requires Android 8.0 or above. OpenSL ES is automatically enabled on this device.'
+          : 'AAudio 仅支持 Android 8.0 及以上系统，当前设备已自动启用 OpenSL ES 原生音频输出。';
+    }
+    return backendFallbackHint;
+  }
+  String backendOptionDesc(AudioBackendPreferenceDto opt) {
+    return switch (opt) {
+      AudioBackendPreferenceDto.openSlEs =>
+        isEn ? 'Classic high-compatibility native output' : '经典高兼容性原生音频输出',
+      _ => isEn ? 'Recommended · Low-latency native output' : '默认推荐 · 低延迟原生音频输出',
+    };
+  }
+  String backendSwitchedToast(AudioBackendPreferenceDto opt) => isEn
+      ? 'Audio output switched to ${backendOptionLabel(opt)}'
+      : '音频输出接口已切换为 ${backendOptionLabel(opt)}';
+  String backendOptionLabel(AudioBackendPreferenceDto opt) {
+    return switch (opt) {
+      AudioBackendPreferenceDto.openSlEs => 'OpenSL ES',
+      _ => 'AAudio',
+    };
+  }
+
+  // 4-Step Welcome Onboarding
+  String get onboardingWelcomeBtn => isEn ? 'Welcome' : '欢迎';
+  String get onboardingTagline =>
+      isEn ? 'Just an ordinary music player' : '一个普普通通的播放器';
+  String get onboardingStepPermTitle =>
+      isEn ? 'Storage & Music Library' : '储存权限与音乐目录';
+  String get onboardingStepPermSubtitle => isEn
+      ? 'Grant local storage access and pick your music folders, or set them up later in Settings.'
+      : '授予本地储存权限并选择音乐目录，也可以稍后再在设置中添加。';
+  String get onboardingPermGranted => isEn ? 'Storage Access Granted' : '储存权限已授予';
+  String get onboardingPermNeeded => isEn ? 'Storage Permission Required' : '尚未授予储存权限';
+  String get onboardingGrantPermBtn => isEn ? 'Grant Permission' : '获取储存权限';
+  String get onboardingAddFolderBtn => isEn ? 'Choose Music Folder' : '选择音乐路径';
+  String get onboardingChooseLater => isEn ? 'Choose Later' : '稍后选择';
+  String get onboardingNextStep => isEn ? 'Next' : '下一步';
+  String get onboardingPrevStep => isEn ? 'Back' : '上一步';
+  String get onboardingStepAudioThemeTitle =>
+      isEn ? 'Audio & Theme Color' : '输出接口与主题色';
+  String get onboardingStepAudioThemeSubtitle => isEn
+      ? 'Choose your preferred audio output interface and personal accent color.'
+      : '选择音频输出接口，并挑一个属于你的主题强调色。';
+  String get onboardingEncoderSection => isEn ? 'Audio Output Interface' : '选择音频输出接口';
+  String get onboardingThemeSection => isEn ? 'Theme Accent Color' : '选择主题色';
+  String get onboardingCustomHue => isEn ? 'Custom Hue' : '自定义色相';
+  String get onboardingReadyTitle => isEn ? 'Welcome to WindChime' : '欢迎使用';
+  String get onboardingReadySubtitle => isEn
+      ? 'Everything is ready. Enjoy pure lossless music.'
+      : '一切准备就绪，开始你的纯净听歌之旅吧。';
+  String get onboardingStartBtn => isEn ? 'Start Listening' : '开始使用';
+  String onboardingFoldersSummary(int count) => count > 0
+      ? (isEn ? '$count folder(s) added' : '已添加 $count 个音乐目录')
+      : (isEn ? 'Folders can be added anytime' : '稍后在设置中添加曲库');
+
+  // Folder Manager & Integrated Scan
+  String get quickScan => isEn ? 'Quick Scan' : '快速扫描';
+  String get fullRescan => isEn ? 'Full Rescan' : '完整扫描';
+  String scanningCount(int scanned, int total) =>
+      isEn ? 'Scanning $scanned/$total...' : '扫描中 $scanned/$total...';
+  String rebuildingCount(int scanned, int total) =>
+      isEn ? 'Rebuilding $scanned/$total...' : '重建中 $scanned/$total...';
+  String get confirmFullRescanTitle =>
+      isEn ? 'Start Full Rescan?' : '确认完整扫描曲库？';
+  String get confirmFullRescanMessage => isEn
+      ? 'All metadata and cover caches will be re-extracted. This may take a few seconds for large libraries.'
+      : '将重新提取全部音乐文件的元数据与封面缓存，曲库较大时可能需要数秒。';
+  String get confirmFullRescanAction => isEn ? 'Start Rescan' : '开始完整扫描';
+  String get pickLocalFolder => isEn ? 'Choose Local Folder' : '选择本地文件夹';
+  String get manualPathHint => isEn
+      ? 'Enter folder path (e.g. /storage/emulated/0/Music)'
+      : '手动输入目录路径（如 /storage/emulated/0/Music）';
+  String configuredFoldersHeader(int count) =>
+      isEn ? 'Configured Music Folders ($count)' : '已配置的音乐目录 ($count)';
+  String get noConfiguredFolders =>
+      isEn ? 'No music folders added yet' : '暂未添加任何音乐目录';
+  String folderAddedToast(String name) =>
+      isEn ? 'Added folder: $name, scanning…' : '已添加目录：$name，正在自动扫描…';
+  String folderAddFailedToast(String err) =>
+      isEn ? 'Cannot add folder: $err' : '添加目录失败：$err';
+  String folderRemovedToast(String name) =>
+      isEn ? 'Removed folder: $name' : '已移除目录：$name';
+  String scanStartFailedToast(String err) =>
+      isEn ? 'Failed to start scan: $err' : '启动扫描失败：$err';
+  String get folderPickerUnresolvedToast => isEn
+      ? 'Could not resolve this folder path; please enter the path manually'
+      : '无法解析该目录路径，请使用下方手动路径输入';
+  String get removeFolderSemantic => isEn ? 'Remove folder' : '移除目录';
+
+  /// Formats Rust [ApiError] into crisp localized human-readable messages instead of
+  /// raw Dart `Instance of 'ApiError'`.
+  String formatError(Object err) {
+    if (err is ApiError) {
+      return switch (err.code) {
+        ApiErrorCode.notFound =>
+          isEn ? 'Directory does not exist' : '目录不存在',
+        ApiErrorCode.permissionDenied =>
+          isEn ? 'Permission denied for this directory' : '无权访问该目录',
+        ApiErrorCode.invalidArgument =>
+          isEn ? 'Invalid folder path' : '路径无效或不是文件夹',
+        ApiErrorCode.notInitialized =>
+          isEn ? 'Audio engine is still initializing' : '引擎尚未初始化完成',
+        _ => err.message.trim().isNotEmpty ? err.message.trim() : err.code.name,
+      };
+    }
+    return err.toString();
+  }
+
+  // Localizes Rust placeholder metadata strings when UI is in English
+  String localizeArtist(String? raw) {
+    final s = raw?.trim() ?? '';
+    if (s.isEmpty || s == '未知歌手') return unknownArtist;
+    return s;
+  }
+
+  String localizeAlbum(String? raw) {
+    final s = raw?.trim() ?? '';
+    if (s.isEmpty || s == '未知专辑') return unknownAlbum;
+    return s;
+  }
+
+  String localizeAlbumArtist(String? raw) {
+    final s = raw?.trim() ?? '';
+    if (s.isEmpty || s == '未知专辑作家' || s == '未知歌手') {
+      return s == '未知歌手' ? unknownArtist : unknownAlbumArtist;
+    }
+    return s;
+  }
+
+  String localizeGenre(String? raw) {
+    final s = raw?.trim() ?? '';
+    if (s.isEmpty || s == '未知流派') return unknownGenre;
+    return s;
+  }
+
+  String localizeGroupTitle(LibraryTabId tab, String raw) {
+    return switch (tab) {
+      LibraryTabId.artists => localizeArtist(raw),
+      LibraryTabId.albums => localizeAlbum(raw),
+      LibraryTabId.albumArtists => localizeAlbumArtist(raw),
+      LibraryTabId.genres => localizeGenre(raw),
+      _ => raw,
+    };
+  }
+
+  // Bilingual Cat-Fox Toast Dictionary
+  String messageForToast(ToastEvent event) {
+    if (!isEn) {
+      return WindChimeCopy.messageForToast(event);
+    }
+    final base = switch (event.code) {
+      ToastCodeDto.circuitBreakerTripped =>
+        'Too many failures in a row ΩДΩ taking a break!',
+      ToastCodeDto.trackLoadFailedSkipping =>
+        'Track failed to load (੭ ᐕ)੭? Skipping in 1s.',
+      ToastCodeDto.wrappedToStart => 'Back to the start! _(:3 ⌒ﾞ)_',
+      ToastCodeDto.wrappedToEnd => 'Back to the end! (ゝ∀･)',
+      ToastCodeDto.listPlaybackFinished =>
+        'Finished the last track! ξ( ✿＞◡❛)',
+      ToastCodeDto.sleepTimerPaused => 'Sleep timer paused playback ╮(′～‵〞)╭',
+      ToastCodeDto.sleepTimerStopAfterCurrent =>
+        'Will rest after this track ╮(′～‵〞)╭',
+      ToastCodeDto.unsupportedFormatDst =>
+        'Compressed DST is unsupported, skipped (੭ ᐕ)੭',
+      ToastCodeDto.scanCompleted => 'Scan complete!',
+    };
+    final detail = event.detail?.trim();
+    if (detail != null &&
+        detail.isNotEmpty &&
+        event.code == ToastCodeDto.scanCompleted) {
+      return '$base $detail';
+    }
+    return base;
+  }
+}
+
+/// Reactive provider exposing current [WindChimeL10n] for all screens.
+final windChimeL10nProvider = Provider<WindChimeL10n>((ref) {
+  final lang = ref.watch(uiPrefsProvider.select((s) => s.language));
+  return WindChimeL10n(lang);
+});

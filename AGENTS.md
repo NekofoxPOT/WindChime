@@ -195,7 +195,7 @@ description: WindChime（铃音）Rust + 纯原生 Flutter 重构项目持久记
   - **设置页**：关于铃音项及页内显示 `Version 0.8.1`，制作署名改为「笙尘 x 洛铃 共同制作」/ `Build with "Nekofox POT" and "Nekofox LIN"`，新增 QQ 群 `1080024537`、GitHub 项目地址与「讨点吃的」（含 `assets/images/save.jpg` 图文弹窗），新增带确认弹窗的「重置软件」。
 
 ### 5.3 下一阶段演进台账（v0.8.3：W31–W39，待用户确认 `doc/10` §6 后启动）
-- [ ] **W31**：多主题 UI 与接口底座重组（`lib/core/` + `lib/ui/{shared,fluid_ui,simple_ui,agile_ui,web_ui}/`），零 WebView。
+- [x] **W31**：多主题 UI 与接口底座重组（`lib/core/` + `lib/ui/{shared,fluid_ui,simple_ui,agile_ui,web_ui}/`），零 WebView（`46/46` Flutter 测试通过）。
 - [ ] **W32**：速赢体验项（Taskbar 气泡放大去震动、歌词字号中心锚定缩放动效、睡眠定时「开始计时」主题色流光动效、列表选项拖拽排序去掉半透明主题色遮罩）。
 - [ ] **W33**：队列一键打乱 / 长按锁定、随机播放去记忆列表、「下一首播放」插队记忆与切歌重置。
 - [ ] **W34**：SQLite Schema v2、内/外部播放列表双区（创建/导入/导出 `.m3u8`/重命名/删除）、歌曲详情 2-2-1 五胶囊（含分享/删除连同 `.lrc`）。
