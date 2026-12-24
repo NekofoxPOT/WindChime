@@ -54,6 +54,7 @@ enum EngineCommand {
         path: PathBuf,
         generation_id: u64,
         start_ms: u64,
+        pos_seq: u64,
     },
     PreloadNext {
         path: Option<PathBuf>,
@@ -61,10 +62,13 @@ enum EngineCommand {
     },
     Play,
     Pause,
-    Stop,
+    Stop {
+        pos_seq: u64,
+    },
     Seek {
         position_ms: u64,
         generation_id: u64,
+        pos_seq: u64,
     },
     SetVolume(f32),
     SetDsdEnabled(bool),
@@ -88,6 +92,8 @@ pub struct AudioEngineSnapshot {
     pub position_ms: u64,
     pub duration_ms: u64,
     pub xrun_count: u64,
+    /// `true` while an async `Seek`/`LoadAndPlay`/`Stop` has not yet been applied by the decode thread.
+    pub position_pending: bool,
 }
 
 /// Lock-free WindChime audio engine handle (`Send + Sync`).
@@ -97,6 +103,9 @@ pub struct AudioEngine {
     source_sr: Arc<AtomicU32>,
     duration_ms: Arc<AtomicU64>,
     base_position_ms: Arc<AtomicU64>,
+    issued_pos_seq: Arc<AtomicU64>,
+    applied_pos_seq: Arc<AtomicU64>,
+    pending_position_ms: Arc<AtomicU64>,
     backend_kind: Arc<AtomicU8>,
     worker: Mutex<Option<JoinHandle<()>>>,
 }
@@ -179,12 +188,16 @@ impl AudioEngine {
         let source_sr = Arc::new(AtomicU32::new(0));
         let duration_ms = Arc::new(AtomicU64::new(0));
         let base_position_ms = Arc::new(AtomicU64::new(0));
+        let issued_pos_seq = Arc::new(AtomicU64::new(0));
+        let applied_pos_seq = Arc::new(AtomicU64::new(0));
+        let pending_position_ms = Arc::new(AtomicU64::new(0));
         let backend_atomic = Arc::new(AtomicU8::new(backend_kind.to_u8()));
 
         let worker_shared = Arc::clone(&shared);
         let worker_source_sr = Arc::clone(&source_sr);
         let worker_duration = Arc::clone(&duration_ms);
         let worker_base_pos = Arc::clone(&base_position_ms);
+        let worker_applied_pos_seq = Arc::clone(&applied_pos_seq);
         let worker_backend = Arc::clone(&backend_atomic);
 
         let worker = thread::Builder::new()
@@ -197,6 +210,7 @@ impl AudioEngine {
                     worker_source_sr,
                     worker_duration,
                     worker_base_pos,
+                    worker_applied_pos_seq,
                     worker_backend,
                     output_stream,
                     on_event,
@@ -210,6 +224,9 @@ impl AudioEngine {
             source_sr,
             duration_ms,
             base_position_ms,
+            issued_pos_seq,
+            applied_pos_seq,
+            pending_position_ms,
             backend_kind: backend_atomic,
             worker: Mutex::new(Some(worker)),
         }
@@ -221,11 +238,18 @@ impl AudioEngine {
         }
     }
 
+    fn reserve_pos_seq(&self, target_ms: u64) -> u64 {
+        self.pending_position_ms.store(target_ms, Ordering::Release);
+        self.issued_pos_seq.fetch_add(1, Ordering::AcqRel) + 1
+    }
+
     pub fn load_and_play(&self, path: &Path, generation_id: u64, start_ms: u64) {
+        let pos_seq = self.reserve_pos_seq(start_ms);
         self.send_cmd(EngineCommand::LoadAndPlay {
             path: path.to_path_buf(),
             generation_id,
             start_ms,
+            pos_seq,
         });
     }
 
@@ -245,13 +269,16 @@ impl AudioEngine {
     }
 
     pub fn stop(&self) {
-        self.send_cmd(EngineCommand::Stop);
+        let pos_seq = self.reserve_pos_seq(0);
+        self.send_cmd(EngineCommand::Stop { pos_seq });
     }
 
     pub fn seek(&self, position_ms: u64, generation_id: u64) {
+        let pos_seq = self.reserve_pos_seq(position_ms);
         self.send_cmd(EngineCommand::Seek {
             position_ms,
             generation_id,
+            pos_seq,
         });
     }
 
@@ -281,17 +308,23 @@ impl AudioEngine {
     /// Lock-free telemetry snapshot (safe to call from any thread at 5Hz+).
     pub fn snapshot(&self) -> AudioEngineSnapshot {
         let out_sr = self.shared.output_sample_rate_hz();
-        let played_ms = self
-            .shared
-            .played_frames()
-            .saturating_mul(1_000)
-            .checked_div(u64::from(out_sr))
-            .unwrap_or(0);
+        let issued = self.issued_pos_seq.load(Ordering::Acquire);
+        let applied = self.applied_pos_seq.load(Ordering::Acquire);
+        let position_pending = issued != applied;
         let dur = self.duration_ms.load(Ordering::Acquire);
-        let pos = self
-            .base_position_ms
-            .load(Ordering::Acquire)
-            .saturating_add(played_ms);
+        let pos = if position_pending {
+            self.pending_position_ms.load(Ordering::Acquire)
+        } else {
+            let played_ms = self
+                .shared
+                .played_frames()
+                .saturating_mul(1_000)
+                .checked_div(u64::from(out_sr))
+                .unwrap_or(0);
+            self.base_position_ms
+                .load(Ordering::Acquire)
+                .saturating_add(played_ms)
+        };
         let clamped_pos = if dur > 0 { pos.min(dur) } else { pos };
 
         AudioEngineSnapshot {
@@ -302,6 +335,7 @@ impl AudioEngine {
             position_ms: clamped_pos,
             duration_ms: dur,
             xrun_count: self.shared.xrun_count(),
+            position_pending,
         }
     }
 }
@@ -331,6 +365,7 @@ fn run_decode_loop<F>(
     source_sr: Arc<AtomicU32>,
     duration_ms: Arc<AtomicU64>,
     base_position_ms: Arc<AtomicU64>,
+    applied_pos_seq: Arc<AtomicU64>,
     backend_kind: Arc<AtomicU8>,
     mut output_stream: Option<Box<dyn RealtimeOutputStream>>,
     on_event: F,
@@ -564,7 +599,7 @@ fn run_decode_loop<F>(
                         shared.set_playing(false);
                         paused_since = Some(Instant::now());
                     }
-                    EngineCommand::Stop => {
+                    EngineCommand::Stop { pos_seq } => {
                         pending_start_play = false;
                         stalled_since = None;
                         shared.set_playing(false);
@@ -572,6 +607,7 @@ fn run_decode_loop<F>(
                         shared.mark_stale_up_to(total_written_samples);
                         shared.reset_played_frames(0);
                         base_position_ms.store(0, Ordering::Release);
+                        applied_pos_seq.store(pos_seq, Ordering::Release);
                         decoder = None;
                         decoder_eof = false;
                         pending_drain_eof = None;
@@ -590,6 +626,7 @@ fn run_decode_loop<F>(
                         path,
                         generation_id,
                         start_ms,
+                        pos_seq,
                     } => {
                         shared.mark_stale_up_to(total_written_samples);
                         pending_out.clear();
@@ -642,6 +679,7 @@ fn run_decode_loop<F>(
                                 duration_ms.store(dur, Ordering::Release);
                                 base_position_ms.store(actual_start, Ordering::Release);
                                 shared.reset_played_frames(0);
+                                applied_pos_seq.store(pos_seq, Ordering::Release);
                                 last_observed_frames = 0;
                                 last_observed_cb_ticks = shared.callback_ticks();
 
@@ -657,6 +695,7 @@ fn run_decode_loop<F>(
                                 pending_start_play = false;
                                 shared.set_playing(false);
                                 decoder = None;
+                                applied_pos_seq.store(pos_seq, Ordering::Release);
                                 on_event(AudioEngineEvent::TrackError {
                                     generation_id,
                                     message: err.to_string(),
@@ -667,6 +706,7 @@ fn run_decode_loop<F>(
                     EngineCommand::Seek {
                         position_ms,
                         generation_id,
+                        pos_seq,
                     } => {
                         let resume_after_seek = shared.is_playing() || pending_start_play;
                         if resume_after_seek {
@@ -705,6 +745,7 @@ fn run_decode_loop<F>(
                                 last_observed_cb_ticks = shared.callback_ticks();
                             }
                         }
+                        applied_pos_seq.store(pos_seq, Ordering::Release);
                     }
                 }
             }

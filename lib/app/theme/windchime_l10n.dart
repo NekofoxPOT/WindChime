@@ -67,6 +67,17 @@ class WindChimeL10n {
   String get like => isEn ? 'Like' : '喜欢';
   String get unlike => isEn ? 'Unlike' : '取消喜欢';
   String get sleepTimer => isEn ? 'Sleep Timer' : '睡眠定时';
+  String get lyricsEmbeddedFirst => isEn ? 'Embedded' : '内嵌优先';
+  String get lyricsLrcFirst => isEn ? 'LRC First' : 'LRC优先';
+  String get lyricsSourceEmbeddedBadge => isEn ? 'Tag' : '内嵌';
+  String get lyricsSourceLrcBadge => 'LRC';
+  String get lyricsFontSmaller => isEn ? 'Decrease lyric font size' : '减小歌词字号';
+  String get lyricsFontLarger => isEn ? 'Increase lyric font size' : '增大歌词字号';
+  String get lyricsNotFoundToast =>
+      isEn ? 'No lyrics found for this track' : '当前歌曲暂无歌词';
+  String get lyricsEmptyPlaceholder =>
+      isEn ? '...Listening to the Pine Wind...' : '...静听松风寒...';
+  String get lyricsUnsyncedHint => isEn ? 'Unsynced lyrics' : '纯文本歌词';
 
   String playModeLabel(PlayModeDto mode) {
     return switch (mode) {

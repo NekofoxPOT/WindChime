@@ -1927,6 +1927,7 @@ name = "windchime_metadata"
 version = "0.1.0"
 dependencies = [
  "blake3",
+ "encoding_rs",
  "lofty",
 ]
 

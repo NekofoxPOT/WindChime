@@ -17,7 +17,7 @@ import 'package:windchime/app/widgets/marquee_text.dart';
 import 'package:windchime/app/widgets/tactile_glass_button.dart';
 import 'package:windchime/app/widgets/windchime_icons.dart';
 import 'package:windchime/features/player/play_pause_morph_icon.dart';
-import 'package:windchime/features/player/vinyl_cover_disc.dart';
+import 'package:windchime/features/player/player_lyrics_stage.dart';
 import 'package:windchime/src/rust/api/commands/playback.dart' as rust_pb;
 import 'package:windchime/src/rust/api/dto.dart';
 
@@ -54,6 +54,8 @@ class _WindChimePlayerPageState extends ConsumerState<WindChimePlayerPage> {
   DateTime _lastLocalVolumeEditAt = DateTime.fromMillisecondsSinceEpoch(0);
   int? _queuedVolumeWrite;
   bool _volumeWriteInFlight = false;
+  ProviderSubscription<int?>? _trackIdSub;
+  ProviderSubscription<LyricsSourcePriorityDto>? _lyricsPrioritySub;
 
   @override
   void initState() {
@@ -78,6 +80,48 @@ class _WindChimePlayerPageState extends ConsumerState<WindChimePlayerPage> {
       setState(() => _hwVolume = snap);
     });
     unawaited(_syncInitialVolume());
+
+    // Keep track lyrics synchronized with active track & priority preference.
+    // Tracks without embedded/LRC lyrics stay on the Lyrics view displaying "...静听松风寒...".
+    _trackIdSub = ref.listenManual<int?>(
+      playbackProvider.select((s) => s.track?.id),
+      (_, nextTrackId) {
+        final priority = ref.read(uiPrefsProvider).lyricsPriority;
+        unawaited(
+          ref.read(trackLyricsProvider.notifier).loadForTrack(
+                nextTrackId,
+                priority,
+              ),
+        );
+      },
+    );
+    _lyricsPrioritySub = ref.listenManual<LyricsSourcePriorityDto>(
+      uiPrefsProvider.select((s) => s.lyricsPriority),
+      (_, nextPriority) {
+        final trackId = ref.read(playbackProvider).track?.id;
+        if (trackId == null) return;
+        unawaited(
+          ref.read(trackLyricsProvider.notifier).loadForTrack(
+                trackId,
+                nextPriority,
+                forceReload: true,
+              ),
+        );
+      },
+    );
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final trackId = ref.read(playbackProvider).track?.id;
+      final priority = ref.read(uiPrefsProvider).lyricsPriority;
+      if (trackId != null) {
+        unawaited(
+          ref.read(trackLyricsProvider.notifier).loadForTrack(
+                trackId,
+                priority,
+              ),
+        );
+      }
+    });
   }
 
   void _enqueueVolumeWrite(int level) {
@@ -107,6 +151,8 @@ class _WindChimePlayerPageState extends ConsumerState<WindChimePlayerPage> {
 
   @override
   void dispose() {
+    _trackIdSub?.close();
+    _lyricsPrioritySub?.close();
     _hwVolSub?.cancel();
     unawaited(
       WindChimePlatformBridge.instance.setHardwareVolumeObservation(false),
@@ -164,6 +210,15 @@ class _WindChimePlayerPageState extends ConsumerState<WindChimePlayerPage> {
     final volumeExpanded = ref.watch(
       shellNavigationProvider.select((s) => s.volumeCapsuleExpanded),
     );
+    final showLyrics = ref.watch(
+      shellNavigationProvider.select((s) => s.playerLyricsVisible),
+    );
+    final lyricsDirection = ref.watch(
+      shellNavigationProvider.select((s) => s.playerLyricsDirection),
+    );
+    final trackSwitchDirection = ref.watch(
+      playbackProvider.select((s) => s.trackSwitchDirection),
+    );
     final glass = WindChimeGlassTheme.of(context);
     final l10n = ref.watch(windChimeL10nProvider);
 
@@ -205,20 +260,30 @@ class _WindChimePlayerPageState extends ConsumerState<WindChimePlayerPage> {
             return Column(
               children: [
                 // ===========================================================
-                // Upper 50%: Pure Large Album Cover / Vinyl Disc
+                // Upper 50%: Swipeable Album Cover <-> Staggered Lyrics Stage
                 // ===========================================================
-                SizedBox(
-                  height: halfHeight,
+                WindChimePlayerCoverLyricsStage(
                   width: width,
-                  child: Center(
-                    child: WindChimeVinylDisc(
-                      coverPath: coverPath,
-                      size: coverSize,
-                      isPlaying: isPlaying,
-                      trackKey: track?.id,
-                      restingRadiusFraction: 0.05,
-                    ),
-                  ),
+                  height: halfHeight,
+                  contentWidth: contentWidth,
+                  coverSize: coverSize,
+                  coverPath: coverPath,
+                  isPlaying: isPlaying,
+                  trackId: track?.id,
+                  trackSwitchDirection: trackSwitchDirection,
+                  showLyrics: showLyrics,
+                  transitionDirection: lyricsDirection,
+                  onRequestToggleLyrics: (nextVisible, direction) {
+                    if (volumeExpanded) {
+                      unawaited(_setVolumeExpanded(false));
+                    }
+                    ref
+                        .read(shellNavigationProvider.notifier)
+                        .setPlayerLyricsVisible(
+                          nextVisible,
+                          direction: direction,
+                        );
+                  },
                 ),
 
                 // ===========================================================
@@ -655,6 +720,7 @@ class _WindChimePlayerPageState extends ConsumerState<WindChimePlayerPage> {
                 onTap: () {
                   if (!hasTrack) return;
                   WindChimeHaptics.impact();
+                  ref.read(playbackProvider.notifier).hintTrackSwitchDirection(-1);
                   unawaited(rust_pb.prevTrack());
                 },
                 builder: (_, fg, _) => WindChimeIcon(
@@ -708,6 +774,7 @@ class _WindChimePlayerPageState extends ConsumerState<WindChimePlayerPage> {
                 onTap: () {
                   if (!hasTrack) return;
                   WindChimeHaptics.impact();
+                  ref.read(playbackProvider.notifier).hintTrackSwitchDirection(1);
                   unawaited(rust_pb.nextTrack());
                 },
                 builder: (_, fg, _) => WindChimeIcon(

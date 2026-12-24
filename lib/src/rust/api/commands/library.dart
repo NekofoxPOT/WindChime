@@ -82,6 +82,15 @@ Future<TrackDetailDto> getTrackDetail({required PlatformInt64 trackId}) =>
       trackId: trackId,
     );
 
+/// Resolves embedded or same-directory `.lrc` lyrics for `track_id` honoring `priority`.
+Future<TrackLyricsDto> getTrackLyrics({
+  required PlatformInt64 trackId,
+  required LyricsSourcePriorityDto priority,
+}) => RustLib.instance.api.crateApiCommandsLibraryGetTrackLyrics(
+  trackId: trackId,
+  priority: priority,
+);
+
 /// Retrieves the precomputed cover palette (BT.601 luma + 3 dominant colors) by BLAKE3 hash.
 Future<CoverPaletteDto?> getCoverPalette({required String coverHash}) => RustLib
     .instance

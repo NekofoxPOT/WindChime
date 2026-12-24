@@ -97,6 +97,8 @@ class ShellNavigationState {
     this.settingsSubPage = SettingsSubPage.root,
     this.activeModal = ActiveModalKind.none,
     this.volumeCapsuleExpanded = false,
+    this.playerLyricsVisible = false,
+    this.playerLyricsDirection = 1,
     this.fullscreenScrubActive = false,
     this.detailTrackId,
     this.confirmDialog,
@@ -113,6 +115,8 @@ class ShellNavigationState {
   final SettingsSubPage settingsSubPage;
   final ActiveModalKind activeModal;
   final bool volumeCapsuleExpanded;
+  final bool playerLyricsVisible;
+  final int playerLyricsDirection;
   final bool fullscreenScrubActive;
   final int? detailTrackId;
   final ConfirmDialogPayload? confirmDialog;
@@ -145,6 +149,7 @@ class ShellNavigationState {
     return fullscreenScrubActive ||
         activeModal != ActiveModalKind.none ||
         volumeCapsuleExpanded ||
+        (activePage == ShellPageIndex.player && playerLyricsVisible) ||
         (activePage == ShellPageIndex.settings &&
             settingsSubPage != SettingsSubPage.root) ||
         (activePage == ShellPageIndex.library &&
@@ -162,6 +167,8 @@ class ShellNavigationState {
     SettingsSubPage? settingsSubPage,
     ActiveModalKind? activeModal,
     bool? volumeCapsuleExpanded,
+    bool? playerLyricsVisible,
+    int? playerLyricsDirection,
     bool? fullscreenScrubActive,
     int? detailTrackId,
     bool clearDetailTrackId = false,
@@ -184,6 +191,9 @@ class ShellNavigationState {
       activeModal: activeModal ?? this.activeModal,
       volumeCapsuleExpanded:
           volumeCapsuleExpanded ?? this.volumeCapsuleExpanded,
+      playerLyricsVisible: playerLyricsVisible ?? this.playerLyricsVisible,
+      playerLyricsDirection:
+          playerLyricsDirection ?? this.playerLyricsDirection,
       fullscreenScrubActive:
           fullscreenScrubActive ?? this.fullscreenScrubActive,
       detailTrackId: clearDetailTrackId
@@ -328,6 +338,20 @@ class ShellNavigationNotifier extends Notifier<ShellNavigationState> {
     state = state.copyWith(volumeCapsuleExpanded: expanded);
   }
 
+  /// Toggles Page 1 Cover <-> Lyrics stage with directional cascade (`+1` from right / `-1` from left).
+  void setPlayerLyricsVisible(bool visible, {int direction = 1}) {
+    final normalizedDir = direction < 0 ? -1 : 1;
+    if (state.playerLyricsVisible == visible &&
+        state.playerLyricsDirection == normalizedDir) {
+      return;
+    }
+    state = state.copyWith(
+      playerLyricsVisible: visible,
+      playerLyricsDirection: normalizedDir,
+      volumeCapsuleExpanded: false,
+    );
+  }
+
   void setFullscreenScrubActive(bool active) {
     state = state.copyWith(fullscreenScrubActive: active);
   }
@@ -402,6 +426,14 @@ class ShellNavigationNotifier extends Notifier<ShellNavigationState> {
     }
     if (state.volumeCapsuleExpanded) {
       state = state.copyWith(volumeCapsuleExpanded: false);
+      return true;
+    }
+    if (state.activePage == ShellPageIndex.player &&
+        state.playerLyricsVisible) {
+      state = state.copyWith(
+        playerLyricsVisible: false,
+        playerLyricsDirection: -1,
+      );
       return true;
     }
 

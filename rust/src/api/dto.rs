@@ -102,12 +102,46 @@ pub enum AudioBackendPreferenceDto {
     AudioTrack,
 }
 
-/// Numerical audio quality tier badge.
+/// Numeric audio quality tier badge.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum QualityBadgeDto {
     Standard,
     HiRes,
     Dsd,
+}
+
+/// User-selected priority between embedded audio tags and same-directory `.lrc` sidecar files.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LyricsSourcePriorityDto {
+    EmbeddedFirst,
+    LrcFirst,
+}
+
+/// Effective resolved lyric source for a track.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LyricsSourceKindDto {
+    None,
+    Embedded,
+    LrcFile,
+}
+
+/// Single parsed lyric row (synced with millisecond timestamp or plain unsynced text).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LyricLineDto {
+    pub time_ms: Option<u64>,
+    pub text: String,
+    pub translation: Option<String>,
+}
+
+/// Resolved lyrics payload for a single track returned by `get_track_lyrics`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TrackLyricsDto {
+    pub track_id: i64,
+    pub active_source: LyricsSourceKindDto,
+    pub has_embedded: bool,
+    pub has_lrc_file: bool,
+    pub is_synced: bool,
+    pub lines: Vec<LyricLineDto>,
 }
 
 /// Audio container / codec format.

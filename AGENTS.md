@@ -4,7 +4,7 @@ description: WindChime（铃音）Rust + 纯原生 Flutter 重构项目持久记
 
 # AGENTS.md — WindChime（铃音）项目记忆点与工作台
 
-> **最后更新**：2026-12-22（已完成 **W29**：① 解除 Android 音频 SRC 限制并修复电话/短视频/语音打断后进度条卡死；② 彻底移除历史 A11 v0.8 旧版迁移逻辑并重跑 FRB codegen 达零漂移；③ 升级 `targetSdk = 34`（Android 14）、下探 `minSdk = 24`（Android 7.0）并锁定纯 64 位 `arm64-v8a`，`libaaudio.so` 改运行时 `dlopen`/`dlsym` 并在 Android 7 置灰 AAudio 自动锁定 OpenSL ES；④ 接入 Android 原生可调震动引擎与「设置 → UI 外观设置」触感开关/强度滑块；⑤ 新增设置页头像相册选择 + 纯原生 1:1 等比交互裁切；⑥ 修正列表选项拖拽高亮与左右裁切边界、统一白底黑字 Toast、适配 K20 Pro 15 格与 MIAD01 有线耳机 100 格动态音量；⑦ 修复关于铃音彩蛋返回揭晓时机与首次启动零闪烁直达欢迎页，并在 Nexus 6P / 荣耀 9X / MIAD01 / K20 Pro / 华为 P50 Pro 实机通过）
+> **最后更新**：2026-12-24（已完成 **W30**：① 新增 Rust 内嵌（`FLAC`/`ID3v2 USLT+SYLT`/`MP4`/`APE`/`WAV`/`DSF`）+ 同目录 `.lrc`（UTF-8/UTF-16/GB18030/Shift-JIS 自动解码、双语合并、`[offset:]`）歌词解析引擎与 FRB `get_track_lyrics`（零漂移）；② 播放页实现 1:1 顺滑跟手左右滑动封面 ↔ 歌词切换（方向性逐级进入、零回弹、稳定 `ValueKey` 与恒定子树消除切换完成闪烁）；③ 歌词顶栏左侧切换 `内嵌优先 / LRC优先`、右侧调节字号 `A-/18/A+`（首帧即时中心锚定无位移）；④ 纯纵向 `_scrollController` 居中滚动彻底根治整屏横向位移，结合 Rust `issued_pos_seq`/`applied_pos_seq` 与 Flutter `commitSeek` 原子提交实现点击歌词无闪烁跳转；⑤ 切歌升级为整屏等距锁步纵向卷轴（下一首：旧歌词上滑出、新歌词从下往上滑入；上一首反向）；⑥ 无歌词不再回退封面，居中显示 `...静听松风寒...`，已在 Redmi K20 Pro 实机通过）
 > **冲突裁决规则**：一切设计规格冲突以 [`doc/08_Rust与Flutter重构实施规划书.md`](doc/08_Rust与Flutter重构实施规划书.md) §9 决策日志（D1–D10）及下方新增拍板决策（D9 修订、D11、D12、D13）为准；视觉、布局与动效细节以 `[Archive] LinMusic/Build_with_Android/app/build/intermediates/assets/debug/mergeDebugAssets/ui/web_ui/glass_ui/` 实码为 1:1 基准。
 
 ---

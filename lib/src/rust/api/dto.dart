@@ -9,7 +9,7 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 import 'package:freezed_annotation/freezed_annotation.dart' hide protected;
 part 'dto.freezed.dart';
 
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 // These functions have error during generation (see debug logs or enable `stop_on_error: true` for more details): `internal`, `invalid_argument`, `new`, `not_found`, `storage`
 
 /// Strongly-typed FFI error payload (replaces raw error strings).
@@ -411,6 +411,33 @@ enum LibraryRootKindDto { userFolder, legacyDownloadDir, importedSandbox }
 /// Scope hint emitted when library contents change so Flutter refreshes selectively.
 enum LibraryScopeDto { roots, tracks, favorites, playlists, settings }
 
+/// Single parsed lyric row (synced with millisecond timestamp or plain unsynced text).
+class LyricLineDto {
+  final BigInt? timeMs;
+  final String text;
+  final String? translation;
+
+  const LyricLineDto({this.timeMs, required this.text, this.translation});
+
+  @override
+  int get hashCode => timeMs.hashCode ^ text.hashCode ^ translation.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is LyricLineDto &&
+          runtimeType == other.runtimeType &&
+          timeMs == other.timeMs &&
+          text == other.text &&
+          translation == other.translation;
+}
+
+/// Effective resolved lyric source for a track.
+enum LyricsSourceKindDto { none, embedded, lrcFile }
+
+/// User-selected priority between embedded audio tags and same-directory `.lrc` sidecar files.
+enum LyricsSourcePriorityDto { embeddedFirst, lrcFirst }
+
 /// Result of importing a `.m3u` / `.m3u8` playlist file.
 class M3uImportReportDto {
   final PlatformInt64 playlistId;
@@ -602,7 +629,7 @@ class PositionEvent {
           durationMs == other.durationMs;
 }
 
-/// Numerical audio quality tier badge.
+/// Numeric audio quality tier badge.
 enum QualityBadgeDto { standard, hiRes, dsd }
 
 @freezed
@@ -943,6 +970,46 @@ sealed class TrackFilterDto with _$TrackFilterDto {
       TrackFilterDto_ByPlaylist;
   const factory TrackFilterDto.byFolder({required String dirPath}) =
       TrackFilterDto_ByFolder;
+}
+
+/// Resolved lyrics payload for a single track returned by `get_track_lyrics`.
+class TrackLyricsDto {
+  final PlatformInt64 trackId;
+  final LyricsSourceKindDto activeSource;
+  final bool hasEmbedded;
+  final bool hasLrcFile;
+  final bool isSynced;
+  final List<LyricLineDto> lines;
+
+  const TrackLyricsDto({
+    required this.trackId,
+    required this.activeSource,
+    required this.hasEmbedded,
+    required this.hasLrcFile,
+    required this.isSynced,
+    required this.lines,
+  });
+
+  @override
+  int get hashCode =>
+      trackId.hashCode ^
+      activeSource.hashCode ^
+      hasEmbedded.hashCode ^
+      hasLrcFile.hashCode ^
+      isSynced.hashCode ^
+      lines.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is TrackLyricsDto &&
+          runtimeType == other.runtimeType &&
+          trackId == other.trackId &&
+          activeSource == other.activeSource &&
+          hasEmbedded == other.hasEmbedded &&
+          hasLrcFile == other.hasLrcFile &&
+          isSynced == other.isSynced &&
+          lines == other.lines;
 }
 
 /// Paginated track list response.
