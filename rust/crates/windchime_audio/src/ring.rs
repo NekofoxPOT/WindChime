@@ -10,8 +10,16 @@ use std::sync::Arc;
 use rtrb::{Consumer, Producer, RingBuffer};
 use windchime_dsp::MicroFade;
 
-/// Default ring buffer capacity (~200ms of interleaved stereo f32 @ 192 kHz = ~76,800 samples).
-pub const DEFAULT_RING_SAMPLES: usize = 96_000;
+/// Default ring buffer capacity (4 s of interleaved stereo f32 @ 48 kHz = 384,000 samples).
+///
+/// Must comfortably exceed whatever chunk the OS pulls per callback: HarmonyOS/Android run
+/// music streams on offload/low-power pipes that may request over a second of audio in one
+/// go, so a 200 ms ring starves instantly and turns into audible dropouts.
+pub const DEFAULT_RING_SAMPLES: usize = 384_000;
+
+/// Samples that must be buffered before the renderer is (re)started, so a seek or a track
+/// change never starts the hardware on an almost-empty ring.
+pub const START_PREFILL_SAMPLES: usize = 96_000;
 
 /// Atomic-only shared control block bridging control/decode threads and the RT callback.
 #[derive(Debug)]

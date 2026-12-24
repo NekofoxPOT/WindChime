@@ -764,18 +764,17 @@ fn run_decode_loop<F>(
                     } => {
                         let resume_after_seek = shared.is_playing() || pending_start_play;
                         if resume_after_seek {
-                            shared.set_playing(false);
-                            pending_start_play = true;
-                            // Drop whatever the OS renderer already buffered before the seek;
-                            // otherwise ~one hardware buffer of pre-seek audio is heard first
-                            // (feels like the track jumped twice). Restart happens below once
-                            // the post-seek chunk has been refilled.
+                            // Drop only what the OS already prefetched before the seek, keeping the
+                            // renderer running: stopping/restarting it adds a very audible
+                            // "pause then start" gap on HarmonyOS. While the post-seek samples are
+                            // refilled the ring yields silence, which is a few milliseconds long.
                             if let Some(stream) = output_stream.as_mut() {
-                                let _ = stream.stop();
+                                let _ = stream.flush();
                             }
-                            hardware_paused = true;
+                            pending_start_play = false;
+                            hardware_paused = false;
                             paused_since = None;
-                            // Refill the ring from the new position before the renderer resumes.
+                            shared.set_playing(true);
                             last_observed_frames = shared.played_frames();
                             last_observed_cb_ticks = shared.callback_ticks();
                         }
@@ -840,9 +839,10 @@ fn run_decode_loop<F>(
                             last_observed_frames = cur_frames;
                         }
                         let start = *stalled_since.get_or_insert(now);
-                        // 650ms clears normal Android deep-buffer cold-start (~320ms) while
-                        // recovering zombie streams well within 1 second.
-                        now.duration_since(start) >= Duration::from_millis(650)
+                        // 2000ms: HarmonyOS/Android music streams can legitimately be pulled on
+                        // large offload chunks, so a shorter window would tear down a perfectly
+                        // healthy renderer (which is exactly what caused periodic dropouts).
+                        now.duration_since(start) >= Duration::from_millis(2000)
                     };
 
                     if disconnected || stalled {
@@ -891,15 +891,29 @@ fn run_decode_loop<F>(
             }
             let remaining = &pending_out[pending_offset..];
             let to_write = remaining.len().min(free) & !1;
+            let mut wrote = 0usize;
             if to_write > 0 {
                 if let Ok(mut chunk) = producer.write_chunk(to_write) {
                     let (s1, s2) = chunk.as_mut_slices();
                     s1.copy_from_slice(&remaining[..s1.len()]);
                     s2.copy_from_slice(&remaining[s1.len()..s1.len() + s2.len()]);
                     chunk.commit_all();
-                    pending_offset += to_write;
-                    total_written_samples += to_write as u64;
-                    if pending_start_play {
+                    wrote = to_write;
+                }
+            }
+            if wrote > 0 {
+                pending_offset += wrote;
+                total_written_samples += wrote as u64;
+                if pending_start_play {
+                    // Start only once the ring holds a healthy running start, otherwise an
+                    // offload/low-power renderer immediately asks for more than we have and
+                    // every gap turns into a silence burst (the "background stutter").
+                    let buffered = producer
+                        .buffer()
+                        .capacity()
+                        .saturating_sub(producer.slots());
+                    let finishing = decoder_eof || decoder.is_none();
+                    if buffered >= crate::ring::START_PREFILL_SAMPLES || finishing {
                         pending_start_play = false;
                         ensure_hardware_running(
                             &mut output_stream,

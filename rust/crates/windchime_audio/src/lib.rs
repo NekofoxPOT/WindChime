@@ -429,8 +429,11 @@ mod tests {
         let wav_44k = dir.join("track_44k.wav");
         let wav_96k = dir.join("track_96k.wav");
         let dsf_88k = dir.join("track_dsd64.dsf");
+        // Long enough that the recovered stream still has audio left to play afterwards.
+        let wav_long = dir.join("track_long.wav");
         write_sine_wav(&wav_44k, 44_100, 600, 440.0);
         write_sine_wav(&wav_96k, 96_000, 600, 880.0);
+        write_sine_wav(&wav_long, 44_100, 4_000, 440.0);
         write_test_dsf(&dsf_88k, 8);
 
         let stalled = Arc::new(AtomicBool::new(false));
@@ -502,8 +505,8 @@ mod tests {
 
         // 4. Simulate a post-call / short-video zombie stream stall DURING LoadAndPlay (`pending_start_play`)!
         stalled.store(true, Ordering::Release);
-        engine.load_and_play(&wav_44k, 4, 0);
-        let deadline = Instant::now() + Duration::from_secs(3);
+        engine.load_and_play(&wav_long, 4, 0);
+        let deadline = Instant::now() + Duration::from_secs(6);
         while Instant::now() < deadline {
             if recover_count.load(Ordering::Acquire) > 0 && engine.snapshot().position_ms > 0 {
                 break;

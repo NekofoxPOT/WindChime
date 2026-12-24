@@ -212,6 +212,12 @@ pub trait RealtimeOutputStream: Send {
     fn pause(&mut self) -> Result<(), AudioSinkError>;
     fn stop(&mut self) -> Result<(), AudioSinkError>;
 
+    /// Discards audio the OS has already prefetched but not played, keeping the stream
+    /// running (used on seek so pre-seek audio is never heard, without a stop/start gap).
+    fn flush(&mut self) -> Result<(), AudioSinkError> {
+        Ok(())
+    }
+
     /// True if the OS has disconnected or invalidated the hardware audio stream
     /// (e.g. phone call interruption, Bluetooth/headset route change, exclusive focus hijack).
     fn is_disconnected(&self) -> bool {

@@ -59,6 +59,7 @@ const OH_AUDIO_STREAM_USAGE_MEDIA: i32 = 1;
 const OH_AUDIO_CHANNEL_LAYOUT_STEREO: i32 = 3;
 // OH_AudioStream_LatencyMode
 const OH_AUDIO_STREAM_LATENCY_MODE_NORMAL: i32 = 0;
+const OH_AUDIO_STREAM_LATENCY_MODE_FAST: i32 = 1;
 // OH_AudioData_Callback_Result
 const OH_AUDIO_DATA_CALLBACK_RESULT_VALID: OH_AudioData_Callback_Result = 0;
 
@@ -80,9 +81,6 @@ pub fn take_pending_focus_event() -> Option<FocusEvent> {
         _ => None,
     }
 }
-
-/// Frames delivered per write callback; 1024 frames ≈ 21 ms @ 48 kHz, 10 ms @ 96 kHz.
-const OHOS_CALLBACK_FRAME_SIZE: i32 = 1024;
 
 #[link(name = "ohaudio")]
 extern "C" {
@@ -118,10 +116,6 @@ extern "C" {
         builder: *mut OH_AudioStreamBuilder,
         usage: i32,
     ) -> OH_AudioStream_Result;
-    fn OH_AudioStreamBuilder_SetFrameSizeInCallback(
-        builder: *mut OH_AudioStreamBuilder,
-        frame_size: i32,
-    ) -> OH_AudioStream_Result;
     fn OH_AudioStreamBuilder_SetRendererInterruptCallback(
         builder: *mut OH_AudioStreamBuilder,
         callback: OH_AudioRenderer_OnInterruptCallback,
@@ -141,6 +135,7 @@ extern "C" {
     fn OH_AudioRenderer_Start(renderer: *mut OH_AudioRenderer) -> OH_AudioStream_Result;
     fn OH_AudioRenderer_Pause(renderer: *mut OH_AudioRenderer) -> OH_AudioStream_Result;
     fn OH_AudioRenderer_Stop(renderer: *mut OH_AudioRenderer) -> OH_AudioStream_Result;
+    fn OH_AudioRenderer_Flush(renderer: *mut OH_AudioRenderer) -> OH_AudioStream_Result;
     fn OH_AudioRenderer_Release(renderer: *mut OH_AudioRenderer) -> OH_AudioStream_Result;
 }
 
@@ -250,11 +245,14 @@ impl OHOSAudioOutputStream {
             OH_AudioStreamBuilder_SetChannelCount(builder, 2);
             OH_AudioStreamBuilder_SetSampleFormat(builder, OH_AUDIO_STREAM_SAMPLE_FORMAT_F32LE);
             OH_AudioStreamBuilder_SetEncodingType(builder, OH_AUDIO_STREAM_ENCODING_TYPE_RAW);
-            OH_AudioStreamBuilder_SetLatencyMode(builder, OH_AUDIO_STREAM_LATENCY_MODE_NORMAL);
+            // LATENCY_MODE_FAST keeps us off the audio server's offload/low-power music pipe.
+            // In offload mode the server pulls one very large chunk per callback and plays it from
+            // the DSP; a client-side ring can never satisfy that size, so it turns into periodic
+            // zero-filled chunks ("background stutter") and a stalled-looking callback stream.
+            // The fast pipe instead pulls a small chunk every few milliseconds, which our SPSC
+            // ring feeds perfectly (this is also what the archived FFmpeg player did).
+            OH_AudioStreamBuilder_SetLatencyMode(builder, OH_AUDIO_STREAM_LATENCY_MODE_FAST);
             OH_AudioStreamBuilder_SetRendererInfo(builder, OH_AUDIO_STREAM_USAGE_MEDIA);
-            // Larger write-callback chunks (~21 ms @ 48 kHz) keep playback glitch-free when the
-            // process is scheduled on a throttled background/locked-screen CPU budget.
-            OH_AudioStreamBuilder_SetFrameSizeInCallback(builder, OHOS_CALLBACK_FRAME_SIZE);
             OH_AudioStreamBuilder_SetRendererWriteDataCallback(
                 builder,
                 ohos_write_data_callback,
@@ -345,6 +343,16 @@ impl RealtimeOutputStream for OHOSAudioOutputStream {
                 "OH_AudioRenderer_Stop failed ({rc})"
             )));
         }
+        Ok(())
+    }
+
+    fn flush(&mut self) -> Result<(), AudioSinkError> {
+        if self.renderer.is_null() || self.is_disconnected() {
+            return Ok(());
+        }
+        // Discards only the prefetched tail; the renderer keeps running so a seek costs a few
+        // milliseconds of silence instead of a full stop/start round trip.
+        let _ = unsafe { OH_AudioRenderer_Flush(self.renderer) };
         Ok(())
     }
 
