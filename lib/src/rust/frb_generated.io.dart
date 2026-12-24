@@ -177,6 +177,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   LibraryRootKindDto dco_decode_library_root_kind_dto(dynamic raw);
 
   @protected
+  LibraryRootStatsDto dco_decode_library_root_stats_dto(dynamic raw);
+
+  @protected
   LibraryScopeDto dco_decode_library_scope_dto(dynamic raw);
 
   @protected
@@ -193,6 +196,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<LibraryRootDto> dco_decode_list_library_root_dto(dynamic raw);
+
+  @protected
+  List<LibraryRootStatsDto> dco_decode_list_library_root_stats_dto(dynamic raw);
 
   @protected
   List<LibraryScopeDto> dco_decode_list_library_scope_dto(dynamic raw);
@@ -241,6 +247,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   NowPlayingEvent dco_decode_now_playing_event(dynamic raw);
+
+  @protected
+  NwceBackupReportDto dco_decode_nwce_backup_report_dto(dynamic raw);
 
   @protected
   String? dco_decode_opt_String(dynamic raw);
@@ -530,6 +539,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  LibraryRootStatsDto sse_decode_library_root_stats_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   LibraryScopeDto sse_decode_library_scope_dto(SseDeserializer deserializer);
 
   @protected
@@ -552,6 +566,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<LibraryRootDto> sse_decode_list_library_root_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<LibraryRootStatsDto> sse_decode_list_library_root_stats_dto(
     SseDeserializer deserializer,
   );
 
@@ -624,6 +643,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   NowPlayingEvent sse_decode_now_playing_event(SseDeserializer deserializer);
+
+  @protected
+  NwceBackupReportDto sse_decode_nwce_backup_report_dto(
+    SseDeserializer deserializer,
+  );
 
   @protected
   String? sse_decode_opt_String(SseDeserializer deserializer);
@@ -978,6 +1002,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_library_root_stats_dto(
+    LibraryRootStatsDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_library_scope_dto(
     LibraryScopeDto self,
     SseSerializer serializer,
@@ -1007,6 +1037,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_list_library_root_dto(
     List<LibraryRootDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_library_root_stats_dto(
+    List<LibraryRootStatsDto> self,
     SseSerializer serializer,
   );
 
@@ -1100,6 +1136,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_now_playing_event(
     NowPlayingEvent self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_nwce_backup_report_dto(
+    NwceBackupReportDto self,
     SseSerializer serializer,
   );
 

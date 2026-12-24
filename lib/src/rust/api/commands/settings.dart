@@ -35,3 +35,21 @@ Future<void> setAudioDspOptions({required AudioAdvancedOptionsDto options}) =>
     RustLib.instance.api.crateApiCommandsSettingsSetAudioDspOptions(
       options: options,
     );
+
+/// Exports user settings, fingerprint-bound favorites, internal playlists, and optional avatar to `.nwce` (D19).
+Future<NwceBackupReportDto> exportNwceBackup({
+  required String destPath,
+  String? avatarPath,
+}) => RustLib.instance.api.crateApiCommandsSettingsExportNwceBackup(
+  destPath: destPath,
+  avatarPath: avatarPath,
+);
+
+/// Verifies integrity checksum and restores settings, favorites, internal playlists, and avatar from `.nwce` (D19).
+Future<NwceBackupReportDto> importNwceBackup({
+  required String srcPath,
+  String? avatarDestDir,
+}) => RustLib.instance.api.crateApiCommandsSettingsImportNwceBackup(
+  srcPath: srcPath,
+  avatarDestDir: avatarDestDir,
+);

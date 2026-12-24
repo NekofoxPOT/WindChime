@@ -11,10 +11,11 @@ use windchime_bridge::metadata::{
 use crate::api::dto::{
     ApiError, ApiErrorCode, AudioFormatDto, CoverPaletteDto, DeleteTrackReportDto, FolderEntryDto,
     FolderListingDto, FolderPlaylistDto, GroupKindDto, GroupPageDto, GroupSummaryDto,
-    GroupedSearchResultDto, LibraryRootDto, LibraryRootKindDto, LibraryScopeDto, LyricLineDto,
-    LyricsSourceKindDto, LyricsSourcePriorityDto, M3uImportReportDto, PageRequestDto,
-    PlaylistKindDto, PlaylistSummaryDto, QualityBadgeDto, SearchGroupMatchDto, TrackDetailDto,
-    TrackFilterDto, TrackLyricsDto, TrackPageDto, TrackSummaryDto,
+    GroupedSearchResultDto, LibraryRootDto, LibraryRootKindDto, LibraryRootStatsDto,
+    LibraryScopeDto, LyricLineDto, LyricsSourceKindDto, LyricsSourcePriorityDto,
+    M3uImportReportDto, PageRequestDto, PlaylistKindDto, PlaylistSummaryDto, QualityBadgeDto,
+    SearchGroupMatchDto, TrackDetailDto, TrackFilterDto, TrackLyricsDto, TrackPageDto,
+    TrackSummaryDto,
 };
 use crate::runtime::{map_root_kind_to_domain, map_root_to_dto, now_unix_ms, runtime};
 
@@ -24,6 +25,28 @@ pub fn list_library_roots() -> Result<Vec<LibraryRootDto>, ApiError> {
         let roots =
             library::list_library_roots(conn).map_err(|e| ApiError::storage(e.to_string()))?;
         Ok(roots.into_iter().map(map_root_to_dto).collect())
+    })
+}
+
+/// Lists all configured local music folders with track count, external playlist count, and size stats (W38).
+pub fn list_library_root_stats() -> Result<Vec<LibraryRootStatsDto>, ApiError> {
+    runtime().with_db(|conn| {
+        let rows =
+            library::list_library_root_stats(conn).map_err(|e| ApiError::storage(e.to_string()))?;
+        Ok(rows
+            .into_iter()
+            .map(|r| LibraryRootStatsDto {
+                id: r.id,
+                path: r.path,
+                display_name: r.display_name,
+                kind: crate::runtime::map_root_kind_to_dto(r.kind),
+                enabled: r.enabled,
+                added_at_ms: r.added_at_ms,
+                track_count: r.track_count,
+                external_playlist_count: r.external_playlist_count,
+                total_size_bytes: r.total_size_bytes,
+            })
+            .collect())
     })
 }
 

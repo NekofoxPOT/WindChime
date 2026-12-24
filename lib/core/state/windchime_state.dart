@@ -426,6 +426,32 @@ enum ProgressDragMode {
   }
 }
 
+/// Player album cover horizontal swipe interaction mode (W38 / Settings UI).
+enum CoverSwipeAction {
+  lyrics('lyrics'),
+  track('track');
+
+  const CoverSwipeAction(this.key);
+  final String key;
+
+  static CoverSwipeAction fromKey(String? raw) {
+    return switch (raw?.trim().toLowerCase()) {
+      'track' => CoverSwipeAction.track,
+      _ => CoverSwipeAction.lyrics,
+    };
+  }
+}
+
+/// Default advanced audio DSP options matching Rust runtime defaults.
+const AudioAdvancedOptionsDto kDefaultAudioAdvancedOptions =
+    AudioAdvancedOptionsDto(
+      gaplessEnabled: true,
+      fadeEnabled: false,
+      fadeDurationMs: 250,
+      bufferPreset: AudioBufferPresetDto.balanced,
+      srcMode: AudioSrcModeDto.followSource,
+    );
+
 /// Persisted UI preferences backed by SQLite `app_kv`.
 @immutable
 class UiPrefsState {
@@ -436,6 +462,10 @@ class UiPrefsState {
     this.fontDisplayMode = FontDisplayMode.auto,
     this.progressDragMode = ProgressDragMode.hybrid,
     this.progressShowAudioInfo = true,
+    this.tapCoverToggleLyrics = false,
+    this.coverSwipeAction = CoverSwipeAction.lyrics,
+    this.scanOnLaunch = false,
+    this.audioOptions = kDefaultAudioAdvancedOptions,
     this.blurIntensity = 50.0,
     this.buttonHighlightEnabled = true,
     this.hapticEnabled = true,
@@ -477,6 +507,10 @@ class UiPrefsState {
   final FontDisplayMode fontDisplayMode;
   final ProgressDragMode progressDragMode;
   final bool progressShowAudioInfo;
+  final bool tapCoverToggleLyrics;
+  final CoverSwipeAction coverSwipeAction;
+  final bool scanOnLaunch;
+  final AudioAdvancedOptionsDto audioOptions;
   final double blurIntensity;
   final bool buttonHighlightEnabled;
   final bool hapticEnabled;
@@ -504,6 +538,10 @@ class UiPrefsState {
     FontDisplayMode? fontDisplayMode,
     ProgressDragMode? progressDragMode,
     bool? progressShowAudioInfo,
+    bool? tapCoverToggleLyrics,
+    CoverSwipeAction? coverSwipeAction,
+    bool? scanOnLaunch,
+    AudioAdvancedOptionsDto? audioOptions,
     double? blurIntensity,
     bool? buttonHighlightEnabled,
     bool? hapticEnabled,
@@ -530,6 +568,10 @@ class UiPrefsState {
       progressDragMode: progressDragMode ?? this.progressDragMode,
       progressShowAudioInfo:
           progressShowAudioInfo ?? this.progressShowAudioInfo,
+      tapCoverToggleLyrics: tapCoverToggleLyrics ?? this.tapCoverToggleLyrics,
+      coverSwipeAction: coverSwipeAction ?? this.coverSwipeAction,
+      scanOnLaunch: scanOnLaunch ?? this.scanOnLaunch,
+      audioOptions: audioOptions ?? this.audioOptions,
       blurIntensity: blurIntensity ?? this.blurIntensity,
       buttonHighlightEnabled:
           buttonHighlightEnabled ?? this.buttonHighlightEnabled,
@@ -1179,6 +1221,9 @@ class UiPrefsNotifier extends Notifier<UiPrefsState> {
     FontDisplayMode fontDisplayMode = state.fontDisplayMode;
     ProgressDragMode progressDragMode = state.progressDragMode;
     bool progressShowAudioInfo = state.progressShowAudioInfo;
+    bool tapCoverToggleLyrics = state.tapCoverToggleLyrics;
+    CoverSwipeAction coverSwipeAction = state.coverSwipeAction;
+    bool scanOnLaunch = state.scanOnLaunch;
     double blur = state.blurIntensity;
     bool highlight = state.buttonHighlightEnabled;
     bool hapticEnabled = state.hapticEnabled;
@@ -1214,6 +1259,15 @@ class UiPrefsNotifier extends Notifier<UiPrefsState> {
           break;
         case 'player.progress_show_audio_info':
           progressShowAudioInfo = entry.value == 'true' || entry.value == '1';
+          break;
+        case 'player.tap_cover_toggle_lyrics':
+          tapCoverToggleLyrics = entry.value == 'true' || entry.value == '1';
+          break;
+        case 'player.cover_swipe_action':
+          coverSwipeAction = CoverSwipeAction.fromKey(entry.value);
+          break;
+        case 'library.scan_on_launch':
+          scanOnLaunch = entry.value == 'true' || entry.value == '1';
           break;
         case 'ui.blur_intensity':
         case 'blur':
@@ -1294,6 +1348,9 @@ class UiPrefsNotifier extends Notifier<UiPrefsState> {
       fontDisplayMode: fontDisplayMode,
       progressDragMode: progressDragMode,
       progressShowAudioInfo: progressShowAudioInfo,
+      tapCoverToggleLyrics: tapCoverToggleLyrics,
+      coverSwipeAction: coverSwipeAction,
+      scanOnLaunch: scanOnLaunch,
       blurIntensity: blur,
       buttonHighlightEnabled: highlight,
       hapticEnabled: hapticEnabled,
@@ -1459,6 +1516,45 @@ class UiPrefsNotifier extends Notifier<UiPrefsState> {
       'player.progress_show_audio_info',
       enabled ? 'true' : 'false',
     );
+  }
+
+  Future<void> setTapCoverToggleLyrics(bool enabled) async {
+    if (state.tapCoverToggleLyrics == enabled) return;
+    state = state.copyWith(tapCoverToggleLyrics: enabled);
+    await _persistSetting(
+      'player.tap_cover_toggle_lyrics',
+      enabled ? 'true' : 'false',
+    );
+  }
+
+  Future<void> setCoverSwipeAction(CoverSwipeAction action) async {
+    if (state.coverSwipeAction == action) return;
+    state = state.copyWith(coverSwipeAction: action);
+    await _persistSetting('player.cover_swipe_action', action.key);
+  }
+
+  Future<void> setScanOnLaunch(bool enabled) async {
+    if (state.scanOnLaunch == enabled) return;
+    state = state.copyWith(scanOnLaunch: enabled);
+    await _persistSetting(
+      'library.scan_on_launch',
+      enabled ? 'true' : 'false',
+    );
+  }
+
+  void hydrateAudioDspOptions(AudioAdvancedOptionsDto options) {
+    state = state.copyWith(audioOptions: options);
+  }
+
+  Future<void> setAudioDspOptions(AudioAdvancedOptionsDto options) async {
+    state = state.copyWith(audioOptions: options);
+    try {
+      await rust_set.setAudioDspOptions(options: options);
+      final diag = await rust_app.getAudioDiagnostics();
+      ref.read(engineBootstrapProvider.notifier).setDiagnostics(diag);
+    } catch (_) {
+      // Safe fallback in widget tests without live Rust runtime
+    }
   }
 
   void setBlurIntensityPreview(double sigma) {
@@ -1798,6 +1894,12 @@ class WindChimeEngineController {
       );
       final settings = await rust_set.getAllSettings();
       _ref.read(uiPrefsProvider.notifier).hydrateFromSettings(settings);
+      try {
+        final audioOpts = await rust_set.getAudioDspOptions();
+        _ref.read(uiPrefsProvider.notifier).hydrateAudioDspOptions(audioOpts);
+      } catch (_) {
+        // Ignore if runtime options unavailable
+      }
       final visibleTabs = _ref.read(uiPrefsProvider).visibleTabs;
       if (visibleTabs.isNotEmpty) {
         _ref
@@ -1818,6 +1920,9 @@ class WindChimeEngineController {
         _ref
             .read(shellNavigationProvider.notifier)
             .openModal(ActiveModalKind.onboarding);
+      } else if (_ref.read(uiPrefsProvider).scanOnLaunch &&
+          report.rootCount > 0) {
+        unawaited(rust_lib.startScan(fullRescan: false));
       }
     } catch (err) {
       _ref.read(engineBootstrapProvider.notifier).setError(err.toString());
@@ -1893,6 +1998,25 @@ class WindChimeEngineController {
         _ref.read(toastProvider.notifier).show(l10n.messageForToast(ev));
       }),
     );
+  }
+
+  /// Reloads UI settings, DSP options, and diagnostics immediately after `.nwce` restore.
+  Future<void> reloadAfterBackupImport() async {
+    final settings = await rust_set.getAllSettings();
+    _ref.read(uiPrefsProvider.notifier).hydrateFromSettings(settings);
+    try {
+      final audioOpts = await rust_set.getAudioDspOptions();
+      _ref.read(uiPrefsProvider.notifier).hydrateAudioDspOptions(audioOpts);
+    } catch (_) {
+      // Safe fallback
+    }
+    final visibleTabs = _ref.read(uiPrefsProvider).visibleTabs;
+    if (visibleTabs.isNotEmpty) {
+      _ref
+          .read(shellNavigationProvider.notifier)
+          .syncDefaultLibraryTab(visibleTabs.first);
+    }
+    await _refreshDiagnostics();
   }
 
   Future<void> _refreshDiagnostics() async {

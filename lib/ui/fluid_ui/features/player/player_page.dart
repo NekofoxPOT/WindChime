@@ -219,6 +219,14 @@ class _WindChimePlayerPageState extends ConsumerState<WindChimePlayerPage> {
     final trackSwitchDirection = ref.watch(
       playbackProvider.select((s) => s.trackSwitchDirection),
     );
+    final coverPrefs = ref.watch(
+      uiPrefsProvider.select(
+        (s) => (
+          tapToggle: s.tapCoverToggleLyrics,
+          swipeAction: s.coverSwipeAction,
+        ),
+      ),
+    );
     final glass = WindChimeGlassTheme.of(context);
     final l10n = ref.watch(windChimeL10nProvider);
 
@@ -273,6 +281,19 @@ class _WindChimePlayerPageState extends ConsumerState<WindChimePlayerPage> {
                   trackSwitchDirection: trackSwitchDirection,
                   showLyrics: showLyrics,
                   transitionDirection: lyricsDirection,
+                  tapCoverToggleLyrics: coverPrefs.tapToggle,
+                  coverSwipeAction: coverPrefs.swipeAction,
+                  onRequestSwitchTrack: (dir) {
+                    if (!hasTrack) return;
+                    ref
+                        .read(playbackProvider.notifier)
+                        .hintTrackSwitchDirection(dir);
+                    if (dir >= 0) {
+                      unawaited(rust_pb.nextTrack());
+                    } else {
+                      unawaited(rust_pb.prevTrack());
+                    }
+                  },
                   onRequestToggleLyrics: (nextVisible, direction) {
                     if (volumeExpanded) {
                       unawaited(_setVolumeExpanded(false));

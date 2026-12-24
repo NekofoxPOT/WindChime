@@ -103,9 +103,10 @@ void main() {
       await tester.tap(navSettingsTarget);
       await settleFrames();
 
-      expect(find.text('UI 外观设置'), findsOneWidget);
+      expect(find.text('UI 设置'), findsOneWidget);
+      expect(find.text('音频设置'), findsOneWidget);
       expect(find.text('曲库文件夹管理'), findsOneWidget);
-      expect(find.text('重置软件'), findsOneWidget);
+      expect(find.text('软件设置'), findsOneWidget);
       expect(find.text('关于铃音'), findsOneWidget);
       expect(find.text(WindChimeCopy.appVersion), findsOneWidget);
       expect(find.text('手势交互小课堂'), findsNothing);
@@ -143,8 +144,8 @@ void main() {
       await tester.tap(find.text('English'));
       await settleFrames();
       expect(find.text('Settings'), findsOneWidget);
-      expect(find.text('UI Appearance'), findsOneWidget);
-      expect(find.text('Reset App'), findsOneWidget);
+      expect(find.text('UI Settings'), findsOneWidget);
+      expect(find.text('Software Settings'), findsOneWidget);
 
       await tester.tap(find.text(WindChimeCopy.menuAboutEasterEgg));
       await settleFrames();

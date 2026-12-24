@@ -9,7 +9,7 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 import 'package:freezed_annotation/freezed_annotation.dart' hide protected;
 part 'dto.freezed.dart';
 
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 // These functions have error during generation (see debug logs or enable `stop_on_error: true` for more details): `internal`, `invalid_argument`, `new`, `not_found`, `storage`
 
 /// Strongly-typed FFI error payload (replaces raw error strings).
@@ -566,6 +566,58 @@ class LibraryRootDto {
 /// Configured local music folder kind (D9 multi-folder support).
 enum LibraryRootKindDto { userFolder, legacyDownloadDir, importedSandbox }
 
+/// Configured music root folder with aggregated detail stats for Folder Manager (W38).
+class LibraryRootStatsDto {
+  final PlatformInt64 id;
+  final String path;
+  final String displayName;
+  final LibraryRootKindDto kind;
+  final bool enabled;
+  final PlatformInt64 addedAtMs;
+  final int trackCount;
+  final int externalPlaylistCount;
+  final BigInt totalSizeBytes;
+
+  const LibraryRootStatsDto({
+    required this.id,
+    required this.path,
+    required this.displayName,
+    required this.kind,
+    required this.enabled,
+    required this.addedAtMs,
+    required this.trackCount,
+    required this.externalPlaylistCount,
+    required this.totalSizeBytes,
+  });
+
+  @override
+  int get hashCode =>
+      id.hashCode ^
+      path.hashCode ^
+      displayName.hashCode ^
+      kind.hashCode ^
+      enabled.hashCode ^
+      addedAtMs.hashCode ^
+      trackCount.hashCode ^
+      externalPlaylistCount.hashCode ^
+      totalSizeBytes.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is LibraryRootStatsDto &&
+          runtimeType == other.runtimeType &&
+          id == other.id &&
+          path == other.path &&
+          displayName == other.displayName &&
+          kind == other.kind &&
+          enabled == other.enabled &&
+          addedAtMs == other.addedAtMs &&
+          trackCount == other.trackCount &&
+          externalPlaylistCount == other.externalPlaylistCount &&
+          totalSizeBytes == other.totalSizeBytes;
+}
+
 /// Scope hint emitted when library contents change so Flutter refreshes selectively.
 enum LibraryScopeDto { roots, tracks, favorites, playlists, settings }
 
@@ -698,6 +750,46 @@ class NowPlayingEvent {
           coverPalette == other.coverPalette &&
           prevTrack == other.prevTrack &&
           nextTrack == other.nextTrack;
+}
+
+/// Summary report returned after exporting or importing a `.nwce` backup file (D19 / W38).
+class NwceBackupReportDto {
+  final int settingsCount;
+  final int favoritesCount;
+  final int playlistsCount;
+  final int matchedPlaylistTracks;
+  final bool hasAvatar;
+  final String? restoredAvatarPath;
+
+  const NwceBackupReportDto({
+    required this.settingsCount,
+    required this.favoritesCount,
+    required this.playlistsCount,
+    required this.matchedPlaylistTracks,
+    required this.hasAvatar,
+    this.restoredAvatarPath,
+  });
+
+  @override
+  int get hashCode =>
+      settingsCount.hashCode ^
+      favoritesCount.hashCode ^
+      playlistsCount.hashCode ^
+      matchedPlaylistTracks.hashCode ^
+      hasAvatar.hashCode ^
+      restoredAvatarPath.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is NwceBackupReportDto &&
+          runtimeType == other.runtimeType &&
+          settingsCount == other.settingsCount &&
+          favoritesCount == other.favoritesCount &&
+          playlistsCount == other.playlistsCount &&
+          matchedPlaylistTracks == other.matchedPlaylistTracks &&
+          hasAvatar == other.hasAvatar &&
+          restoredAvatarPath == other.restoredAvatarPath;
 }
 
 /// Offset/limit pagination request.

@@ -27,6 +27,7 @@ import 'package:windchime/ui/fluid_ui/features/library/library_search_card.dart'
 import 'package:windchime/ui/fluid_ui/features/library/playlist_overlays.dart';
 import 'package:windchime/ui/fluid_ui/features/library/track_detail_modal.dart';
 import 'package:windchime/ui/fluid_ui/features/player/audio_pipeline_overlay.dart';
+import 'package:windchime/ui/fluid_ui/features/player/player_lyrics_stage.dart';
 import 'package:windchime/ui/fluid_ui/features/player/sleep_timer_modal.dart';
 import 'package:windchime/ui/fluid_ui/features/queue/queue_page.dart';
 import 'package:windchime/ui/fluid_ui/features/settings/settings_page.dart';
@@ -1422,6 +1423,200 @@ void main() {
         expect(find.text('输出接口'), findsOneWidget);
         expect(find.text('硬件输出'), findsOneWidget);
         expect(find.textContaining('LDAC'), findsOneWidget);
+      },
+    );
+
+    testWidgets(
+      'Settings 5-section overhaul, themeColor->blur back stack, folder stats without TextField, and software backup menu (W38)',
+      (tester) async {
+        tester.view.physicalSize = const Size(412, 915);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.reset);
+
+        final container = ProviderContainer();
+        addTearDown(container.dispose);
+        container
+            .read(shellNavigationProvider.notifier)
+            .setPage(ShellPageIndex.settings);
+
+        await tester.pumpWidget(
+          UncontrolledProviderScope(
+            container: container,
+            child: MaterialApp(
+              theme: buildWindChimeThemeData(WindChimeGlassTheme.fromState()),
+              home: const Scaffold(body: WindChimeSettingsPage()),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        // 1. Root 5 sections + About
+        expect(find.text('UI 设置'), findsOneWidget);
+        expect(find.text('音频设置'), findsOneWidget);
+        expect(find.text('语言 / Language'), findsOneWidget);
+        expect(find.text('曲库文件夹管理'), findsOneWidget);
+        expect(find.text('软件设置'), findsOneWidget);
+        expect(find.text('关于铃音'), findsOneWidget);
+
+        // 2. UI 设置 -> 主题色设置 -> 调节背景模糊 -> Back unwind
+        await tester.tap(find.text('UI 设置'));
+        await tester.pumpAndSettle();
+        expect(find.text('切换主题'), findsOneWidget);
+        expect(find.text('主题色设置'), findsOneWidget);
+        expect(find.text('触感震动'), findsOneWidget);
+
+        await tester.tap(find.text('主题色设置'));
+        await tester.pumpAndSettle();
+        expect(find.text('修改主题色'), findsOneWidget);
+        expect(find.text('根据歌曲封面自动配置'), findsOneWidget);
+        expect(find.text('调节背景模糊'), findsOneWidget);
+        expect(find.text('字体显示'), findsOneWidget);
+
+        await tester.tap(find.text('调节背景模糊'));
+        await tester.pumpAndSettle();
+        expect(
+          container.read(shellNavigationProvider).settingsSubPage,
+          SettingsSubPage.blurSlider,
+        );
+        expect(
+          container.read(shellNavigationProvider).blurSliderParent,
+          SettingsSubPage.themeColor,
+        );
+
+        expect(
+          container.read(shellNavigationProvider.notifier).consumeBack(),
+          isTrue,
+        );
+        expect(
+          container.read(shellNavigationProvider).settingsSubPage,
+          SettingsSubPage.themeColor,
+        );
+        expect(
+          container.read(shellNavigationProvider.notifier).consumeBack(),
+          isTrue,
+        );
+        expect(
+          container.read(shellNavigationProvider).settingsSubPage,
+          SettingsSubPage.uiAppearance,
+        );
+        expect(
+          container.read(shellNavigationProvider.notifier).consumeBack(),
+          isTrue,
+        );
+        expect(
+          container.read(shellNavigationProvider).settingsSubPage,
+          SettingsSubPage.root,
+        );
+        await tester.pumpAndSettle();
+
+        // 3. 音频设置 controls
+        container
+            .read(shellNavigationProvider.notifier)
+            .openSettingsSubPage(SettingsSubPage.audioDiagnostics);
+        await tester.pumpAndSettle();
+        expect(find.text('淡出淡入设置'), findsOneWidget);
+        expect(find.text('切换歌曲无间隙设置'), findsOneWidget);
+        expect(find.text('缓冲区设置'), findsOneWidget);
+        expect(find.text('SRC 采样设置'), findsOneWidget);
+
+        // 4. 曲库文件夹管理: launch scan toggle + NO manual TextField
+        container
+            .read(shellNavigationProvider.notifier)
+            .openSettingsSubPage(SettingsSubPage.folderManager);
+        await tester.pumpAndSettle();
+        expect(find.text('打开软件执行快速扫描'), findsOneWidget);
+        expect(find.text('选择本地文件夹'), findsOneWidget);
+        expect(find.byType(TextField), findsNothing);
+
+        // 5. 软件设置: Export / Import .nwce + exact Reset subtitle
+        container
+            .read(shellNavigationProvider.notifier)
+            .openSettingsSubPage(SettingsSubPage.softwareSettings);
+        await tester.pumpAndSettle();
+        expect(find.text('导出数据'), findsOneWidget);
+        expect(find.text('导入数据'), findsOneWidget);
+        expect(find.text('重置软件'), findsOneWidget);
+        expect(find.text('将软件重置为初始状态'), findsOneWidget);
+        expect(formatByteSize(1536), '1.5 KB');
+        expect(formatByteSize(5 * 1024 * 1024), '5.0 MB');
+      },
+    );
+
+    testWidgets(
+      'PlayerCoverLyricsStage supports tap-cover-to-lyrics with edge return and swipe-to-switch-track (W38)',
+      (tester) async {
+        bool showLyrics = false;
+        int? switchedDir;
+
+        Widget buildStage({
+          required bool tapToggle,
+          required CoverSwipeAction swipeAction,
+          required bool lyricsVisible,
+        }) {
+          return ProviderScope(
+            child: MaterialApp(
+              theme: buildWindChimeThemeData(WindChimeGlassTheme.fromState()),
+              home: Scaffold(
+                body: Center(
+                  child: WindChimePlayerCoverLyricsStage(
+                    width: 390,
+                    height: 400,
+                    contentWidth: 340,
+                    coverSize: 260,
+                    coverPath: null,
+                    isPlaying: false,
+                    trackId: 1,
+                    trackSwitchDirection: 1,
+                    showLyrics: lyricsVisible,
+                    transitionDirection: 1,
+                    tapCoverToggleLyrics: tapToggle,
+                    coverSwipeAction: swipeAction,
+                    onRequestSwitchTrack: (dir) => switchedDir = dir,
+                    onRequestToggleLyrics: (next, _) => showLyrics = next,
+                  ),
+                ),
+              ),
+            ),
+          );
+        }
+
+        // 1. Tap cover toggles lyrics ON when enabled
+        await tester.pumpWidget(
+          buildStage(
+            tapToggle: true,
+            swipeAction: CoverSwipeAction.track,
+            lyricsVisible: false,
+          ),
+        );
+        await tester.tap(find.byKey(const ValueKey<String>('player_cover_layer')));
+        await tester.pump();
+        expect(showLyrics, isTrue);
+
+        // 2. Swipe left on cover calls onRequestSwitchTrack(+1) instead of toggling lyrics
+        showLyrics = false;
+        await tester.drag(
+          find.byKey(const ValueKey<String>('player_cover_lyrics_gesture_zone')),
+          const Offset(-120, 0),
+        );
+        await tester.pumpAndSettle();
+        expect(switchedDir, 1);
+        expect(showLyrics, isFalse);
+
+        // 3. Tapping outer left edge margin inside Lyrics returns cleanly to Cover
+        showLyrics = true;
+        await tester.pumpWidget(
+          buildStage(
+            tapToggle: true,
+            swipeAction: CoverSwipeAction.track,
+            lyricsVisible: true,
+          ),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(
+          find.byKey(const ValueKey<String>('lyrics_edge_back_left')),
+        );
+        await tester.pump();
+        expect(showLyrics, isFalse);
       },
     );
   });

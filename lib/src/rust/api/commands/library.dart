@@ -14,6 +14,10 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 Future<List<LibraryRootDto>> listLibraryRoots() =>
     RustLib.instance.api.crateApiCommandsLibraryListLibraryRoots();
 
+/// Lists all configured local music folders with track count, external playlist count, and size stats (W38).
+Future<List<LibraryRootStatsDto>> listLibraryRootStats() =>
+    RustLib.instance.api.crateApiCommandsLibraryListLibraryRootStats();
+
 /// Adds or re-enables a local music root folder (D9) after strictly verifying that the path
 /// exists on disk, is a directory, and is readable with current permissions.
 Future<LibraryRootDto> addLibraryRoot({

@@ -236,6 +236,31 @@ pub struct LibraryRootDto {
     pub added_at_ms: i64,
 }
 
+/// Configured music root folder with aggregated detail stats for Folder Manager (W38).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LibraryRootStatsDto {
+    pub id: i64,
+    pub path: String,
+    pub display_name: String,
+    pub kind: LibraryRootKindDto,
+    pub enabled: bool,
+    pub added_at_ms: i64,
+    pub track_count: u32,
+    pub external_playlist_count: u32,
+    pub total_size_bytes: u64,
+}
+
+/// Summary report returned after exporting or importing a `.nwce` backup file (D19 / W38).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NwceBackupReportDto {
+    pub settings_count: u32,
+    pub favorites_count: u32,
+    pub playlists_count: u32,
+    pub matched_playlist_tracks: u32,
+    pub has_avatar: bool,
+    pub restored_avatar_path: Option<String>,
+}
+
 /// Extracted ambient visual palette for an album cover (zero Base64 across FFI).
 #[derive(Debug, Clone, PartialEq)]
 pub struct CoverPaletteDto {

@@ -324,82 +324,7 @@ impl EngineRuntime {
             library::open_database(&db_path_buf).map_err(|e| ApiError::storage(e.to_string()))?;
         let roots =
             library::list_library_roots(&conn).map_err(|e| ApiError::storage(e.to_string()))?;
-        let saved_backend = library::get_kv(&conn, "audio.backend_preference")
-            .map_err(|e| ApiError::storage(e.to_string()))?;
-        let parsed_backend = if !audio::is_aaudio_supported_on_device() {
-            AudioBackendPreferenceDto::OpenSlEs
-        } else {
-            match saved_backend.as_deref() {
-                Some("opensles") => AudioBackendPreferenceDto::OpenSlEs,
-                _ => AudioBackendPreferenceDto::AAudio,
-            }
-        };
-        if let Ok(mut pref) = self.backend_pref.lock() {
-            *pref = parsed_backend;
-        }
-        if let Some(engine) = self.audio_engine.get() {
-            engine.switch_backend(map_pref_to_backend_kind(parsed_backend));
-        }
-
-        let saved_stop_after_current = library::get_kv(&conn, SETTING_KEY_SLEEP_STOP_AFTER_CURRENT)
-            .map_err(|e| ApiError::storage(e.to_string()))?
-            .as_deref()
-            .is_some_and(|v| v == "true" || v == "1");
-        self.sleep_stop_after_current_pref
-            .store(saved_stop_after_current, Ordering::Release);
-        if let Ok(mut timer) = self.sleep_timer.lock() {
-            timer.stop_after_current = saved_stop_after_current;
-        }
-
-        let saved_shuffle_lock = library::get_kv(&conn, SETTING_KEY_QUEUE_SHUFFLE_LOCK)
-            .map_err(|e| ApiError::storage(e.to_string()))?
-            .as_deref()
-            .is_some_and(|v| v == "true" || v == "1");
-        self.shuffle_lock
-            .store(saved_shuffle_lock, Ordering::Release);
-
-        let gapless_enabled = library::get_kv(&conn, "audio.gapless_enabled")
-            .map_err(|e| ApiError::storage(e.to_string()))?
-            .as_deref()
-            .map(|v| v != "false" && v != "0")
-            .unwrap_or(true);
-        let fade_enabled = library::get_kv(&conn, "audio.fade_enabled")
-            .map_err(|e| ApiError::storage(e.to_string()))?
-            .as_deref()
-            .is_some_and(|v| v == "true" || v == "1");
-        let fade_duration_ms = library::get_kv(&conn, "audio.fade_duration_ms")
-            .map_err(|e| ApiError::storage(e.to_string()))?
-            .and_then(|v| v.parse::<u32>().ok())
-            .unwrap_or(250)
-            .clamp(5, 1_000);
-        let buffer_preset = library::get_kv(&conn, "audio.buffer_preset")
-            .map_err(|e| ApiError::storage(e.to_string()))?
-            .as_deref()
-            .map(parse_buffer_preset)
-            .unwrap_or(AudioBufferPresetDto::Balanced);
-        let src_mode = library::get_kv(&conn, "audio.src_mode")
-            .map_err(|e| ApiError::storage(e.to_string()))?
-            .as_deref()
-            .map(parse_src_mode)
-            .unwrap_or(AudioSrcModeDto::FollowSource);
-        let loaded_opts = AudioAdvancedOptionsDto {
-            gapless_enabled,
-            fade_enabled,
-            fade_duration_ms,
-            buffer_preset,
-            src_mode,
-        };
-        if let Ok(mut opts) = self.audio_options.lock() {
-            *opts = loaded_opts;
-        }
-        if let Some(engine) = self.audio_engine.get() {
-            engine.set_audio_options(
-                loaded_opts.fade_enabled,
-                loaded_opts.fade_duration_ms,
-                map_buffer_preset_to_domain(loaded_opts.buffer_preset),
-                map_src_mode_to_domain(loaded_opts.src_mode),
-            );
-        }
+        self.apply_runtime_prefs_from_conn(&conn)?;
 
         let mut guard = self
             .db
@@ -677,6 +602,90 @@ impl EngineRuntime {
             LibraryScopeDto::Settings,
         ]);
         Ok(())
+    }
+
+    pub(crate) fn apply_runtime_prefs_from_conn(&self, conn: &Connection) -> Result<(), ApiError> {
+        let saved_backend = library::get_kv(conn, "audio.backend_preference")
+            .map_err(|e| ApiError::storage(e.to_string()))?;
+        let parsed_backend = if !audio::is_aaudio_supported_on_device() {
+            AudioBackendPreferenceDto::OpenSlEs
+        } else {
+            match saved_backend.as_deref() {
+                Some("opensles") => AudioBackendPreferenceDto::OpenSlEs,
+                _ => AudioBackendPreferenceDto::AAudio,
+            }
+        };
+        if let Ok(mut pref) = self.backend_pref.lock() {
+            *pref = parsed_backend;
+        }
+        if let Some(engine) = self.audio_engine.get() {
+            engine.switch_backend(map_pref_to_backend_kind(parsed_backend));
+        }
+
+        let saved_stop_after_current = library::get_kv(conn, SETTING_KEY_SLEEP_STOP_AFTER_CURRENT)
+            .map_err(|e| ApiError::storage(e.to_string()))?
+            .as_deref()
+            .is_some_and(|v| v == "true" || v == "1");
+        self.sleep_stop_after_current_pref
+            .store(saved_stop_after_current, Ordering::Release);
+        if let Ok(mut timer) = self.sleep_timer.lock() {
+            timer.stop_after_current = saved_stop_after_current;
+        }
+
+        let saved_shuffle_lock = library::get_kv(conn, SETTING_KEY_QUEUE_SHUFFLE_LOCK)
+            .map_err(|e| ApiError::storage(e.to_string()))?
+            .as_deref()
+            .is_some_and(|v| v == "true" || v == "1");
+        self.shuffle_lock
+            .store(saved_shuffle_lock, Ordering::Release);
+
+        let gapless_enabled = library::get_kv(conn, "audio.gapless_enabled")
+            .map_err(|e| ApiError::storage(e.to_string()))?
+            .as_deref()
+            .map(|v| v != "false" && v != "0")
+            .unwrap_or(true);
+        let fade_enabled = library::get_kv(conn, "audio.fade_enabled")
+            .map_err(|e| ApiError::storage(e.to_string()))?
+            .as_deref()
+            .is_some_and(|v| v == "true" || v == "1");
+        let fade_duration_ms = library::get_kv(conn, "audio.fade_duration_ms")
+            .map_err(|e| ApiError::storage(e.to_string()))?
+            .and_then(|v| v.parse::<u32>().ok())
+            .unwrap_or(250)
+            .clamp(5, 1_000);
+        let buffer_preset = library::get_kv(conn, "audio.buffer_preset")
+            .map_err(|e| ApiError::storage(e.to_string()))?
+            .as_deref()
+            .map(parse_buffer_preset)
+            .unwrap_or(AudioBufferPresetDto::Balanced);
+        let src_mode = library::get_kv(conn, "audio.src_mode")
+            .map_err(|e| ApiError::storage(e.to_string()))?
+            .as_deref()
+            .map(parse_src_mode)
+            .unwrap_or(AudioSrcModeDto::FollowSource);
+        let loaded_opts = AudioAdvancedOptionsDto {
+            gapless_enabled,
+            fade_enabled,
+            fade_duration_ms,
+            buffer_preset,
+            src_mode,
+        };
+        if let Ok(mut opts) = self.audio_options.lock() {
+            *opts = loaded_opts;
+        }
+        if let Some(engine) = self.audio_engine.get() {
+            engine.set_audio_options(
+                loaded_opts.fade_enabled,
+                loaded_opts.fade_duration_ms,
+                map_buffer_preset_to_domain(loaded_opts.buffer_preset),
+                map_src_mode_to_domain(loaded_opts.src_mode),
+            );
+        }
+        Ok(())
+    }
+
+    pub(crate) fn sync_runtime_prefs_from_db(&self) {
+        let _ = self.with_db(|conn| self.apply_runtime_prefs_from_conn(conn));
     }
 
     pub(crate) fn with_db<T>(
@@ -2542,16 +2551,20 @@ pub(crate) fn map_root_kind_to_domain(kind: LibraryRootKindDto) -> LibraryRootKi
     }
 }
 
+pub(crate) fn map_root_kind_to_dto(kind: LibraryRootKind) -> LibraryRootKindDto {
+    match kind {
+        LibraryRootKind::UserFolder => LibraryRootKindDto::UserFolder,
+        LibraryRootKind::LegacyDownloadDir => LibraryRootKindDto::LegacyDownloadDir,
+        LibraryRootKind::ImportedSandbox => LibraryRootKindDto::ImportedSandbox,
+    }
+}
+
 pub(crate) fn map_root_to_dto(root: LibraryRoot) -> LibraryRootDto {
     LibraryRootDto {
         id: root.id,
         path: root.path,
         display_name: root.display_name,
-        kind: match root.kind {
-            LibraryRootKind::UserFolder => LibraryRootKindDto::UserFolder,
-            LibraryRootKind::LegacyDownloadDir => LibraryRootKindDto::LegacyDownloadDir,
-            LibraryRootKind::ImportedSandbox => LibraryRootKindDto::ImportedSandbox,
-        },
+        kind: map_root_kind_to_dto(root.kind),
         enabled: root.enabled,
         added_at_ms: root.added_at_ms,
     }

@@ -289,6 +289,64 @@ pub fn list_library_roots(conn: &Connection) -> Result<Vec<LibraryRoot>, Library
     Ok(out)
 }
 
+/// Aggregated library root folder statistics for rich Folder Manager detail cards (W38).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LibraryRootStatsRow {
+    pub id: i64,
+    pub path: String,
+    pub display_name: String,
+    pub kind: LibraryRootKind,
+    pub enabled: bool,
+    pub added_at_ms: i64,
+    pub track_count: u32,
+    pub external_playlist_count: u32,
+    pub total_size_bytes: u64,
+}
+
+/// Lists all configured local music root folders with aggregated track count,
+/// external playlist count, and total audio byte size.
+pub fn list_library_root_stats(
+    conn: &Connection,
+) -> Result<Vec<LibraryRootStatsRow>, LibraryError> {
+    let roots = list_library_roots(conn)?;
+    let mut out = Vec::with_capacity(roots.len());
+    for root in roots {
+        let norm_root = normalize_dir_path(&root.path);
+        let like_prefix = format!("{norm_root}/%");
+        let (track_count, total_size_bytes): (i64, i64) = conn.query_row(
+            "SELECT COUNT(*), COALESCE(SUM(file_size), 0)
+             FROM tracks
+             WHERE root_dir = ?1",
+            params![norm_root],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )?;
+        let external_playlist_count: i64 = conn.query_row(
+            "SELECT COUNT(*)
+             FROM playlists
+             WHERE kind = 'external'
+               AND (
+                   parent_dir = ?1
+                   OR parent_dir LIKE ?2
+                   OR source_path LIKE ?2
+               )",
+            params![norm_root, like_prefix],
+            |row| row.get(0),
+        )?;
+        out.push(LibraryRootStatsRow {
+            id: root.id,
+            path: root.path,
+            display_name: root.display_name,
+            kind: root.kind,
+            enabled: root.enabled,
+            added_at_ms: root.added_at_ms,
+            track_count: track_count.max(0) as u32,
+            external_playlist_count: external_playlist_count.max(0) as u32,
+            total_size_bytes: total_size_bytes.max(0) as u64,
+        });
+    }
+    Ok(out)
+}
+
 pub fn set_library_root_enabled(
     conn: &Connection,
     root_id: i64,

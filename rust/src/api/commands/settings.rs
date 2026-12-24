@@ -3,7 +3,8 @@
 use windchime_bridge::library;
 
 use crate::api::dto::{
-    ApiError, AudioAdvancedOptionsDto, AudioBackendPreferenceDto, LibraryScopeDto, SettingEntryDto,
+    ApiError, AudioAdvancedOptionsDto, AudioBackendPreferenceDto, LibraryScopeDto,
+    NwceBackupReportDto, SettingEntryDto,
 };
 use crate::runtime::{now_unix_ms, runtime};
 
@@ -73,4 +74,78 @@ pub fn get_audio_dsp_options() -> Result<AudioAdvancedOptionsDto, ApiError> {
 /// Persists and hot-applies advanced audio DSP options (gapless / fade / buffer / SRC).
 pub fn set_audio_dsp_options(options: AudioAdvancedOptionsDto) -> Result<(), ApiError> {
     runtime().set_audio_dsp_options(options)
+}
+
+/// Exports user settings, fingerprint-bound favorites, internal playlists, and optional avatar to `.nwce` (D19).
+pub fn export_nwce_backup(
+    dest_path: String,
+    avatar_path: Option<String>,
+) -> Result<NwceBackupReportDto, ApiError> {
+    let trimmed_dest = dest_path.trim();
+    if trimmed_dest.is_empty() {
+        return Err(ApiError::invalid_argument("备份目标路径不能为空"));
+    }
+    let avatar_buf = avatar_path
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(std::path::PathBuf::from);
+    let report = runtime().with_db(|conn| {
+        library::export_nwce_backup(
+            conn,
+            std::path::Path::new(trimmed_dest),
+            avatar_buf.as_deref(),
+        )
+        .map_err(|e| ApiError::storage(e.to_string()))
+    })?;
+    Ok(NwceBackupReportDto {
+        settings_count: report.settings_count,
+        favorites_count: report.favorites_count,
+        playlists_count: report.playlists_count,
+        matched_playlist_tracks: report.matched_playlist_tracks,
+        has_avatar: report.has_avatar,
+        restored_avatar_path: report.restored_avatar_path,
+    })
+}
+
+/// Verifies integrity checksum and restores settings, favorites, internal playlists, and avatar from `.nwce` (D19).
+pub fn import_nwce_backup(
+    src_path: String,
+    avatar_dest_dir: Option<String>,
+) -> Result<NwceBackupReportDto, ApiError> {
+    let trimmed_src = src_path.trim();
+    if trimmed_src.is_empty() {
+        return Err(ApiError::invalid_argument("备份文件路径不能为空"));
+    }
+    let avatar_dir_buf = avatar_dest_dir
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(std::path::PathBuf::from);
+    let report = runtime().with_db_mut(|conn| {
+        library::import_nwce_backup(
+            conn,
+            std::path::Path::new(trimmed_src),
+            avatar_dir_buf.as_deref(),
+            now_unix_ms(),
+        )
+        .map_err(|e| match e {
+            library::LibraryError::InvalidBackup(msg) => ApiError::invalid_argument(msg),
+            other => ApiError::storage(other.to_string()),
+        })
+    })?;
+    runtime().sync_runtime_prefs_from_db();
+    runtime().emit_library_updated(vec![
+        LibraryScopeDto::Settings,
+        LibraryScopeDto::Favorites,
+        LibraryScopeDto::Playlists,
+    ]);
+    Ok(NwceBackupReportDto {
+        settings_count: report.settings_count,
+        favorites_count: report.favorites_count,
+        playlists_count: report.playlists_count,
+        matched_playlist_tracks: report.matched_playlist_tracks,
+        has_avatar: report.has_avatar,
+        restored_avatar_path: report.restored_avatar_path,
+    })
 }

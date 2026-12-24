@@ -1,12 +1,14 @@
 //! SQLite (WAL) media library storage, Schema v2 migrations, D9 multi-folder roots,
 //! natural + Chinese Pinyin `sort_key`, and paginated SQL DAO for WindChime (铃音).
 
+pub mod backup;
 pub mod dao;
 pub mod m3u;
 pub mod scanner;
 pub mod schema;
 pub mod sort_key;
 
+pub use backup::{export_nwce_backup, import_nwce_backup, sha256_hex, NwceBackupReport};
 pub use dao::*;
 pub use m3u::{
     export_playlist_m3u8, import_m3u_as_internal, import_m3u_file, is_m3u_path, parse_m3u_entries,
@@ -64,6 +66,7 @@ pub enum LibraryError {
     Io(std::io::Error),
     Sql(rusqlite::Error),
     UnsupportedSchemaVersion(i32),
+    InvalidBackup(String),
 }
 
 impl std::fmt::Display for LibraryError {
@@ -74,6 +77,7 @@ impl std::fmt::Display for LibraryError {
             Self::UnsupportedSchemaVersion(v) => {
                 write!(f, "unsupported database schema version: {v}")
             }
+            Self::InvalidBackup(msg) => write!(f, "invalid backup file: {msg}"),
         }
     }
 }
@@ -461,5 +465,67 @@ mod tests {
             elapsed_ms < 100,
             "grouped search on 5k tracks took {elapsed_ms}ms (limit <100ms)"
         );
+    }
+
+    #[test]
+    fn library_root_stats_aggregates_tracks_playlists_and_bytes() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        init_database(&mut conn).unwrap();
+        upsert_library_root(
+            &conn,
+            "/music/root_a",
+            "Root A",
+            LibraryRootKind::UserFolder,
+            100,
+        )
+        .unwrap();
+        upsert_library_root(
+            &conn,
+            "/music/root_b",
+            "Root B",
+            LibraryRootKind::UserFolder,
+            101,
+        )
+        .unwrap();
+
+        let mut t1 = sample_track(
+            "/music/root_a/sub/a.flac",
+            "Track A",
+            "Artist",
+            "Album",
+            (AudioFormat::Flac, 96_000, 24),
+            "fp_root_a_1",
+        );
+        t1.root_dir = "/music/root_a".to_string();
+        t1.file_size = 10_000;
+        let mut t2 = sample_track(
+            "/music/root_a/b.flac",
+            "Track B",
+            "Artist",
+            "Album",
+            (AudioFormat::Flac, 44_100, 16),
+            "fp_root_a_2",
+        );
+        t2.root_dir = "/music/root_a".to_string();
+        t2.file_size = 25_000;
+        upsert_track(&conn, &t1).unwrap();
+        upsert_track(&conn, &t2).unwrap();
+
+        conn.execute(
+            "INSERT INTO playlists (name, sort_key, kind, source_path, parent_dir)
+             VALUES ('Mix', 'mix', 'external', '/music/root_a/sub/mix.m3u', '/music/root_a/sub')",
+            [],
+        )
+        .unwrap();
+
+        let stats = list_library_root_stats(&conn).unwrap();
+        assert_eq!(stats.len(), 2);
+        assert_eq!(stats[0].display_name, "Root A");
+        assert_eq!(stats[0].track_count, 2);
+        assert_eq!(stats[0].external_playlist_count, 1);
+        assert_eq!(stats[0].total_size_bytes, 35_000);
+        assert_eq!(stats[1].track_count, 0);
+        assert_eq!(stats[1].external_playlist_count, 0);
+        assert_eq!(stats[1].total_size_bytes, 0);
     }
 }

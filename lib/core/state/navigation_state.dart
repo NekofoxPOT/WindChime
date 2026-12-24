@@ -27,9 +27,11 @@ enum TaskbarMode {
 enum SettingsSubPage {
   root,
   uiAppearance,
+  themeColor,
   blurSlider,
   audioDiagnostics,
   folderManager,
+  softwareSettings,
   about,
 }
 
@@ -96,6 +98,7 @@ class ShellNavigationState {
     this.librarySearchQuery = '',
     this.libraryDrillDown,
     this.settingsSubPage = SettingsSubPage.root,
+    this.blurSliderParent = SettingsSubPage.uiAppearance,
     this.activeModal = ActiveModalKind.none,
     this.volumeCapsuleExpanded = false,
     this.playerLyricsVisible = false,
@@ -114,6 +117,7 @@ class ShellNavigationState {
   final String librarySearchQuery;
   final LibraryDrillDown? libraryDrillDown;
   final SettingsSubPage settingsSubPage;
+  final SettingsSubPage blurSliderParent;
   final ActiveModalKind activeModal;
   final bool volumeCapsuleExpanded;
   final bool playerLyricsVisible;
@@ -167,6 +171,7 @@ class ShellNavigationState {
     LibraryDrillDown? libraryDrillDown,
     bool clearLibraryDrillDown = false,
     SettingsSubPage? settingsSubPage,
+    SettingsSubPage? blurSliderParent,
     ActiveModalKind? activeModal,
     bool? volumeCapsuleExpanded,
     bool? playerLyricsVisible,
@@ -190,6 +195,7 @@ class ShellNavigationState {
           ? null
           : (libraryDrillDown ?? this.libraryDrillDown),
       settingsSubPage: settingsSubPage ?? this.settingsSubPage,
+      blurSliderParent: blurSliderParent ?? this.blurSliderParent,
       activeModal: activeModal ?? this.activeModal,
       volumeCapsuleExpanded:
           volumeCapsuleExpanded ?? this.volumeCapsuleExpanded,
@@ -332,8 +338,14 @@ class ShellNavigationNotifier extends Notifier<ShellNavigationState> {
     final leavingAboutToRoot =
         state.settingsSubPage == SettingsSubPage.about &&
         sub == SettingsSubPage.root;
+    final nextBlurParent = sub == SettingsSubPage.blurSlider
+        ? (state.settingsSubPage == SettingsSubPage.themeColor
+              ? SettingsSubPage.themeColor
+              : SettingsSubPage.uiAppearance)
+        : state.blurSliderParent;
     state = state.copyWith(
       settingsSubPage: sub,
+      blurSliderParent: nextBlurParent,
       // Reveal the cat-fox easter egg ONLY when returning from About back to Settings root,
       // never mid-tap while the root menu is still sliding off-screen!
       aboutEasterEggTriggered: leavingAboutToRoot
@@ -446,13 +458,16 @@ class ShellNavigationNotifier extends Notifier<ShellNavigationState> {
       return true;
     }
 
-    // States 7–8: Page 3 Settings sub-page stack (blurSlider -> uiAppearance -> root)
+    // States 7–8: Page 3 Settings sub-page stack
+    // (`blurSlider` -> `blurSliderParent`, `themeColor` -> `uiAppearance`, others -> `root`)
     if (state.activePage == ShellPageIndex.settings &&
         state.settingsSubPage != SettingsSubPage.root) {
       final leavingAbout = state.settingsSubPage == SettingsSubPage.about;
-      final parent = state.settingsSubPage == SettingsSubPage.blurSlider
-          ? SettingsSubPage.uiAppearance
-          : SettingsSubPage.root;
+      final parent = switch (state.settingsSubPage) {
+        SettingsSubPage.blurSlider => state.blurSliderParent,
+        SettingsSubPage.themeColor => SettingsSubPage.uiAppearance,
+        _ => SettingsSubPage.root,
+      };
       state = state.copyWith(
         settingsSubPage: parent,
         aboutEasterEggTriggered: leavingAbout

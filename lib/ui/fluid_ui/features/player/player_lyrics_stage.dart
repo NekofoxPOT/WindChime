@@ -143,6 +143,9 @@ class WindChimePlayerCoverLyricsStage extends ConsumerStatefulWidget {
     required this.showLyrics,
     required this.transitionDirection,
     required this.onRequestToggleLyrics,
+    this.tapCoverToggleLyrics = false,
+    this.coverSwipeAction = CoverSwipeAction.lyrics,
+    this.onRequestSwitchTrack,
   });
 
   final double width;
@@ -156,6 +159,9 @@ class WindChimePlayerCoverLyricsStage extends ConsumerStatefulWidget {
   final bool showLyrics;
   final int transitionDirection;
   final void Function(bool nextShowLyrics, int direction) onRequestToggleLyrics;
+  final bool tapCoverToggleLyrics;
+  final CoverSwipeAction coverSwipeAction;
+  final void Function(int direction)? onRequestSwitchTrack;
 
   @override
   ConsumerState<WindChimePlayerCoverLyricsStage> createState() =>
@@ -174,6 +180,7 @@ class _WindChimePlayerCoverLyricsStageState
   late bool _currentShowLyrics;
   bool _fromShowLyrics = false;
   bool _transitioning = false;
+  bool _verticalTapTransition = false;
   int _direction = 1; // +1: swiped left (enter from right), -1: swiped right (enter from left)
 
   double _dragRawDx = 0.0;
@@ -288,10 +295,26 @@ class _WindChimePlayerCoverLyricsStageState
     final swipedLeft = rawDx.abs() >= 10.0 ? rawDx < 0 : velocity < 0;
     final int dir = swipedLeft ? 1 : -1;
 
-    // Always allow toggling between Cover <-> Lyrics (tracks without lyrics show
-    // "...静听松风寒..." inside the Lyrics page instead of bouncing back to Cover).
+    // W38: Cover horizontal swipe can switch Next/Previous track when configured.
+    if (!_currentShowLyrics &&
+        widget.coverSwipeAction == CoverSwipeAction.track) {
+      WindChimeHaptics.tap();
+      widget.onRequestSwitchTrack?.call(dir);
+      _glideDragBackToZero();
+      return;
+    }
+
+    // Horizontal swipe always uses staggered directional cascade.
+    _verticalTapTransition = false;
     WindChimeHaptics.tap();
     widget.onRequestToggleLyrics(!_currentShowLyrics, dir);
+  }
+
+  void _triggerVerticalTapToggle(bool nextShowLyrics) {
+    if (_transitioning || _currentShowLyrics == nextShowLyrics) return;
+    _verticalTapTransition = true;
+    WindChimeHaptics.tap();
+    widget.onRequestToggleLyrics(nextShowLyrics, nextShowLyrics ? 1 : -1);
   }
 
   void _onHorizontalDragCancel() {
@@ -368,32 +391,52 @@ class _WindChimePlayerCoverLyricsStageState
     required bool isIncoming,
   }) {
     double dx = 0.0;
+    double dy = 0.0;
     double scale = 1.0;
     double opacity = 1.0;
 
     if (_transitioning) {
-      final dir = _direction < 0 ? -1.0 : 1.0;
-      if (isIncoming) {
-        final localT = ((progress - 0.10) / 0.90).clamp(0.0, 1.0);
-        final easedPos = _kFluidDecelCurve.transform(localT);
-        final fadeT = ((progress - 0.10) / 0.34).clamp(0.0, 1.0);
-        dx = dir * widget.width * 0.50 * (1.0 - easedPos);
-        scale = 0.94 + 0.06 * easedPos;
-        opacity = Curves.easeOut.transform(fadeT).clamp(0.0, 1.0);
+      if (_verticalTapTransition) {
+        if (isIncoming) {
+          // Returning to Cover: glide smoothly DOWN from top into center
+          final localT = ((progress - 0.06) / 0.94).clamp(0.0, 1.0);
+          final eased = _kFluidDecelCurve.transform(localT);
+          final fadeT = ((progress - 0.06) / 0.36).clamp(0.0, 1.0);
+          dy = -widget.height * 0.55 * (1.0 - eased);
+          scale = 0.93 + 0.07 * eased;
+          opacity = Curves.easeOut.transform(fadeT).clamp(0.0, 1.0);
+        } else {
+          // Leaving Cover on tap: fly smoothly UP off the stage
+          final localT = (progress / 0.52).clamp(0.0, 1.0);
+          final eased = Curves.easeOutCubic.transform(localT);
+          dy = -widget.height * 0.72 * eased;
+          scale = 1.0 - 0.08 * eased;
+          opacity = (1.0 - eased).clamp(0.0, 1.0);
+        }
       } else {
-        // Continue smoothly from exact 1:1 release drag offset with zero sticky pause!
-        final localT = (progress / 0.38).clamp(0.0, 1.0);
-        final eased = Curves.easeOutCubic.transform(localT);
-        final targetDx =
-            -dir * (widget.width * 0.62 + _exitStartDragDx.abs() * 0.35);
-        final startOpacity =
-            (1.0 - (_exitStartDragDx.abs() / widget.width) * 0.45).clamp(
-              0.45,
-              1.0,
-            );
-        dx = _exitStartDragDx + (targetDx - _exitStartDragDx) * eased;
-        scale = 1.0 - 0.06 * eased;
-        opacity = (startOpacity * (1.0 - eased)).clamp(0.0, 1.0);
+        final dir = _direction < 0 ? -1.0 : 1.0;
+        if (isIncoming) {
+          final localT = ((progress - 0.10) / 0.90).clamp(0.0, 1.0);
+          final easedPos = _kFluidDecelCurve.transform(localT);
+          final fadeT = ((progress - 0.10) / 0.34).clamp(0.0, 1.0);
+          dx = dir * widget.width * 0.50 * (1.0 - easedPos);
+          scale = 0.94 + 0.06 * easedPos;
+          opacity = Curves.easeOut.transform(fadeT).clamp(0.0, 1.0);
+        } else {
+          // Continue smoothly from exact 1:1 release drag offset with zero sticky pause!
+          final localT = (progress / 0.38).clamp(0.0, 1.0);
+          final eased = Curves.easeOutCubic.transform(localT);
+          final targetDx =
+              -dir * (widget.width * 0.62 + _exitStartDragDx.abs() * 0.35);
+          final startOpacity =
+              (1.0 - (_exitStartDragDx.abs() / widget.width) * 0.45).clamp(
+                0.45,
+                1.0,
+              );
+          dx = _exitStartDragDx + (targetDx - _exitStartDragDx) * eased;
+          scale = 1.0 - 0.06 * eased;
+          opacity = (startOpacity * (1.0 - eased)).clamp(0.0, 1.0);
+        }
       }
     } else if (!_currentShowLyrics) {
       dx = _dragVisualDx;
@@ -409,16 +452,22 @@ class _WindChimePlayerCoverLyricsStageState
       child: Opacity(
         opacity: opacity.clamp(0.0, 1.0),
         child: Transform.translate(
-          offset: Offset(dx, 0),
+          offset: Offset(dx, dy),
           child: Transform.scale(
             scale: scale,
             child: Center(
-              child: WindChimeVinylDisc(
-                coverPath: widget.coverPath,
-                size: widget.coverSize,
-                isPlaying: widget.isPlaying && !_currentShowLyrics,
-                trackKey: widget.trackId,
-                restingRadiusFraction: 0.05,
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: widget.tapCoverToggleLyrics
+                    ? () => _triggerVerticalTapToggle(true)
+                    : null,
+                child: WindChimeVinylDisc(
+                  coverPath: widget.coverPath,
+                  size: widget.coverSize,
+                  isPlaying: widget.isPlaying && !_currentShowLyrics,
+                  trackKey: widget.trackId,
+                  restingRadiusFraction: 0.05,
+                ),
               ),
             ),
           ),
@@ -437,11 +486,30 @@ class _WindChimePlayerCoverLyricsStageState
     required WindChimeL10n l10n,
   }) {
     final dragDx = (!_transitioning && _currentShowLyrics) ? _dragVisualDx : 0.0;
+    final bool useVertical = _transitioning && _verticalTapTransition;
+    double verticalDy = 0.0;
+    double verticalOpacity = 1.0;
+    if (useVertical) {
+      if (isIncoming) {
+        // Lyrics rise smoothly UP from bottom
+        final localT = ((progress - 0.06) / 0.94).clamp(0.0, 1.0);
+        final eased = _kFluidDecelCurve.transform(localT);
+        final fadeT = ((progress - 0.06) / 0.34).clamp(0.0, 1.0);
+        verticalDy = widget.height * 0.48 * (1.0 - eased);
+        verticalOpacity = Curves.easeOut.transform(fadeT).clamp(0.0, 1.0);
+      } else {
+        // Lyrics glide smoothly DOWN out when returning to cover via side-edge tap
+        final localT = (progress / 0.48).clamp(0.0, 1.0);
+        final eased = Curves.easeOutCubic.transform(localT);
+        verticalDy = widget.height * 0.48 * eased;
+        verticalOpacity = (1.0 - eased).clamp(0.0, 1.0);
+      }
+    }
     final dragOpacity = (!_transitioning && _currentShowLyrics)
         ? (1.0 - (_dragVisualDx.abs() / widget.width) * 0.45).clamp(0.45, 1.0)
-        : 1.0;
+        : verticalOpacity;
 
-    final headerTransform = _transitioning
+    final headerTransform = (_transitioning && !useVertical)
         ? computeDirectionalStaggerTransform(
             progress: progress,
             tierIndex: 0,
@@ -452,13 +520,15 @@ class _WindChimePlayerCoverLyricsStageState
           )
         : (dx: 0.0, opacity: 1.0);
 
+    final edgeMarginWidth = (widget.width * 0.16).clamp(32.0, 72.0);
+
     return IgnorePointer(
       key: const ValueKey<String>('player_lyrics_layer'),
       ignoring: !isIncoming || _transitioning,
       child: Opacity(
         opacity: dragOpacity,
         child: Transform.translate(
-          offset: Offset(dragDx, 0),
+          offset: Offset(dragDx, verticalDy),
           child: Column(
             children: [
               // Tier 0: Left Priority Toggle (`内嵌优先 / LRC优先`) | Right Font Size (`A- / 18 / A+`)
@@ -483,22 +553,55 @@ class _WindChimePlayerCoverLyricsStageState
 
               // Tiers 1..7: Isolated 5Hz Synchronized Lyrics Viewport (or "...静听松风寒...")
               Expanded(
-                child: SizedBox(
-                  width: widget.contentWidth,
-                  child: _PlayerLyricsScrollViewport(
-                    trackId: widget.trackId,
-                    lyrics: lyricsState.data,
-                    lyricsLoading: lyricsState.loading,
-                    trackSwitchDirection: widget.trackSwitchDirection,
-                    fontSize: fontSize,
-                    glass: glass,
-                    l10n: l10n,
-                    transitioning: _transitioning,
-                    transitionProgress: progress,
-                    transitionDirection: _direction,
-                    isEntering: isIncoming,
-                    exitStartDragDx: isIncoming ? 0.0 : _exitStartDragDx,
-                  ),
+                child: Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    Center(
+                      child: SizedBox(
+                        width: widget.contentWidth,
+                        child: _PlayerLyricsScrollViewport(
+                          trackId: widget.trackId,
+                          lyrics: lyricsState.data,
+                          lyricsLoading: lyricsState.loading,
+                          trackSwitchDirection: widget.trackSwitchDirection,
+                          fontSize: fontSize,
+                          glass: glass,
+                          l10n: l10n,
+                          transitioning: _transitioning && !useVertical,
+                          transitionProgress: progress,
+                          transitionDirection: _direction,
+                          isEntering: isIncoming,
+                          exitStartDragDx: isIncoming ? 0.0 : _exitStartDragDx,
+                        ),
+                      ),
+                    ),
+                    // W38: When tap-cover-to-lyrics is enabled, tapping outer left/right edges
+                    // returns smoothly back to the album cover without blocking center lyric seek taps.
+                    if (widget.tapCoverToggleLyrics) ...[
+                      Positioned(
+                        left: 0,
+                        top: 0,
+                        bottom: 0,
+                        width: edgeMarginWidth,
+                        child: GestureDetector(
+                          key: const ValueKey<String>('lyrics_edge_back_left'),
+                          behavior: HitTestBehavior.translucent,
+                          onTap: () => _triggerVerticalTapToggle(false),
+                        ),
+                      ),
+                      Positioned(
+                        right: 0,
+                        top: 0,
+                        bottom: 0,
+                        width: edgeMarginWidth,
+                        child: GestureDetector(
+                          key: const ValueKey<String>('lyrics_edge_back_right'),
+                          behavior: HitTestBehavior.translucent,
+                          onTap: () => _triggerVerticalTapToggle(false),
+                        ),
+                      ),
+                    ],
+                  ],
                 ),
               ),
             ],

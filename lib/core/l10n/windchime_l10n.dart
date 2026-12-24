@@ -346,8 +346,94 @@ class WindChimeL10n {
   String get avatarCropConfirm => isEn ? 'Apply' : '完成裁切';
   String get avatarCropFailedToast =>
       isEn ? 'Failed to save cropped avatar' : '头像裁切保存失败';
-  String get uiAppearanceTitle => isEn ? 'UI Appearance' : 'UI 外观设置';
-  String get audioDiagnosticsTitle => isEn ? 'Audio' : '音频';
+  String get uiAppearanceTitle => isEn ? 'UI Settings' : 'UI 设置';
+  String get audioDiagnosticsTitle => isEn ? 'Audio Settings' : '音频设置';
+  String get switchThemeTitle => isEn ? 'Switch Theme' : '切换主题';
+  String get switchThemeSubtitle =>
+      isEn ? 'Choose active interface style' : '选择当前界面风格（多主题底座已预留）';
+  String get themeColorSettingsTitle => isEn ? 'Theme Color Settings' : '主题色设置';
+  String get themeColorSettingsSubtitle => isEn
+      ? 'Accent color, cover auto-tint, blur & font contrast'
+      : '修改主题色、封面自动配色、模糊与字体显示';
+  String get adjustBlurTitle => isEn ? 'Adjust Background Blur' : '调节背景模糊';
+  String get playerCoverSectionTitle => isEn ? 'Playback Cover' : '播放封面';
+  String get tapCoverToggleLyricsTitle =>
+      isEn ? 'Tap Cover to Toggle Lyrics' : '点按封面切换歌词';
+  String get tapCoverToggleLyricsSubtitle => isEn
+      ? 'Cover flies up; tap outer sides of lyrics to return'
+      : '点按后封面向上飞出、歌词自下而上出现；点两侧返回封面';
+  String get coverSwipeActionTitle =>
+      isEn ? 'Cover Horizontal Swipe' : '左右滑动专辑的功能';
+  String get coverSwipeLyricsLabel => isEn ? 'Switch Lyrics' : '切换歌词';
+  String get coverSwipeTrackLabel => isEn ? 'Switch Track' : '切换歌曲';
+  String progressDragModeDesc(ProgressDragMode mode) {
+    return switch (mode) {
+      ProgressDragMode.absolute =>
+        isEn
+            ? 'Jump and drag directly to your finger position'
+            : '进度条跟着手指绝对位置，点到哪滑动到哪',
+      ProgressDragMode.relative =>
+        isEn
+            ? 'Seek forward/back by horizontal drag distance'
+            : '进度条跟着手指相对位置，滑动多少前进后退多少',
+      ProgressDragMode.hybrid =>
+        isEn
+            ? 'Tap for absolute jump; hold & drag for relative seek'
+            : '点击使用绝对位置跳转，按住拖动使用相对微调',
+    };
+  }
+  String get audioFadeSubtitle =>
+      isEn ? 'Smooth micro-fade on play, pause & seek' : '播放、暂停与跳转时柔和过渡';
+  String get audioGaplessSubtitle => isEn
+      ? 'Preload next track for seamless transitions'
+      : '预加载下一首实现无缝切歌';
+  String audioBufferLabel(AudioBufferPresetDto preset) {
+    return switch (preset) {
+      AudioBufferPresetDto.lowLatency => isEn ? 'Low Latency' : '低延迟',
+      AudioBufferPresetDto.balanced => isEn ? 'Balanced' : '平衡',
+      AudioBufferPresetDto.stable => isEn ? 'Stable' : '稳定',
+    };
+  }
+  String audioSrcLabel(AudioSrcModeDto mode) {
+    return switch (mode) {
+      AudioSrcModeDto.followSource => isEn ? 'Native' : '跟随歌曲原生',
+      AudioSrcModeDto.fixed48K => '48kHz',
+      AudioSrcModeDto.fixed96K => '96kHz',
+      AudioSrcModeDto.fixed192K => '192kHz',
+      AudioSrcModeDto.systemDefault => isEn ? 'System' : '系统默认',
+    };
+  }
+  String get scanOnLaunchTitle =>
+      isEn ? 'Quick Scan on Launch' : '打开软件执行快速扫描';
+  String get scanOnLaunchSubtitle => isEn
+      ? 'Automatically scan configured folders when starting'
+      : '每次打开铃音时自动增量检查本地音乐目录';
+  String folderDetailMetrics({
+    required int tracks,
+    required int externalPlaylists,
+    required String sizeText,
+  }) => isEn
+      ? '$tracks tracks · $externalPlaylists ext playlists · $sizeText'
+      : '$tracks 首歌曲 · $externalPlaylists 个外部播放列表 · $sizeText';
+  String get softwareSettingsTitle => isEn ? 'Software Settings' : '软件设置';
+  String get softwareSettingsSubtitle =>
+      isEn ? 'Export/import .nwce backup & reset app' : '导出/导入 .nwce 备份与重置软件';
+  String get exportDataTitle => isEn ? 'Export Data' : '导出数据';
+  String get exportDataSubtitle => isEn
+      ? 'Save settings, favorites & playlists to .nwce'
+      : '导出设置项、喜欢与内部播放列表为 .nwce 文件';
+  String get importDataTitle => isEn ? 'Import Data' : '导入数据';
+  String get importDataSubtitle => isEn
+      ? 'Restore from a verified .nwce backup file'
+      : '从 .nwce 备份文件恢复（覆盖当前设置与内部列表）';
+  String backupExportedToast(NwceBackupReportDto report) => isEn
+      ? 'Exported .nwce (${report.settingsCount} prefs, ${report.favoritesCount} likes, ${report.playlistsCount} lists)'
+      : '已导出 .nwce 备份（${report.settingsCount} 项设置 · ${report.favoritesCount} 首喜欢 · ${report.playlistsCount} 个列表）';
+  String backupImportedToast(NwceBackupReportDto report) => isEn
+      ? 'Restored .nwce (${report.settingsCount} prefs, ${report.favoritesCount} likes, ${report.playlistsCount} lists)'
+      : '已恢复 .nwce 备份（${report.settingsCount} 项设置 · ${report.favoritesCount} 首喜欢 · ${report.playlistsCount} 个列表）';
+  String backupFailedToast(String err) =>
+      isEn ? 'Backup operation failed: $err' : '备份操作失败：$err';
   String get folderManagerTitle => isEn ? 'Library Folders' : '曲库文件夹管理';
   String get folderManagerSubtitle =>
       isEn ? 'Manage local music folders & scan library' : '管理本地音乐目录与曲库扫描';
@@ -379,9 +465,8 @@ class WindChimeL10n {
 
   // Reset App
   String get resetAppTitle => isEn ? 'Reset App' : '重置软件';
-  String get resetAppSubtitle => isEn
-      ? 'Clear all caches, library data & preferences'
-      : '清除所有缓存、曲库数据与设置并回到初始状态';
+  String get resetAppSubtitle =>
+      isEn ? 'Reset the app to its initial state' : '将软件重置为初始状态';
   String get confirmResetAppTitle =>
       isEn ? 'Reset WindChime?' : '确认重置软件？';
   String get confirmResetAppMessage => isEn
