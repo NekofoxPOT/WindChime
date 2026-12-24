@@ -564,6 +564,56 @@ mod tests {
     }
 
     #[test]
+    fn external_imports_never_count_under_library_folders() {
+        let root_dir =
+            std::env::temp_dir().join(format!("windchime_ext_test_{}", std::process::id()));
+        let cache_dir = root_dir.join("_cache");
+        let music_dir = root_dir.join("music");
+        let _ = std::fs::remove_dir_all(&root_dir);
+        std::fs::create_dir_all(&music_dir).unwrap();
+        std::fs::create_dir_all(&cache_dir).unwrap();
+
+        let mut conn = Connection::open_in_memory().unwrap();
+        init_database(&mut conn).unwrap();
+        upsert_library_root(
+            &conn,
+            &music_dir.to_string_lossy(),
+            "Download",
+            LibraryRootKind::LegacyDownloadDir,
+            1_000,
+        )
+        .unwrap();
+
+        // A library file found by the scanner...
+        let library_file = music_dir.join("library.wav");
+        write_wav(&library_file, 44_100, 16);
+        let cancel = Arc::new(AtomicBool::new(false));
+        scan_library(&mut conn, &cache_dir, false, &cancel, |_| {}).unwrap();
+
+        // ...and an external pick that physically lives in the same folder.
+        let external_file = music_dir.join("picked.wav");
+        write_wav(&external_file, 44_100, 16);
+        import_external_files(&mut conn, &cache_dir, &[external_file.to_string_lossy().into()])
+            .unwrap();
+
+        let listing = crate::dao::list_folder_entries(&conn, None).unwrap();
+        let root = listing
+            .folders
+            .first()
+            .expect("library root must still be listed");
+        assert_eq!(
+            root.track_count, 1,
+            "external picks must not be counted under the library root"
+        );
+
+        let root_path = root.path.clone();
+        let folder = crate::dao::list_folder_entries(&conn, Some(&root_path)).unwrap();
+        assert_eq!(folder.tracks.len(), 1, "folder view stays library-only");
+
+        let _ = std::fs::remove_dir_all(&root_dir);
+    }
+
+    #[test]
     fn incremental_scan_decodes_zero_files_on_second_run_and_supports_cancellation() {
         let root_dir =
             std::env::temp_dir().join(format!("windchime_scan_test_{}", std::process::id()));

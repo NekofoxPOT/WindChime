@@ -842,13 +842,13 @@ pub fn query_tracks(
         TrackFilter::ByFolder(dir_path) => {
             let normalized = normalize_dir_path(dir_path);
             let total: i64 = conn.query_row(
-                "SELECT COUNT(*) FROM tracks WHERE parent_dir = ?1",
+                "SELECT COUNT(*) FROM tracks WHERE parent_dir = ?1 AND source_type != 'external'",
                 params![normalized],
                 |r| r.get(0),
             )?;
             let sql = format!(
                 "{TRACK_SUMMARY_SELECT}
-                 WHERE t.parent_dir = ?1
+                 WHERE t.parent_dir = ?1 AND t.source_type != 'external'
                  ORDER BY t.title_sort_key ASC, t.id ASC
                  LIMIT ?2 OFFSET ?3"
             );
@@ -1193,8 +1193,13 @@ pub fn list_folder_entries(
         let mut folders = Vec::new();
         for root in roots.into_iter().filter(|r| r.enabled) {
             let prefix = format!("{}/%", root.path);
+            // External picks (`source_type = 'external'`, imported via the system audio picker)
+            // keep the folder they were picked from and must never be counted under a library
+            // root — they live only in the library's "External songs" tab.
             let count: i64 = conn.query_row(
-                "SELECT COUNT(*) FROM tracks WHERE parent_dir = ?1 OR parent_dir LIKE ?2",
+                "SELECT COUNT(*) FROM tracks
+                 WHERE source_type != 'external'
+                   AND (parent_dir = ?1 OR parent_dir LIKE ?2)",
                 params![root.path, prefix],
                 |r| r.get(0),
             )?;
@@ -1223,7 +1228,7 @@ pub fn list_folder_entries(
     {
         let mut stmt = conn.prepare(
             "SELECT parent_dir, COUNT(*) FROM tracks
-             WHERE parent_dir LIKE ?1
+             WHERE parent_dir LIKE ?1 AND source_type != 'external'
              GROUP BY parent_dir",
         )?;
         let rows = stmt.query_map(params![like_pattern], |r| {
@@ -1418,7 +1423,9 @@ pub fn query_track_ids(conn: &Connection, filter: &TrackFilter) -> Result<Vec<i6
         TrackFilter::ByFolder(dir_path) => {
             let normalized = normalize_dir_path(dir_path);
             let mut stmt = conn.prepare(
-                "SELECT id FROM tracks WHERE parent_dir = ?1 ORDER BY title_sort_key ASC, id ASC",
+                "SELECT id FROM tracks
+                 WHERE parent_dir = ?1 AND source_type != 'external'
+                 ORDER BY title_sort_key ASC, id ASC",
             )?;
             let rows = stmt.query_map(params![normalized], |r| r.get::<_, i64>(0))?;
             for r in rows {

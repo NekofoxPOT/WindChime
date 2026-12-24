@@ -1422,6 +1422,15 @@ class _LibraryTabCardState extends ConsumerState<_LibraryTabCard>
             parent: AlwaysScrollableScrollPhysics(),
           ),
           slivers: [
+            if (tab == LibraryTabId.externalTracks)
+              SliverToBoxAdapter(
+                child: Padding(
+                  padding: const EdgeInsets.only(top: 12, bottom: 6),
+                  child: Center(
+                    child: _buildAddExternalSongsButton(glass, l10n),
+                  ),
+                ),
+              ),
             SliverPadding(
               padding: EdgeInsets.only(
                 top: drill != null ? 10 : 16,
@@ -1453,6 +1462,43 @@ class _LibraryTabCardState extends ConsumerState<_LibraryTabCard>
             ),
           ],
         ),
+      ),
+    );
+  }
+
+  /// "Add external songs" pill. Must stay on screen permanently in the external tab, so it is
+  /// shared by the empty prompt and the list header (it disappears if it only lives in the
+  /// empty state, which was the case before).
+  Widget _buildAddExternalSongsButton(
+    WindChimeGlassTheme glass,
+    WindChimeL10n l10n,
+  ) {
+    return WindChimeTactileButton(
+      useGlassContainer: true,
+      height: 52,
+      borderRadius: BorderRadius.circular(26),
+      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 10),
+      onTap: () => unawaited(_importExternalFromTab()),
+      builder: (_, fg, _) => Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          WindChimeGlassContainer(
+            width: 32,
+            height: 32,
+            borderRadius: BorderRadius.circular(16),
+            alignment: Alignment.center,
+            child: Icon(Icons.add_rounded, size: 18, color: fg),
+          ),
+          const SizedBox(width: 8),
+          Text(
+            l10n.addExternalSongs,
+            style: TextStyle(
+              fontSize: 12,
+              fontWeight: FontWeight.w600,
+              color: fg,
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -1495,37 +1541,7 @@ class _LibraryTabCardState extends ConsumerState<_LibraryTabCard>
               right: 0,
               bottom: 12,
               child: Center(
-                child: WindChimeTactileButton(
-                  useGlassContainer: true,
-                  height: 52,
-                  borderRadius: BorderRadius.circular(26),
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 20,
-                    vertical: 10,
-                  ),
-                  onTap: () => unawaited(_importExternalFromTab()),
-                  builder: (_, fg, _) => Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      WindChimeGlassContainer(
-                        width: 32,
-                        height: 32,
-                        borderRadius: BorderRadius.circular(16),
-                        alignment: Alignment.center,
-                        child: Icon(Icons.add_rounded, size: 18, color: fg),
-                      ),
-                      const SizedBox(width: 8),
-                      Text(
-                        l10n.addExternalSongs,
-                        style: TextStyle(
-                          fontSize: 12,
-                          fontWeight: FontWeight.w600,
-                          color: fg,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
+                child: _buildAddExternalSongsButton(glass, l10n),
               ),
             ),
           ],
