@@ -1719,6 +1719,27 @@ impl EngineRuntime {
         engine.preload_next(next_path.filter(|p| p.is_file()), 0);
     }
 
+    /// Removes every occurrence of `track_id` from the active queue from highest index down
+    /// so active playback handles are released cleanly before deleting files on disk.
+    pub(crate) fn remove_track_id_from_queue(&'static self, track_id: i64) -> Result<(), ApiError> {
+        let matching_indices: Vec<u32> = {
+            let q = self
+                .queue
+                .lock()
+                .map_err(|_| ApiError::internal("queue mutex poisoned"))?;
+            q.track_ids
+                .iter()
+                .enumerate()
+                .filter_map(|(i, &tid)| (tid == track_id).then_some(i as u32))
+                .rev()
+                .collect()
+        };
+        for idx in matching_indices {
+            self.remove_queue_item(idx)?;
+        }
+        Ok(())
+    }
+
     pub(crate) fn remove_queue_item(&'static self, index: u32) -> Result<(), ApiError> {
         let gen_id = self.bump_generation();
         let (event, was_current, next_index) = {
@@ -2329,7 +2350,7 @@ mod tests {
             cache_dir.to_string_lossy().into_owned(),
         )
         .expect("init_engine should succeed");
-        assert_eq!(report.schema_version, 1);
+        assert_eq!(report.schema_version, library::SCHEMA_VERSION);
         assert_eq!(report.root_count, 0);
 
         // Empty queue play/toggle guard: MUST remain Stopped when no track is loaded!
@@ -2716,6 +2737,82 @@ mod tests {
             runtime().queue.lock().unwrap().track_ids,
             vec![10, 901, 903, 902, 20, 30, 40]
         );
+
+        // W34: Verify internal playlist CRUD, export/import m3u8, share paths (.lrc), and delete_track_files
+        let w34_dir = dir.join("w34_tracks");
+        std::fs::create_dir_all(&w34_dir).expect("create w34_tracks");
+        let audio_file = w34_dir.join("hello.flac");
+        let lrc_file = w34_dir.join("hello.lrc");
+        std::fs::write(&audio_file, b"fake-flac-bytes").expect("write audio");
+        std::fs::write(&lrc_file, b"[00:00.00]Hello").expect("write lrc");
+        let w34_tid = runtime()
+            .with_db(|conn| {
+                library::upsert_track(
+                    conn,
+                    &library::UpsertTrackInput {
+                        path: audio_file.to_string_lossy().into_owned(),
+                        source_type: "library".to_string(),
+                        root_dir: w34_dir.to_string_lossy().into_owned(),
+                        parent_dir: w34_dir.to_string_lossy().into_owned(),
+                        file_name: "hello.flac".to_string(),
+                        file_size: 15,
+                        mtime_ms: 1000,
+                        inode: None,
+                        content_fingerprint: "fp_w34_hello".to_string(),
+                        format: AudioFormat::Flac,
+                        codec: "flac".to_string(),
+                        channels: 2,
+                        sample_rate_hz: 44_100,
+                        bit_depth: 16,
+                        bitrate_bps: 900_000,
+                        duration_ms: 120_000,
+                        title: "Hello".to_string(),
+                        artist_display: "Tester".to_string(),
+                        explicit_artists: Vec::new(),
+                        album_name: "TestAlbum".to_string(),
+                        album_artist: "Tester".to_string(),
+                        genre: "Pop".to_string(),
+                        track_number: None,
+                        disc_number: None,
+                        year: None,
+                        cover_hash: None,
+                        has_embedded_lyrics: false,
+                        last_seen_gen: 1,
+                        added_at_ms: 1000,
+                    },
+                )
+                .map_err(|e| ApiError::storage(e.to_string()))
+            })
+            .expect("insert w34 track");
+
+        let pl = lib_cmd::create_playlist("W34 歌单".to_string()).expect("create playlist");
+        assert!(lib_cmd::add_track_to_playlist(pl.id, w34_tid).expect("add track to playlist"));
+        lib_cmd::rename_playlist(pl.id, "W34 重命名".to_string()).expect("rename playlist");
+        let export_path = dir.join("w34_export.m3u8");
+        assert_eq!(
+            lib_cmd::export_playlist_m3u8(pl.id, export_path.to_string_lossy().into_owned())
+                .expect("export m3u8"),
+            1
+        );
+        let imported = lib_cmd::import_m3u_as_internal_playlist(
+            export_path.to_string_lossy().into_owned(),
+            Some("W34 导入".to_string()),
+        )
+        .expect("import m3u8 as internal");
+        assert_eq!(imported.matched_tracks, 1);
+
+        let share_paths = lib_cmd::get_track_share_paths(w34_tid).expect("share paths");
+        assert_eq!(share_paths.len(), 2);
+
+        playback::set_queue_and_play(vec![w34_tid], 0).expect("queue w34 track");
+        let del_report = lib_cmd::delete_track_files(w34_tid).expect("delete_track_files");
+        assert!(del_report.deleted_lrc_path.is_some());
+        assert!(!audio_file.exists());
+        assert!(!lrc_file.exists());
+        assert!(runtime().queue.lock().unwrap().track_ids.is_empty());
+
+        lib_cmd::delete_playlist(pl.id).expect("delete playlist");
+        lib_cmd::delete_playlist(imported.playlist_id).expect("delete imported playlist");
 
         // Verify reset_app_data wipes roots, settings, tracks, queue & cover cache cleanly
         playback::set_shuffle_lock(true).expect("enable shuffle_lock before reset");

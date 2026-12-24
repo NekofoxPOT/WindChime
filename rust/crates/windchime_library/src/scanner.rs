@@ -363,11 +363,60 @@ where
     )?;
     removed += orphaned as u32;
 
-    // Import discovered .m3u / .m3u8 playlists
+    // Import discovered external .m3u / .m3u8 playlists (strictly isolated from internal playlists)
     let mut playlists_imported: u32 = 0;
+    let mut discovered_m3u_norm: HashSet<String> = HashSet::with_capacity(discovered_m3u.len());
     for m3u_path in &discovered_m3u {
+        let norm = normalize_file_path(&m3u_path.to_string_lossy());
+        discovered_m3u_norm.insert(norm);
         if import_m3u_file(&tx, m3u_path).is_ok() {
             playlists_imported += 1;
+        }
+    }
+
+    // Prune stale EXTERNAL playlists under scanned roots (or removed/disabled roots).
+    // Internal playlists (`kind = 'internal'`) are NEVER touched by quick or full scans (D16).
+    for root in &scanned_roots {
+        let like_prefix = format!("{root}/%");
+        let existing_ext: Vec<(i64, String)> = {
+            let mut stmt = tx.prepare(
+                "SELECT id, source_path FROM playlists
+                 WHERE kind = 'external' AND source_path IS NOT NULL AND source_path LIKE ?1",
+            )?;
+            let rows = stmt.query_map(params![like_prefix], |r| {
+                Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?))
+            })?;
+            let mut out = Vec::new();
+            for r in rows {
+                out.push(r?);
+            }
+            out
+        };
+        for (pid, spath) in existing_ext {
+            if !discovered_m3u_norm.contains(&spath) {
+                tx.execute("DELETE FROM playlists WHERE id = ?1", params![pid])?;
+            }
+        }
+    }
+    let enabled_roots: Vec<String> = scanned_roots.clone();
+    let all_ext: Vec<(i64, String)> = {
+        let mut stmt = tx.prepare(
+            "SELECT id, source_path FROM playlists
+             WHERE kind = 'external' AND source_path IS NOT NULL",
+        )?;
+        let rows = stmt.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))?;
+        let mut out = Vec::new();
+        for r in rows {
+            out.push(r?);
+        }
+        out
+    };
+    for (pid, spath) in all_ext {
+        let under_enabled = enabled_roots
+            .iter()
+            .any(|root| spath.starts_with(&format!("{root}/")));
+        if !under_enabled {
+            tx.execute("DELETE FROM playlists WHERE id = ?1", params![pid])?;
         }
     }
 
@@ -500,6 +549,11 @@ mod tests {
         let hr = query_tracks(&conn, &TrackFilter::HiRes, 0, 10).unwrap();
         assert_eq!(hr.total_count, 1);
 
+        // D16: Internal playlist MUST survive rescan AND external .m3u removal!
+        let internal = crate::dao::create_internal_playlist(&conn, "我的私藏", 2_000).unwrap();
+        let first_id = hr.items[0].id;
+        assert!(crate::dao::add_track_to_playlist(&conn, internal.id, first_id, 2_001).unwrap());
+
         // Second incremental scan: G2 exit criterion ② — 0 decodes!
         let r2 = scan_library(&mut conn, &cache_dir, false, &cancel, |_| {}).unwrap();
         assert_eq!(r2.added, 0);
@@ -509,6 +563,15 @@ mod tests {
             r2.decoded_count, 0,
             "second unchanged incremental scan MUST decode 0 files"
         );
+
+        // Delete external .m3u8 and rescan: external disappears, internal stays intact!
+        std::fs::remove_file(music_dir.join("favorites.m3u8")).unwrap();
+        scan_library(&mut conn, &cache_dir, false, &cancel, |_| {}).unwrap();
+        let playlists = crate::dao::list_playlists(&conn).unwrap();
+        assert_eq!(playlists.len(), 1);
+        assert_eq!(playlists[0].id, internal.id);
+        assert_eq!(playlists[0].kind, crate::dao::PlaylistKind::Internal);
+        assert_eq!(playlists[0].track_count, 1);
 
         // Pre-cancelled scan stops cleanly (G2 exit criterion ①)
         let pre_cancel = Arc::new(AtomicBool::new(true));

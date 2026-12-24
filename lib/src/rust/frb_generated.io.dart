@@ -115,6 +115,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   CoverPaletteDto dco_decode_cover_palette_dto(dynamic raw);
 
   @protected
+  DeleteTrackReportDto dco_decode_delete_track_report_dto(dynamic raw);
+
+  @protected
   EngineInitReportDto dco_decode_engine_init_report_dto(dynamic raw);
 
   @protected
@@ -176,6 +179,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<LyricLineDto> dco_decode_list_lyric_line_dto(dynamic raw);
+
+  @protected
+  List<PlaylistSummaryDto> dco_decode_list_playlist_summary_dto(dynamic raw);
 
   @protected
   Int64List dco_decode_list_prim_i_64_strict(dynamic raw);
@@ -247,6 +253,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   PlaybackStatusDto dco_decode_playback_status_dto(dynamic raw);
+
+  @protected
+  PlaylistKindDto dco_decode_playlist_kind_dto(dynamic raw);
+
+  @protected
+  PlaylistSummaryDto dco_decode_playlist_summary_dto(dynamic raw);
 
   @protected
   PositionEvent dco_decode_position_event(dynamic raw);
@@ -413,6 +425,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   CoverPaletteDto sse_decode_cover_palette_dto(SseDeserializer deserializer);
 
   @protected
+  DeleteTrackReportDto sse_decode_delete_track_report_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   EngineInitReportDto sse_decode_engine_init_report_dto(
     SseDeserializer deserializer,
   );
@@ -490,6 +507,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<LyricLineDto> sse_decode_list_lyric_line_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<PlaylistSummaryDto> sse_decode_list_playlist_summary_dto(
     SseDeserializer deserializer,
   );
 
@@ -583,6 +605,14 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   PlaybackStatusDto sse_decode_playback_status_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  PlaylistKindDto sse_decode_playlist_kind_dto(SseDeserializer deserializer);
+
+  @protected
+  PlaylistSummaryDto sse_decode_playlist_summary_dto(
     SseDeserializer deserializer,
   );
 
@@ -778,6 +808,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_delete_track_report_dto(
+    DeleteTrackReportDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_engine_init_report_dto(
     EngineInitReportDto self,
     SseSerializer serializer,
@@ -879,6 +915,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_list_lyric_line_dto(
     List<LyricLineDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_playlist_summary_dto(
+    List<PlaylistSummaryDto> self,
     SseSerializer serializer,
   );
 
@@ -999,6 +1041,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_playback_status_dto(
     PlaybackStatusDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_playlist_kind_dto(
+    PlaylistKindDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_playlist_summary_dto(
+    PlaylistSummaryDto self,
     SseSerializer serializer,
   );
 

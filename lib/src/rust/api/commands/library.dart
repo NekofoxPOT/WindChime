@@ -8,7 +8,7 @@ import '../dto.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `map_badge`, `map_cover_palette`, `map_filter`, `map_folder_listing`, `map_format`, `map_group_summary`, `map_track_detail`, `map_track_summary`
+// These functions are ignored because they are not marked as `pub`: `find_sidecar_lrc_path`, `map_badge`, `map_cover_palette`, `map_filter`, `map_folder_listing`, `map_format`, `map_group_summary`, `map_playlist_summary`, `map_track_detail`, `map_track_summary`
 
 /// Lists all configured local music folders (D9).
 Future<List<LibraryRootDto>> listLibraryRoots() =>
@@ -106,6 +106,79 @@ Future<bool> toggleFavorite({required PlatformInt64 trackId}) => RustLib
 /// Imports an external `.m3u` / `.m3u8` playlist file.
 Future<M3uImportReportDto> importM3U({required String filePath}) =>
     RustLib.instance.api.crateApiCommandsLibraryImportM3U(filePath: filePath);
+
+/// Lists all playlists ordered with internal playlists first, followed by external `.m3u` files.
+Future<List<PlaylistSummaryDto>> listPlaylists() =>
+    RustLib.instance.api.crateApiCommandsLibraryListPlaylists();
+
+/// Creates a new user-managed internal playlist (`kind = 'internal'`).
+Future<PlaylistSummaryDto> createPlaylist({required String name}) =>
+    RustLib.instance.api.crateApiCommandsLibraryCreatePlaylist(name: name);
+
+/// Renames an internal playlist by ID.
+Future<void> renamePlaylist({
+  required PlatformInt64 playlistId,
+  required String newName,
+}) => RustLib.instance.api.crateApiCommandsLibraryRenamePlaylist(
+  playlistId: playlistId,
+  newName: newName,
+);
+
+/// Deletes an internal playlist by ID.
+Future<void> deletePlaylist({required PlatformInt64 playlistId}) => RustLib
+    .instance
+    .api
+    .crateApiCommandsLibraryDeletePlaylist(playlistId: playlistId);
+
+/// Appends a track to an internal playlist (`false` if already present or not internal).
+Future<bool> addTrackToPlaylist({
+  required PlatformInt64 playlistId,
+  required PlatformInt64 trackId,
+}) => RustLib.instance.api.crateApiCommandsLibraryAddTrackToPlaylist(
+  playlistId: playlistId,
+  trackId: trackId,
+);
+
+/// Removes a track from an internal playlist and compacts remaining positions.
+Future<bool> removeTrackFromPlaylist({
+  required PlatformInt64 playlistId,
+  required PlatformInt64 trackId,
+}) => RustLib.instance.api.crateApiCommandsLibraryRemoveTrackFromPlaylist(
+  playlistId: playlistId,
+  trackId: trackId,
+);
+
+/// Imports an `.m3u` / `.m3u8` file as an independent internal playlist.
+Future<M3uImportReportDto> importM3UAsInternalPlaylist({
+  required String filePath,
+  String? customName,
+}) => RustLib.instance.api.crateApiCommandsLibraryImportM3UAsInternalPlaylist(
+  filePath: filePath,
+  customName: customName,
+);
+
+/// Exports a playlist's ordered tracks as a UTF-8 `.m3u8` file.
+Future<int> exportPlaylistM3U8({
+  required PlatformInt64 playlistId,
+  required String destPath,
+}) => RustLib.instance.api.crateApiCommandsLibraryExportPlaylistM3U8(
+  playlistId: playlistId,
+  destPath: destPath,
+);
+
+/// Returns the source audio file path plus same-directory `.lrc` sidecar path (if present) for sharing.
+Future<List<String>> getTrackSharePaths({required PlatformInt64 trackId}) =>
+    RustLib.instance.api.crateApiCommandsLibraryGetTrackSharePaths(
+      trackId: trackId,
+    );
+
+/// Permanently deletes a track's source audio file (and sidecar `.lrc` if present),
+/// removes it from the active playback queue first to release file handles, and cleans SQLite.
+Future<DeleteTrackReportDto> deleteTrackFiles({
+  required PlatformInt64 trackId,
+}) => RustLib.instance.api.crateApiCommandsLibraryDeleteTrackFiles(
+  trackId: trackId,
+);
 
 /// Lists subfolders, `.m3u` playlists, and direct tracks at `dir_path` (or root list when `None`).
 Future<FolderListingDto> listFolderEntries({String? dirPath}) => RustLib

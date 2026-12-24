@@ -76,13 +76,15 @@ pub fn import_m3u_file(
     let entries = parse_m3u_entries(&raw_bytes, parent_path);
 
     conn.execute(
-        "INSERT INTO playlists (name, sort_key, source_path, parent_dir, mtime_ms)
-         VALUES (?1, ?2, ?3, ?4, ?5)
+        "INSERT INTO playlists (name, sort_key, source_path, parent_dir, mtime_ms, kind, updated_at_ms)
+         VALUES (?1, ?2, ?3, ?4, ?5, 'external', ?5)
          ON CONFLICT(source_path) DO UPDATE SET
              name = excluded.name,
              sort_key = excluded.sort_key,
              parent_dir = excluded.parent_dir,
-             mtime_ms = excluded.mtime_ms",
+             mtime_ms = excluded.mtime_ms,
+             kind = 'external',
+             updated_at_ms = excluded.mtime_ms",
         params![name, sort_key, source_path, parent_dir, mtime_ms],
     )?;
 
@@ -127,6 +129,125 @@ pub fn import_m3u_file(
         matched_tracks,
         missing_entries,
     })
+}
+
+/// Imports an `.m3u` / `.m3u8` file as an independent **internal** playlist (`kind = 'internal'`),
+/// matching exact normalized paths first and falling back to basename (`tracks.file_name`)
+/// for SAF-staged copies whose original folder prefix was stripped by Android.
+pub fn import_m3u_as_internal(
+    conn: &Connection,
+    m3u_path: &Path,
+    custom_name: Option<&str>,
+    now_ms: i64,
+) -> Result<M3uImportReport, LibraryError> {
+    let raw_bytes = std::fs::read(m3u_path)?;
+    let fallback_name = m3u_path
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("Playlist")
+        .trim()
+        .to_string();
+    let name = custom_name
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .unwrap_or(fallback_name);
+    let sort_key = compute_sort_key(&name);
+    let parent_path = m3u_path.parent().unwrap_or_else(|| Path::new(""));
+    let entries = parse_m3u_entries(&raw_bytes, parent_path);
+
+    conn.execute(
+        "INSERT INTO playlists (name, sort_key, source_path, parent_dir, mtime_ms, kind, updated_at_ms, description)
+         VALUES (?1, ?2, NULL, '', NULL, 'internal', ?3, '')",
+        params![name, sort_key, now_ms],
+    )?;
+    let playlist_id = conn.last_insert_rowid();
+
+    let mut matched_tracks: u32 = 0;
+    let mut missing_entries = Vec::new();
+    let mut seen_track_ids = std::collections::HashSet::new();
+
+    for entry in entries {
+        let mut track_id: Option<i64> = conn
+            .query_row(
+                "SELECT id FROM tracks WHERE path = ?1",
+                params![entry],
+                |r| r.get(0),
+            )
+            .optional()?;
+
+        if track_id.is_none() {
+            if let Some(base_name) = entry.rsplit('/').next().filter(|s| !s.is_empty()) {
+                track_id = conn
+                    .query_row(
+                        "SELECT id FROM tracks WHERE file_name = ?1 ORDER BY id ASC LIMIT 1",
+                        params![base_name],
+                        |r| r.get(0),
+                    )
+                    .optional()?;
+            }
+        }
+
+        if let Some(tid) = track_id {
+            if seen_track_ids.insert(tid) {
+                conn.execute(
+                    "INSERT INTO playlist_tracks (playlist_id, position, track_id)
+                     VALUES (?1, ?2, ?3)",
+                    params![playlist_id, i64::from(matched_tracks), tid],
+                )?;
+                matched_tracks += 1;
+            }
+        } else {
+            missing_entries.push(entry);
+        }
+    }
+
+    Ok(M3uImportReport {
+        playlist_id,
+        name,
+        matched_tracks,
+        missing_entries,
+    })
+}
+
+/// Exports a playlist's ordered tracks to a UTF-8 `.m3u8` file with `#EXTM3U` / `#EXTINF` metadata.
+pub fn export_playlist_m3u8(
+    conn: &Connection,
+    playlist_id: i64,
+    dest_path: &Path,
+) -> Result<u32, LibraryError> {
+    let mut stmt = conn.prepare(
+        "SELECT t.path, t.title, t.artist_display, t.duration_ms
+         FROM playlist_tracks pt
+         INNER JOIN tracks t ON t.id = pt.track_id
+         WHERE pt.playlist_id = ?1
+         ORDER BY pt.position ASC",
+    )?;
+    let rows = stmt.query_map(params![playlist_id], |r| {
+        Ok((
+            r.get::<_, String>(0)?,
+            r.get::<_, String>(1)?,
+            r.get::<_, String>(2)?,
+            r.get::<_, i64>(3)?.max(0) as u64,
+        ))
+    })?;
+
+    let mut content = String::from("#EXTM3U\n");
+    let mut count: u32 = 0;
+    for row in rows {
+        let (path, title, artist, duration_ms) = row?;
+        let secs = duration_ms / 1000;
+        content.push_str(&format!("#EXTINF:{secs},{artist} - {title}\n{path}\n"));
+        count += 1;
+    }
+
+    if let Some(parent) = dest_path.parent() {
+        if !parent.as_os_str().is_empty() {
+            std::fs::create_dir_all(parent)?;
+        }
+    }
+    std::fs::write(dest_path, content.as_bytes())?;
+    Ok(count)
 }
 
 fn decode_playlist_text(raw: &[u8]) -> String {

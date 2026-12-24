@@ -3,6 +3,7 @@ package com.nekofox.windchime
 import android.Manifest
 import android.app.Activity
 import android.content.BroadcastReceiver
+import android.content.ClipData
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
@@ -30,7 +31,10 @@ import android.os.Vibrator
 import android.os.VibratorManager
 import android.provider.DocumentsContract
 import android.provider.MediaStore
+import android.provider.OpenableColumns
 import android.provider.Settings
+import android.webkit.MimeTypeMap
+import androidx.core.content.FileProvider
 import android.view.KeyEvent
 import android.view.View
 import android.view.WindowManager
@@ -52,6 +56,8 @@ class MainActivity : FlutterActivity() {
         private const val REQ_CODE_PICK_DIRECTORY = 2002
         private const val REQ_CODE_ALL_FILES_ACCESS = 2003
         private const val REQ_CODE_PICK_AVATAR = 2004
+        private const val REQ_CODE_SAVE_DOCUMENT = 2005
+        private const val REQ_CODE_PICK_DOCUMENT = 2006
         private const val AVATAR_FILE_PREFIX = "settings_avatar_"
         private const val AVATAR_SRC_PREFIX = "avatar_crop_src_"
     }
@@ -75,6 +81,9 @@ class MainActivity : FlutterActivity() {
     private var pendingDirectoryResult: MethodChannel.Result? = null
     private var pendingAllFilesResult: MethodChannel.Result? = null
     private var pendingAvatarResult: MethodChannel.Result? = null
+    private var pendingSaveDocResult: MethodChannel.Result? = null
+    private var pendingSaveDocSourcePath: String? = null
+    private var pendingPickDocResult: MethodChannel.Result? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -229,6 +238,20 @@ class MainActivity : FlutterActivity() {
             "clearAvatarImage" -> {
                 clearSavedAvatarFiles()
                 result.success(null)
+            }
+            "shareFiles" -> {
+                val paths = call.argument<List<String>>("paths") ?: emptyList()
+                result.success(shareLocalFiles(paths))
+            }
+            "saveDocumentWithSaf" -> {
+                val suggestedName = call.argument<String>("suggestedName") ?: "playlist.m3u8"
+                val mimeType = call.argument<String>("mimeType") ?: "audio/x-mpegurl"
+                val sourceFilePath = call.argument<String>("sourceFilePath") ?: ""
+                launchSaveDocument(suggestedName, mimeType, sourceFilePath, result)
+            }
+            "pickDocumentWithSaf" -> {
+                val mimeTypes = call.argument<List<String>>("mimeTypes") ?: emptyList()
+                launchPickDocument(mimeTypes, result)
             }
             "setHardwareVolumeObservation" -> {
                 val enabled = call.argument<Boolean>("enabled") ?: false
@@ -879,6 +902,123 @@ class MainActivity : FlutterActivity() {
         }
     }
 
+    private fun shareLocalFiles(paths: List<String>): Boolean {
+        val uris = ArrayList<Uri>()
+        var singleMime = "audio/*"
+        for (raw in paths) {
+            val f = File(raw)
+            if (!f.isFile) continue
+            try {
+                val uri = FileProvider.getUriForFile(this, "$packageName.fileprovider", f)
+                uris.add(uri)
+                if (uris.size == 1) {
+                    val ext = f.extension.lowercase()
+                    singleMime = when (ext) {
+                        "lrc" -> "text/plain"
+                        "dsf", "dff" -> "audio/*"
+                        else -> MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext) ?: "audio/*"
+                    }
+                }
+            } catch (_: Throwable) {
+                // Skip unresolvable paths
+            }
+        }
+        if (uris.isEmpty()) return false
+
+        return try {
+            val intent = if (uris.size == 1) {
+                Intent(Intent.ACTION_SEND).apply {
+                    type = singleMime
+                    putExtra(Intent.EXTRA_STREAM, uris[0])
+                    clipData = ClipData.newUri(contentResolver, "share", uris[0])
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+            } else {
+                val clip = ClipData.newUri(contentResolver, "share", uris[0])
+                for (i in 1 until uris.size) {
+                    clip.addItem(ClipData.Item(uris[i]))
+                }
+                Intent(Intent.ACTION_SEND_MULTIPLE).apply {
+                    type = "*/*"
+                    putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris)
+                    clipData = clip
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+            }
+            val chooser = Intent.createChooser(intent, null).apply {
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            startActivity(chooser)
+            true
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
+    private fun launchSaveDocument(
+        suggestedName: String,
+        mimeType: String,
+        sourceFilePath: String,
+        result: MethodChannel.Result,
+    ) {
+        if (sourceFilePath.isBlank() || !File(sourceFilePath).isFile) {
+            result.success(false)
+            return
+        }
+        pendingSaveDocResult?.success(false)
+        pendingSaveDocResult = result
+        pendingSaveDocSourcePath = sourceFilePath
+        val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = mimeType.ifBlank { "application/octet-stream" }
+            putExtra(Intent.EXTRA_TITLE, suggestedName)
+        }
+        try {
+            @Suppress("DEPRECATION")
+            startActivityForResult(intent, REQ_CODE_SAVE_DOCUMENT)
+        } catch (_: Throwable) {
+            pendingSaveDocResult = null
+            pendingSaveDocSourcePath = null
+            result.success(false)
+        }
+    }
+
+    private fun launchPickDocument(
+        mimeTypes: List<String>,
+        result: MethodChannel.Result,
+    ) {
+        pendingPickDocResult?.success(null)
+        pendingPickDocResult = result
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "*/*"
+            if (mimeTypes.isNotEmpty()) {
+                putExtra(Intent.EXTRA_MIME_TYPES, mimeTypes.toTypedArray())
+            }
+        }
+        try {
+            @Suppress("DEPRECATION")
+            startActivityForResult(intent, REQ_CODE_PICK_DOCUMENT)
+        } catch (_: Throwable) {
+            pendingPickDocResult = null
+            result.success(null)
+        }
+    }
+
+    private fun queryDisplayName(uri: Uri): String {
+        return try {
+            contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
+                ?.use { cursor ->
+                    if (cursor.moveToFirst()) {
+                        val idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                        if (idx >= 0) cursor.getString(idx) else null
+                    } else null
+                }?.takeIf { it.isNotBlank() } ?: "import_file"
+        } catch (_: Throwable) {
+            "import_file"
+        }
+    }
+
     private fun launchDirectoryPicker(result: MethodChannel.Result) {
         pendingDirectoryResult?.success(null)
         pendingDirectoryResult = result
@@ -985,6 +1125,55 @@ class MainActivity : FlutterActivity() {
                 val uri = if (resultCode == Activity.RESULT_OK) data?.data else null
                 if (uri != null) {
                     stagePickedAvatarSourceAsync(uri, pending)
+                } else {
+                    pending?.success(null)
+                }
+            }
+            REQ_CODE_SAVE_DOCUMENT -> {
+                val pending = pendingSaveDocResult
+                val srcPath = pendingSaveDocSourcePath
+                pendingSaveDocResult = null
+                pendingSaveDocSourcePath = null
+                val uri = if (resultCode == Activity.RESULT_OK) data?.data else null
+                if (uri != null && !srcPath.isNullOrBlank()) {
+                    ioExecutor.execute {
+                        val ok = try {
+                            val srcFile = File(srcPath)
+                            contentResolver.openOutputStream(uri)?.use { out ->
+                                srcFile.inputStream().use { inp -> inp.copyTo(out) }
+                            }
+                            if (srcFile.canonicalFile.parentFile == cacheDir.canonicalFile) {
+                                srcFile.delete()
+                            }
+                            true
+                        } catch (_: Throwable) {
+                            false
+                        }
+                        mainHandler.post { pending?.success(ok) }
+                    }
+                } else {
+                    pending?.success(false)
+                }
+            }
+            REQ_CODE_PICK_DOCUMENT -> {
+                val pending = pendingPickDocResult
+                pendingPickDocResult = null
+                val uri = if (resultCode == Activity.RESULT_OK) data?.data else null
+                if (uri != null) {
+                    ioExecutor.execute {
+                        val stagedPath = try {
+                            val rawName = queryDisplayName(uri)
+                            val safeName = rawName.replace(Regex("[\\\\/:*?\"<>|]"), "_")
+                            val outFile = File(cacheDir, "saf_import_${System.currentTimeMillis()}_$safeName")
+                            contentResolver.openInputStream(uri)?.use { inp ->
+                                FileOutputStream(outFile).use { out -> inp.copyTo(out) }
+                            }
+                            if (outFile.isFile && outFile.length() >= 0) outFile.absolutePath else null
+                        } catch (_: Throwable) {
+                            null
+                        }
+                        mainHandler.post { pending?.success(stagedPath) }
+                    }
                 } else {
                     pending?.success(null)
                 }

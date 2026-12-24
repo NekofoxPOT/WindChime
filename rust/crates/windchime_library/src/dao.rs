@@ -193,6 +193,41 @@ pub struct FolderListing {
     pub tracks: Vec<TrackSummaryRow>,
 }
 
+/// Origin category isolating user-managed internal playlists from scanned `.m3u` files (D16).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PlaylistKind {
+    Internal,
+    External,
+}
+
+impl PlaylistKind {
+    pub const fn as_str(&self) -> &'static str {
+        match self {
+            Self::Internal => "internal",
+            Self::External => "external",
+        }
+    }
+
+    pub fn parse(raw: &str) -> Self {
+        match raw {
+            "internal" => Self::Internal,
+            _ => Self::External,
+        }
+    }
+}
+
+/// Summary row representing either an internal or external playlist.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PlaylistSummaryRow {
+    pub id: i64,
+    pub name: String,
+    pub kind: PlaylistKind,
+    pub source_label: Option<String>,
+    pub source_path: Option<String>,
+    pub track_count: u32,
+    pub updated_at_ms: i64,
+}
+
 // ============================================================================
 // Library roots & KV
 // ============================================================================
@@ -277,7 +312,7 @@ pub fn remove_library_root(conn: &Connection, root_id: i64) -> Result<bool, Libr
     conn.execute("DELETE FROM tracks WHERE root_dir = ?1", params![norm_root])?;
     let like_prefix = format!("{norm_root}/%");
     conn.execute(
-        "DELETE FROM playlists WHERE source_path IS NOT NULL AND (source_path = ?1 OR source_path LIKE ?2)",
+        "DELETE FROM playlists WHERE kind = 'external' AND source_path IS NOT NULL AND (source_path = ?1 OR source_path LIKE ?2)",
         params![norm_root, like_prefix],
     )?;
     let changed = conn.execute("DELETE FROM library_roots WHERE id = ?1", params![root_id])?;
@@ -1566,8 +1601,235 @@ pub fn load_play_queue(conn: &Connection) -> Result<Vec<i64>, LibraryError> {
     Ok(out)
 }
 
+// ============================================================================
+// Internal / External Playlists (D16) & Track Deletion
+// ============================================================================
+
+/// Lists all playlists ordered with internal playlists first (`updated_at_ms DESC`),
+/// followed by scanned external playlists (`sort_key ASC`).
+pub fn list_playlists(conn: &Connection) -> Result<Vec<PlaylistSummaryRow>, LibraryError> {
+    let mut stmt = conn.prepare(
+        "SELECT p.id, p.name, p.kind, p.parent_dir, p.source_path, COUNT(pt.track_id), p.updated_at_ms
+         FROM playlists p
+         LEFT JOIN playlist_tracks pt ON pt.playlist_id = p.id
+         GROUP BY p.id
+         ORDER BY CASE WHEN p.kind = 'internal' THEN 0 ELSE 1 END ASC,
+                  CASE WHEN p.kind = 'internal' THEN p.updated_at_ms ELSE 0 END DESC,
+                  p.sort_key ASC, p.id ASC",
+    )?;
+    let rows = stmt.query_map([], |row| {
+        let kind_str: String = row.get(2)?;
+        let kind = PlaylistKind::parse(&kind_str);
+        let parent_dir: String = row.get(3)?;
+        let source_path: Option<String> = row.get(4)?;
+        let source_label = if kind == PlaylistKind::External {
+            let trimmed = parent_dir.trim_end_matches('/');
+            trimmed
+                .rsplit('/')
+                .next()
+                .filter(|s| !s.is_empty())
+                .map(str::to_string)
+        } else {
+            None
+        };
+        Ok(PlaylistSummaryRow {
+            id: row.get(0)?,
+            name: row.get(1)?,
+            kind,
+            source_label,
+            source_path,
+            track_count: row.get::<_, i64>(5)?.max(0) as u32,
+            updated_at_ms: row.get(6)?,
+        })
+    })?;
+    collect_rows(rows)
+}
+
+/// Creates a new user-managed internal playlist (`kind = 'internal'`).
+pub fn create_internal_playlist(
+    conn: &Connection,
+    name: &str,
+    now_ms: i64,
+) -> Result<PlaylistSummaryRow, LibraryError> {
+    let trimmed = name.trim();
+    let sort_key = compute_sort_key(trimmed);
+    conn.execute(
+        "INSERT INTO playlists (name, sort_key, source_path, parent_dir, mtime_ms, kind, updated_at_ms, description)
+         VALUES (?1, ?2, NULL, '', NULL, 'internal', ?3, '')",
+        params![trimmed, sort_key, now_ms],
+    )?;
+    let id = conn.last_insert_rowid();
+    Ok(PlaylistSummaryRow {
+        id,
+        name: trimmed.to_string(),
+        kind: PlaylistKind::Internal,
+        source_label: None,
+        source_path: None,
+        track_count: 0,
+        updated_at_ms: now_ms,
+    })
+}
+
+/// Renames an internal playlist (`WHERE kind = 'internal'`). Returns `false` if missing or external.
+pub fn rename_internal_playlist(
+    conn: &Connection,
+    playlist_id: i64,
+    new_name: &str,
+    now_ms: i64,
+) -> Result<bool, LibraryError> {
+    let trimmed = new_name.trim();
+    let sort_key = compute_sort_key(trimmed);
+    let changed = conn.execute(
+        "UPDATE playlists
+         SET name = ?1, sort_key = ?2, updated_at_ms = ?3
+         WHERE id = ?4 AND kind = 'internal'",
+        params![trimmed, sort_key, now_ms, playlist_id],
+    )?;
+    Ok(changed > 0)
+}
+
+/// Deletes an internal playlist (`WHERE kind = 'internal'`). Returns `false` if missing or external.
+pub fn delete_internal_playlist(conn: &Connection, playlist_id: i64) -> Result<bool, LibraryError> {
+    let changed = conn.execute(
+        "DELETE FROM playlists WHERE id = ?1 AND kind = 'internal'",
+        params![playlist_id],
+    )?;
+    Ok(changed > 0)
+}
+
+/// Appends a track to an internal playlist if not already present.
+/// Returns `Ok(true)` if inserted, `Ok(false)` if already exists or playlist is not internal.
+pub fn add_track_to_playlist(
+    conn: &Connection,
+    playlist_id: i64,
+    track_id: i64,
+    now_ms: i64,
+) -> Result<bool, LibraryError> {
+    let is_internal: Option<i64> = conn
+        .query_row(
+            "SELECT 1 FROM playlists WHERE id = ?1 AND kind = 'internal'",
+            params![playlist_id],
+            |r| r.get(0),
+        )
+        .optional()?;
+    if is_internal.is_none() {
+        return Ok(false);
+    }
+
+    let exists: Option<i64> = conn
+        .query_row(
+            "SELECT 1 FROM playlist_tracks WHERE playlist_id = ?1 AND track_id = ?2 LIMIT 1",
+            params![playlist_id, track_id],
+            |r| r.get(0),
+        )
+        .optional()?;
+    if exists.is_some() {
+        return Ok(false);
+    }
+
+    let next_pos: i64 = conn.query_row(
+        "SELECT COALESCE(MAX(position), -1) + 1 FROM playlist_tracks WHERE playlist_id = ?1",
+        params![playlist_id],
+        |r| r.get(0),
+    )?;
+    conn.execute(
+        "INSERT INTO playlist_tracks (playlist_id, position, track_id) VALUES (?1, ?2, ?3)",
+        params![playlist_id, next_pos, track_id],
+    )?;
+    conn.execute(
+        "UPDATE playlists SET updated_at_ms = ?1 WHERE id = ?2",
+        params![now_ms, playlist_id],
+    )?;
+    Ok(true)
+}
+
+/// Removes a track from an internal playlist and compacts remaining row positions.
+pub fn remove_track_from_playlist(
+    conn: &Connection,
+    playlist_id: i64,
+    track_id: i64,
+    now_ms: i64,
+) -> Result<bool, LibraryError> {
+    let is_internal: Option<i64> = conn
+        .query_row(
+            "SELECT 1 FROM playlists WHERE id = ?1 AND kind = 'internal'",
+            params![playlist_id],
+            |r| r.get(0),
+        )
+        .optional()?;
+    if is_internal.is_none() {
+        return Ok(false);
+    }
+
+    let deleted = conn.execute(
+        "DELETE FROM playlist_tracks WHERE playlist_id = ?1 AND track_id = ?2",
+        params![playlist_id, track_id],
+    )?;
+    if deleted == 0 {
+        return Ok(false);
+    }
+
+    let remaining: Vec<i64> = {
+        let mut stmt = conn.prepare(
+            "SELECT track_id FROM playlist_tracks WHERE playlist_id = ?1 ORDER BY position ASC",
+        )?;
+        let rows = stmt.query_map(params![playlist_id], |r| r.get::<_, i64>(0))?;
+        let mut out = Vec::new();
+        for r in rows {
+            out.push(r?);
+        }
+        out
+    };
+    conn.execute(
+        "DELETE FROM playlist_tracks WHERE playlist_id = ?1",
+        params![playlist_id],
+    )?;
+    let mut ins = conn.prepare(
+        "INSERT INTO playlist_tracks (playlist_id, position, track_id) VALUES (?1, ?2, ?3)",
+    )?;
+    for (idx, tid) in remaining.into_iter().enumerate() {
+        ins.execute(params![playlist_id, idx as i64, tid])?;
+    }
+    conn.execute(
+        "UPDATE playlists SET updated_at_ms = ?1 WHERE id = ?2",
+        params![now_ms, playlist_id],
+    )?;
+    Ok(true)
+}
+
+/// Deletes a track row by ID and removes any orphaned `favorites` fingerprint record.
+/// Returns the deleted track's normalized file path, or `None` if not found.
+pub fn delete_track_by_id(
+    conn: &Connection,
+    track_id: i64,
+) -> Result<Option<String>, LibraryError> {
+    let row: Option<(String, String)> = conn
+        .query_row(
+            "SELECT path, content_fingerprint FROM tracks WHERE id = ?1",
+            params![track_id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()?;
+    let Some((path, fingerprint)) = row else {
+        return Ok(None);
+    };
+    conn.execute("DELETE FROM tracks WHERE id = ?1", params![track_id])?;
+    let still_exists: i64 = conn.query_row(
+        "SELECT COUNT(*) FROM tracks WHERE content_fingerprint = ?1",
+        params![fingerprint],
+        |r| r.get(0),
+    )?;
+    if still_exists == 0 {
+        conn.execute(
+            "DELETE FROM favorites WHERE content_fingerprint = ?1",
+            params![fingerprint],
+        )?;
+    }
+    Ok(Some(path))
+}
+
 /// Wipes all user data, media library tables, playlists, queue, favorites, covers & preferences
-/// back to a fresh-install state while keeping Schema v1 intact.
+/// back to a fresh-install state while keeping Schema v2 intact.
 pub fn reset_all_data(conn: &mut Connection) -> Result<(), LibraryError> {
     let tx = conn.transaction()?;
     tx.execute_batch(

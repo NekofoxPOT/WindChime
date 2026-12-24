@@ -326,6 +326,52 @@ class WindChimePlatformBridge {
     }
   }
 
+  /// Opens Android's system share sheet for one or more local files via `FileProvider`.
+  Future<bool> shareFiles(List<String> paths) async {
+    if (!isAndroidHost || paths.isEmpty) return false;
+    try {
+      return await _channel.invokeMethod<bool>('shareFiles', {
+            'paths': paths,
+          }) ??
+          false;
+    } on MissingPluginException {
+      return false;
+    }
+  }
+
+  /// Opens Android SAF `ACTION_CREATE_DOCUMENT` and writes [sourceFilePath] to the user's chosen URI.
+  Future<bool> saveDocumentWithSaf({
+    required String suggestedName,
+    required String mimeType,
+    required String sourceFilePath,
+  }) async {
+    if (!isAndroidHost) return false;
+    try {
+      return await _channel.invokeMethod<bool>('saveDocumentWithSaf', {
+            'suggestedName': suggestedName,
+            'mimeType': mimeType,
+            'sourceFilePath': sourceFilePath,
+          }) ??
+          false;
+    } on MissingPluginException {
+      return false;
+    }
+  }
+
+  /// Opens Android SAF `ACTION_OPEN_DOCUMENT`, stages the picked document into app cache, and returns its path.
+  Future<String?> pickDocumentWithSaf({
+    List<String> mimeTypes = const [],
+  }) async {
+    if (!isAndroidHost) return null;
+    try {
+      return await _channel.invokeMethod<String>('pickDocumentWithSaf', {
+        'mimeTypes': mimeTypes,
+      });
+    } on MissingPluginException {
+      return null;
+    }
+  }
+
   Future<HardwareVolumeSnapshot> setHardwareVolumeObservation(
     bool enabled,
   ) async {

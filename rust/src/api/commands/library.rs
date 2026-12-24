@@ -1,19 +1,20 @@
 //! Media library, multi-folder roots (D9), scanning, search (D7), and playlist commands.
 
 use windchime_bridge::library::{
-    self, CoverRecord, FolderListing, GroupKind, GroupSummaryRow, TrackDetailRow, TrackFilter,
-    TrackSummaryRow,
+    self, CoverRecord, FolderListing, GroupKind, GroupSummaryRow, PlaylistKind, PlaylistSummaryRow,
+    TrackDetailRow, TrackFilter, TrackSummaryRow,
 };
 use windchime_bridge::metadata::{
     resolve_track_lyrics, AudioFormat, LyricsSourceKind, LyricsSourcePriority, QualityBadge,
 };
 
 use crate::api::dto::{
-    ApiError, AudioFormatDto, CoverPaletteDto, FolderEntryDto, FolderListingDto, FolderPlaylistDto,
-    GroupKindDto, GroupPageDto, GroupSummaryDto, LibraryRootDto, LibraryRootKindDto,
-    LibraryScopeDto, LyricLineDto, LyricsSourceKindDto, LyricsSourcePriorityDto,
-    M3uImportReportDto, PageRequestDto, QualityBadgeDto, TrackDetailDto, TrackFilterDto,
-    TrackLyricsDto, TrackPageDto, TrackSummaryDto,
+    ApiError, ApiErrorCode, AudioFormatDto, CoverPaletteDto, DeleteTrackReportDto, FolderEntryDto,
+    FolderListingDto, FolderPlaylistDto, GroupKindDto, GroupPageDto, GroupSummaryDto,
+    LibraryRootDto, LibraryRootKindDto, LibraryScopeDto, LyricLineDto, LyricsSourceKindDto,
+    LyricsSourcePriorityDto, M3uImportReportDto, PageRequestDto, PlaylistKindDto,
+    PlaylistSummaryDto, QualityBadgeDto, TrackDetailDto, TrackFilterDto, TrackLyricsDto,
+    TrackPageDto, TrackSummaryDto,
 };
 use crate::runtime::{map_root_kind_to_domain, map_root_to_dto, now_unix_ms, runtime};
 
@@ -279,6 +280,237 @@ pub fn import_m3u(file_path: String) -> Result<M3uImportReportDto, ApiError> {
         matched_tracks: report.matched_tracks,
         missing_entries: report.missing_entries,
     })
+}
+
+/// Lists all playlists ordered with internal playlists first, followed by external `.m3u` files.
+pub fn list_playlists() -> Result<Vec<PlaylistSummaryDto>, ApiError> {
+    runtime().with_db(|conn| {
+        let rows = library::list_playlists(conn).map_err(|e| ApiError::storage(e.to_string()))?;
+        Ok(rows.into_iter().map(map_playlist_summary).collect())
+    })
+}
+
+/// Creates a new user-managed internal playlist (`kind = 'internal'`).
+pub fn create_playlist(name: String) -> Result<PlaylistSummaryDto, ApiError> {
+    let trimmed = name.trim();
+    if trimmed.is_empty() {
+        return Err(ApiError::invalid_argument("播放列表名称不能为空"));
+    }
+    let row = runtime().with_db(|conn| {
+        library::create_internal_playlist(conn, trimmed, now_unix_ms())
+            .map_err(|e| ApiError::storage(e.to_string()))
+    })?;
+    runtime().emit_library_updated(vec![LibraryScopeDto::Playlists]);
+    Ok(map_playlist_summary(row))
+}
+
+/// Renames an internal playlist by ID.
+pub fn rename_playlist(playlist_id: i64, new_name: String) -> Result<(), ApiError> {
+    let trimmed = new_name.trim();
+    if trimmed.is_empty() {
+        return Err(ApiError::invalid_argument("播放列表名称不能为空"));
+    }
+    let updated = runtime().with_db(|conn| {
+        library::rename_internal_playlist(conn, playlist_id, trimmed, now_unix_ms())
+            .map_err(|e| ApiError::storage(e.to_string()))
+    })?;
+    if !updated {
+        return Err(ApiError::not_found(format!(
+            "internal playlist {playlist_id} not found"
+        )));
+    }
+    runtime().emit_library_updated(vec![LibraryScopeDto::Playlists]);
+    Ok(())
+}
+
+/// Deletes an internal playlist by ID.
+pub fn delete_playlist(playlist_id: i64) -> Result<(), ApiError> {
+    let deleted = runtime().with_db(|conn| {
+        library::delete_internal_playlist(conn, playlist_id)
+            .map_err(|e| ApiError::storage(e.to_string()))
+    })?;
+    if !deleted {
+        return Err(ApiError::not_found(format!(
+            "internal playlist {playlist_id} not found"
+        )));
+    }
+    runtime().emit_library_updated(vec![LibraryScopeDto::Playlists]);
+    Ok(())
+}
+
+/// Appends a track to an internal playlist (`false` if already present or not internal).
+pub fn add_track_to_playlist(playlist_id: i64, track_id: i64) -> Result<bool, ApiError> {
+    let added = runtime().with_db(|conn| {
+        library::add_track_to_playlist(conn, playlist_id, track_id, now_unix_ms())
+            .map_err(|e| ApiError::storage(e.to_string()))
+    })?;
+    if added {
+        runtime().emit_library_updated(vec![LibraryScopeDto::Playlists]);
+    }
+    Ok(added)
+}
+
+/// Removes a track from an internal playlist and compacts remaining positions.
+pub fn remove_track_from_playlist(playlist_id: i64, track_id: i64) -> Result<bool, ApiError> {
+    let removed = runtime().with_db(|conn| {
+        library::remove_track_from_playlist(conn, playlist_id, track_id, now_unix_ms())
+            .map_err(|e| ApiError::storage(e.to_string()))
+    })?;
+    if removed {
+        runtime().emit_library_updated(vec![LibraryScopeDto::Playlists]);
+    }
+    Ok(removed)
+}
+
+/// Imports an `.m3u` / `.m3u8` file as an independent internal playlist.
+pub fn import_m3u_as_internal_playlist(
+    file_path: String,
+    custom_name: Option<String>,
+) -> Result<M3uImportReportDto, ApiError> {
+    let trimmed = file_path.trim();
+    if trimmed.is_empty() {
+        return Err(ApiError::invalid_argument("file_path must not be empty"));
+    }
+    let path = std::path::Path::new(trimmed);
+    if !path.is_file() {
+        return Err(ApiError::not_found(format!(
+            "playlist file not found: {trimmed}"
+        )));
+    }
+    let report = runtime().with_db(|conn| {
+        library::import_m3u_as_internal(conn, path, custom_name.as_deref(), now_unix_ms())
+            .map_err(|e| ApiError::storage(e.to_string()))
+    })?;
+    runtime().emit_library_updated(vec![LibraryScopeDto::Playlists]);
+    Ok(M3uImportReportDto {
+        playlist_id: report.playlist_id,
+        name: report.name,
+        matched_tracks: report.matched_tracks,
+        missing_entries: report.missing_entries,
+    })
+}
+
+/// Exports a playlist's ordered tracks as a UTF-8 `.m3u8` file.
+pub fn export_playlist_m3u8(playlist_id: i64, dest_path: String) -> Result<u32, ApiError> {
+    let trimmed = dest_path.trim();
+    if trimmed.is_empty() {
+        return Err(ApiError::invalid_argument("dest_path must not be empty"));
+    }
+    let count = runtime().with_db(|conn| {
+        library::export_playlist_m3u8(conn, playlist_id, std::path::Path::new(trimmed))
+            .map_err(|e| ApiError::storage(e.to_string()))
+    })?;
+    Ok(count)
+}
+
+/// Returns the source audio file path plus same-directory `.lrc` sidecar path (if present) for sharing.
+pub fn get_track_share_paths(track_id: i64) -> Result<Vec<String>, ApiError> {
+    let path_str = runtime()
+        .with_db(|conn| {
+            library::get_track_path(conn, track_id).map_err(|e| ApiError::storage(e.to_string()))
+        })?
+        .ok_or_else(|| ApiError::not_found(format!("track {track_id} not found")))?;
+    let audio_path = std::path::Path::new(&path_str);
+    if !audio_path.is_file() {
+        return Err(ApiError::not_found(format!("音频文件不存在: {path_str}")));
+    }
+    let lrc = find_sidecar_lrc_path(audio_path);
+    let mut paths = vec![path_str];
+    if let Some(lrc_path) = lrc {
+        paths.push(lrc_path.to_string_lossy().into_owned());
+    }
+    Ok(paths)
+}
+
+/// Permanently deletes a track's source audio file (and sidecar `.lrc` if present),
+/// removes it from the active playback queue first to release file handles, and cleans SQLite.
+pub fn delete_track_files(track_id: i64) -> Result<DeleteTrackReportDto, ApiError> {
+    let path_str = runtime()
+        .with_db(|conn| {
+            library::get_track_path(conn, track_id).map_err(|e| ApiError::storage(e.to_string()))
+        })?
+        .ok_or_else(|| ApiError::not_found(format!("track {track_id} not found")))?;
+    let audio_path = std::path::Path::new(&path_str);
+    let lrc_path = find_sidecar_lrc_path(audio_path);
+
+    // Release active playback file handle before deleting from disk.
+    runtime().remove_track_id_from_queue(track_id)?;
+
+    if audio_path.exists() {
+        std::fs::remove_file(audio_path).map_err(|e| match e.kind() {
+            std::io::ErrorKind::PermissionDenied => ApiError::new(
+                ApiErrorCode::PermissionDenied,
+                format!("没有权限删除文件: {e}"),
+            ),
+            _ => ApiError::storage(format!("删除音频文件失败: {e}")),
+        })?;
+    }
+
+    let mut deleted_lrc_path = None;
+    if let Some(lp) = lrc_path {
+        if lp.exists() && std::fs::remove_file(&lp).is_ok() {
+            deleted_lrc_path = Some(lp.to_string_lossy().into_owned());
+        }
+    }
+
+    runtime().with_db(|conn| {
+        library::delete_track_by_id(conn, track_id).map_err(|e| ApiError::storage(e.to_string()))
+    })?;
+    runtime().emit_library_updated(vec![
+        LibraryScopeDto::Tracks,
+        LibraryScopeDto::Favorites,
+        LibraryScopeDto::Playlists,
+    ]);
+
+    Ok(DeleteTrackReportDto {
+        track_id,
+        deleted_audio_path: path_str,
+        deleted_lrc_path,
+    })
+}
+
+fn find_sidecar_lrc_path(audio_path: &std::path::Path) -> Option<std::path::PathBuf> {
+    let parent = audio_path.parent()?;
+    let stem = audio_path.file_stem()?.to_str()?;
+    let exact = parent.join(format!("{stem}.lrc"));
+    if exact.is_file() {
+        return Some(exact);
+    }
+    let stem_lower = stem.to_lowercase();
+    let entries = std::fs::read_dir(parent).ok()?;
+    for entry in entries.flatten() {
+        let p = entry.path();
+        if !p.is_file() {
+            continue;
+        }
+        let ext_ok = p
+            .extension()
+            .and_then(|e| e.to_str())
+            .is_some_and(|e| e.eq_ignore_ascii_case("lrc"));
+        let stem_ok = p
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .is_some_and(|s| s.to_lowercase() == stem_lower);
+        if ext_ok && stem_ok {
+            return Some(p);
+        }
+    }
+    None
+}
+
+fn map_playlist_summary(row: PlaylistSummaryRow) -> PlaylistSummaryDto {
+    PlaylistSummaryDto {
+        id: row.id,
+        name: row.name,
+        kind: match row.kind {
+            PlaylistKind::Internal => PlaylistKindDto::Internal,
+            PlaylistKind::External => PlaylistKindDto::External,
+        },
+        source_label: row.source_label,
+        source_path: row.source_path,
+        track_count: row.track_count,
+        updated_at_ms: row.updated_at_ms,
+    }
 }
 
 /// Lists subfolders, `.m3u` playlists, and direct tracks at `dir_path` (or root list when `None`).

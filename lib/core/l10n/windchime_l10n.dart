@@ -217,6 +217,63 @@ class WindChimeL10n {
   String get metaBitrate => isEn ? 'Bitrate' : '码率';
   String get metaDuration => isEn ? 'Duration' : '时长';
 
+  // Track Detail 2-2-1 Actions (W34 #6)
+  String get actionAppendToQueue => isEn ? 'Add to End' : '添加到列表末尾';
+  String get actionPlayNext => isEn ? 'Play Next' : '下一首播放';
+  String get actionShareTrack => isEn ? 'Share' : '分享歌曲';
+  String get actionAddToPlaylist => isEn ? 'Add to List' : '添加歌曲';
+  String get actionDeleteTrack => isEn ? 'Delete Song' : '删除歌曲';
+  String get appendedToQueueToast => isEn ? 'Added to end of queue' : '已添加到列表末尾';
+  String get insertedPlayNextToast => isEn ? 'Scheduled to play next' : '已加入下一首播放';
+  String get shareUnavailableToast => isEn ? 'No shareable file found' : '未找到可分享的歌曲文件';
+  String get pickPlaylistTitle => isEn ? 'Add to Playlist' : '添加到播放列表';
+  String get quickCreatePlaylistHint => isEn ? 'New playlist name' : '新建播放列表名称';
+  String get createAndAddBtn => isEn ? 'Create & Add' : '新建并添加';
+  String addedToPlaylistToast(String name) =>
+      isEn ? 'Added to "$name"' : '已添加到「$name」';
+  String trackAlreadyInPlaylistToast(String name) =>
+      isEn ? 'Already in "$name"' : '歌曲已在「$name」中';
+  String get confirmDeleteTrackTitle => isEn ? 'Delete Song File?' : '确认删除歌曲？';
+  String confirmDeleteTrackMessage(String title) => isEn
+      ? 'Permanently delete "$title" from disk (including same-directory .lrc if present)? This cannot be undone.'
+      : '将永久删除本地源文件「$title」（若同目录有同名 .lrc 歌词文件也会一并删除），此操作无法恢复。';
+  String get confirmDeleteTrackAction => isEn ? 'Delete Permanently' : '永久删除';
+  String trackDeletedToast(bool withLrc) => withLrc
+      ? (isEn ? 'Deleted song & .lrc file' : '已删除歌曲及对应 .lrc 文件')
+      : (isEn ? 'Deleted song file' : '已删除歌曲文件');
+
+  // Internal / External Playlists (W34 #7)
+  String get internalPlaylistsSection => isEn ? 'Internal Playlists' : '内部播放列表';
+  String get externalPlaylistsSection => isEn ? 'External Playlists' : '外部播放列表';
+  String playlistFromSource(String source) => isEn ? 'From $source' : '来自 $source';
+  String get createPlaylistBtn => isEn ? 'Create Playlist' : '创建播放列表';
+  String get createPlaylistTitle => isEn ? 'Create Playlist' : '创建播放列表';
+  String get playlistNameHint => isEn ? 'Enter playlist name' : '输入播放列表名称';
+  String get playlistNameEmptyToast =>
+      isEn ? 'Please enter a playlist name' : '请输入播放列表名称';
+  String get createBtn => isEn ? 'Create' : '创建';
+  String get importPlaylistBtn => isEn ? 'Import Playlist' : '导入播放列表';
+  String playlistCreatedToast(String name) =>
+      isEn ? 'Created "$name"' : '已创建播放列表「$name」';
+  String playlistImportedToast(String name, int matched) => isEn
+      ? 'Imported "$name" ($matched tracks)'
+      : '已导入「$name」（匹配 $matched 首）';
+  String get playlistDetailSemantic => isEn ? 'Playlist options' : '播放列表详情';
+  String get exportPlaylistBtn => isEn ? 'Export Playlist' : '导出播放列表';
+  String get renamePlaylistBtn => isEn ? 'Rename Playlist' : '重命名播放列表';
+  String get deletePlaylistBtn => isEn ? 'Delete Playlist' : '删除播放列表';
+  String get saveBtn => isEn ? 'Save' : '保存';
+  String get playlistExportedToast => isEn ? 'Playlist exported' : '播放列表已导出';
+  String get playlistExportEmptyToast =>
+      isEn ? 'Playlist is empty' : '播放列表为空，无法导出';
+  String get playlistRenamedToast => isEn ? 'Playlist renamed' : '播放列表已重命名';
+  String get playlistDeletedToast => isEn ? 'Playlist deleted' : '播放列表已删除';
+  String get confirmDeletePlaylistTitle =>
+      isEn ? 'Delete Playlist?' : '确认删除播放列表？';
+  String confirmDeletePlaylistMessage(String name) => isEn
+      ? 'Remove playlist "$name"? Local audio files will NOT be deleted.'
+      : '将删除内部播放列表「$name」（不会删除本地音频文件）。';
+
   // Settings Hub & Subpages
   String get settingsTitle => isEn ? 'Settings' : '设置';
   String get changeAvatarSemantic => isEn ? 'Change avatar photo' : '更换头像';

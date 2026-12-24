@@ -20,6 +20,8 @@ import 'package:windchime/ui/fluid_ui/widgets/marquee_text.dart';
 import 'package:windchime/ui/fluid_ui/widgets/tactile_glass_button.dart';
 import 'package:windchime/ui/fluid_ui/widgets/windchime_icons.dart';
 import 'package:windchime/ui/fluid_ui/features/player/player_page.dart';
+import 'package:windchime/ui/fluid_ui/features/library/playlist_overlays.dart';
+import 'package:windchime/ui/fluid_ui/features/library/track_detail_modal.dart';
 import 'package:windchime/ui/fluid_ui/features/player/sleep_timer_modal.dart';
 import 'package:windchime/ui/fluid_ui/features/queue/queue_page.dart';
 import 'package:windchime/ui/fluid_ui/features/settings/settings_page.dart';
@@ -832,6 +834,192 @@ void main() {
           container.read(toastProvider).message,
           const WindChimeL10n(WindChimeLanguage.zh).shuffleLockDisabledToast,
         );
+      },
+    );
+
+    testWidgets(
+      'Track detail overlay renders 2-2-1 action capsules strictly between Genre and Filename and opens playlist picker (W34 #6)',
+      (tester) async {
+        tester.view.physicalSize = const Size(412, 915);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.reset);
+
+        final detail = TrackDetailDto(
+          id: 7,
+          path: '/music/test.flac',
+          fileName: 'Artist - Song.flac',
+          fileSize: BigInt.from(123456),
+          contentFingerprint: 'fp_test_7',
+          title: 'Test Song',
+          artistDisplay: 'Test Artist',
+          artists: const ['Test Artist'],
+          albumName: 'Test Album',
+          albumArtist: 'Test Album Artist',
+          genre: 'Ballad',
+          format: AudioFormatDto.flac,
+          codec: 'flac',
+          qualityBadge: QualityBadgeDto.hiRes,
+          channels: 2,
+          sampleRateHz: 96000,
+          bitDepth: 24,
+          bitrateBps: 2400000,
+          durationMs: BigInt.from(215000),
+          isFavorite: false,
+          playCount: BigInt.zero,
+        );
+
+        final container = ProviderContainer();
+        addTearDown(container.dispose);
+
+        await tester.pumpWidget(
+          UncontrolledProviderScope(
+            container: container,
+            child: MaterialApp(
+              theme: buildWindChimeThemeData(WindChimeGlassTheme.fromState()),
+              home: Scaffold(
+                body: Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    WindChimeTrackDetailCardOverlay(
+                      trackId: 7,
+                      onClose: () {},
+                      initialDetailForTest: detail,
+                      initialPlaylistsForTest: [
+                        PlaylistSummaryDto(
+                          id: 1,
+                          name: '我的私藏',
+                          kind: PlaylistKindDto.internal,
+                          trackCount: 3,
+                          updatedAtMs: 1000,
+                        ),
+                        PlaylistSummaryDto(
+                          id: 2,
+                          name: '外部歌单',
+                          kind: PlaylistKindDto.external_,
+                          sourceLabel: '小月库',
+                          trackCount: 5,
+                          updatedAtMs: 900,
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pump(const Duration(milliseconds: 100));
+
+        final genreY = tester.getBottomLeft(find.text('流派')).dy;
+        final fileNameY = tester.getTopLeft(find.text('文件名')).dy;
+        final appendRect = tester.getRect(
+          find.byKey(const ValueKey<String>('track_action_append')),
+        );
+        final nextRect = tester.getRect(
+          find.byKey(const ValueKey<String>('track_action_play_next')),
+        );
+        final shareRect = tester.getRect(
+          find.byKey(const ValueKey<String>('track_action_share')),
+        );
+        final addPlRect = tester.getRect(
+          find.byKey(const ValueKey<String>('track_action_add_playlist')),
+        );
+        final deleteRect = tester.getRect(
+          find.byKey(const ValueKey<String>('track_action_delete')),
+        );
+
+        // Strictly positioned between Genre and Filename
+        expect(appendRect.top, greaterThan(genreY));
+        expect(deleteRect.bottom, lessThan(fileNameY));
+        // Genuine 2-2-1 row layout
+        expect(appendRect.center.dy, closeTo(nextRect.center.dy, 2.0));
+        expect(shareRect.center.dy, closeTo(addPlRect.center.dy, 2.0));
+        expect(deleteRect.width, greaterThan(appendRect.width * 1.6));
+
+        // Tapping Add to Playlist shows internal playlists only (not external)
+        await tester.tap(
+          find.byKey(const ValueKey<String>('track_action_add_playlist')),
+        );
+        await tester.pump(const Duration(milliseconds: 100));
+        expect(find.text('添加到播放列表'), findsOneWidget);
+        expect(find.text('我的私藏'), findsOneWidget);
+        expect(find.text('外部歌单'), findsNothing);
+        expect(find.text('新建并添加'), findsOneWidget);
+      },
+    );
+
+    testWidgets(
+      'Create/Import & Internal Playlist detail overlays expose required actions (W34 #7)',
+      (tester) async {
+        tester.view.physicalSize = const Size(412, 915);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.reset);
+
+        final container = ProviderContainer();
+        addTearDown(container.dispose);
+
+        await tester.pumpWidget(
+          UncontrolledProviderScope(
+            container: container,
+            child: MaterialApp(
+              theme: buildWindChimeThemeData(WindChimeGlassTheme.fromState()),
+              home: Scaffold(
+                body: Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    WindChimeCreatePlaylistOverlay(
+                      visible: true,
+                      onClose: () {},
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pump(const Duration(milliseconds: 100));
+        expect(
+          find.byKey(const ValueKey<String>('create_playlist_input')),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const ValueKey<String>('confirm_create_playlist_button')),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const ValueKey<String>('import_playlist_button')),
+          findsOneWidget,
+        );
+
+        await tester.pumpWidget(
+          UncontrolledProviderScope(
+            container: container,
+            child: MaterialApp(
+              theme: buildWindChimeThemeData(WindChimeGlassTheme.fromState()),
+              home: Scaffold(
+                body: Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    WindChimePlaylistDetailOverlay(
+                      playlist: PlaylistSummaryDto(
+                        id: 11,
+                        name: '深夜歌单',
+                        kind: PlaylistKindDto.internal,
+                        trackCount: 8,
+                        updatedAtMs: 2000,
+                      ),
+                      onClose: () {},
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pump(const Duration(milliseconds: 100));
+        expect(find.text('导出播放列表'), findsOneWidget);
+        expect(find.text('重命名播放列表'), findsOneWidget);
+        expect(find.text('删除播放列表'), findsOneWidget);
       },
     );
   });

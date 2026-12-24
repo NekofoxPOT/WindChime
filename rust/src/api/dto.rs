@@ -422,6 +422,33 @@ pub struct M3uImportReportDto {
     pub missing_entries: Vec<String>,
 }
 
+/// Origin category isolating user-managed internal playlists from scanned external `.m3u` files (D16).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PlaylistKindDto {
+    Internal,
+    External,
+}
+
+/// Summary DTO representing an internal or external playlist.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PlaylistSummaryDto {
+    pub id: i64,
+    pub name: String,
+    pub kind: PlaylistKindDto,
+    pub source_label: Option<String>,
+    pub source_path: Option<String>,
+    pub track_count: u32,
+    pub updated_at_ms: i64,
+}
+
+/// Result of deleting a track's source audio file (and optional sidecar `.lrc`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DeleteTrackReportDto {
+    pub track_id: i64,
+    pub deleted_audio_path: String,
+    pub deleted_lrc_path: Option<String>,
+}
+
 // ============================================================================
 // 7 Reactive Event Streams (Rust -> Flutter)
 // ============================================================================

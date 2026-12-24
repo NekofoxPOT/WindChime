@@ -1,4 +1,4 @@
-//! SQLite (WAL) media library storage, Schema v1 migrations, D9 multi-folder roots,
+//! SQLite (WAL) media library storage, Schema v2 migrations, D9 multi-folder roots,
 //! natural + Chinese Pinyin `sort_key`, and paginated SQL DAO for WindChime (铃音).
 
 pub mod dao;
@@ -8,7 +8,10 @@ pub mod schema;
 pub mod sort_key;
 
 pub use dao::*;
-pub use m3u::{import_m3u_file, is_m3u_path, parse_m3u_entries, M3uImportReport};
+pub use m3u::{
+    export_playlist_m3u8, import_m3u_as_internal, import_m3u_file, is_m3u_path, parse_m3u_entries,
+    M3uImportReport,
+};
 pub use scanner::{scan_library, ScanProgressSnapshot, ScanReport};
 pub use schema::{init_database, open_database, SCHEMA_VERSION, SORT_KEY_VERSION};
 pub use sort_key::compute_sort_key;
@@ -285,5 +288,119 @@ mod tests {
             "G2 performance budget exceeded: queries took {}ms (limit <100ms)",
             elapsed.as_millis()
         );
+    }
+
+    #[test]
+    fn schema_v1_migrates_idempotently_to_v2_and_backfills_playlist_kind() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(
+            "CREATE TABLE app_kv (key TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at INTEGER NOT NULL DEFAULT 0);
+             CREATE TABLE covers (
+                 cover_hash TEXT PRIMARY KEY,
+                 thumb_path TEXT NOT NULL,
+                 medium_path TEXT NOT NULL,
+                 avg_light INTEGER NOT NULL,
+                 primary_color_argb INTEGER NOT NULL,
+                 dominant_1_argb INTEGER NOT NULL,
+                 dominant_2_argb INTEGER NOT NULL,
+                 dominant_3_argb INTEGER NOT NULL
+             );
+             CREATE TABLE playlists (
+                 id INTEGER PRIMARY KEY AUTOINCREMENT,
+                 name TEXT NOT NULL,
+                 sort_key TEXT NOT NULL,
+                 source_path TEXT UNIQUE,
+                 parent_dir TEXT NOT NULL DEFAULT '',
+                 mtime_ms INTEGER
+             );
+             INSERT INTO playlists (name, sort_key, source_path, parent_dir) VALUES ('UserFav', 'userfav', NULL, '');
+             INSERT INTO playlists (name, sort_key, source_path, parent_dir) VALUES ('DiskList', 'disklist', '/music/小月库/list.m3u8', '/music/小月库');
+             PRAGMA user_version = 1;",
+        )
+        .unwrap();
+
+        init_database(&mut conn).unwrap();
+        init_database(&mut conn).unwrap();
+
+        let version: i32 = conn
+            .query_row("PRAGMA user_version;", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(version, 2);
+
+        let lists = list_playlists(&conn).unwrap();
+        assert_eq!(lists.len(), 2);
+        assert_eq!(lists[0].name, "UserFav");
+        assert_eq!(lists[0].kind, PlaylistKind::Internal);
+        assert_eq!(lists[0].source_label, None);
+        assert_eq!(lists[1].name, "DiskList");
+        assert_eq!(lists[1].kind, PlaylistKind::External);
+        assert_eq!(lists[1].source_label.as_deref(), Some("小月库"));
+    }
+
+    #[test]
+    fn internal_playlist_crud_and_m3u8_roundtrip_work_cleanly() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        init_database(&mut conn).unwrap();
+
+        let t1 = upsert_track(
+            &conn,
+            &sample_track(
+                "/music/a/01.flac",
+                "Song A",
+                "Artist A",
+                "Album A",
+                (AudioFormat::Flac, 44_100, 16),
+                "fp_pl_a",
+            ),
+        )
+        .unwrap();
+        let t2 = upsert_track(
+            &conn,
+            &sample_track(
+                "/music/a/02.flac",
+                "Song B",
+                "Artist B",
+                "Album B",
+                (AudioFormat::Flac, 48_000, 24),
+                "fp_pl_b",
+            ),
+        )
+        .unwrap();
+
+        let created = create_internal_playlist(&conn, "通勤歌单", 1_000).unwrap();
+        assert_eq!(created.kind, PlaylistKind::Internal);
+        assert!(add_track_to_playlist(&conn, created.id, t1, 1_100).unwrap());
+        assert!(
+            !add_track_to_playlist(&conn, created.id, t1, 1_200).unwrap(),
+            "duplicate track must be rejected"
+        );
+        assert!(add_track_to_playlist(&conn, created.id, t2, 1_300).unwrap());
+        assert!(rename_internal_playlist(&conn, created.id, "深夜漫步", 1_400).unwrap());
+        assert!(remove_track_from_playlist(&conn, created.id, t1, 1_500).unwrap());
+
+        let tmp = std::env::temp_dir().join(format!("wc_m3u8_rt_{}.m3u8", std::process::id()));
+        let exported = export_playlist_m3u8(&conn, created.id, &tmp).unwrap();
+        assert_eq!(exported, 1);
+
+        let imported = import_m3u_as_internal(&conn, &tmp, Some("导入歌单"), 1_600).unwrap();
+        assert_eq!(imported.matched_tracks, 1);
+        assert_eq!(imported.name, "导入歌单");
+
+        assert!(delete_internal_playlist(&conn, created.id).unwrap());
+        let all = list_playlists(&conn).unwrap();
+        assert_eq!(all.len(), 1);
+        assert_eq!(all[0].id, imported.playlist_id);
+        assert_eq!(all[0].kind, PlaylistKind::Internal);
+
+        // Deleting t2 removes orphan favorite too
+        assert_eq!(toggle_favorite(&conn, t2, 1_700).unwrap(), Some(true));
+        let deleted_path = delete_track_by_id(&conn, t2).unwrap();
+        assert_eq!(deleted_path.as_deref(), Some("/music/a/02.flac"));
+        let fav_cnt: i64 = conn
+            .query_row("SELECT COUNT(*) FROM favorites", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(fav_cnt, 0);
+
+        let _ = std::fs::remove_file(&tmp);
     }
 }

@@ -17,6 +17,7 @@ import 'package:windchime/ui/fluid_ui/widgets/glass_scrollbar.dart';
 import 'package:windchime/ui/fluid_ui/widgets/marquee_text.dart';
 import 'package:windchime/ui/fluid_ui/widgets/tactile_glass_button.dart';
 import 'package:windchime/ui/fluid_ui/widgets/windchime_icons.dart';
+import 'package:windchime/ui/fluid_ui/features/library/playlist_overlays.dart';
 import 'package:windchime/ui/fluid_ui/features/library/tab_editor_modal.dart';
 import 'package:windchime/ui/fluid_ui/features/library/track_detail_modal.dart';
 import 'package:windchime/src/rust/api/commands/library.dart' as rust_lib;
@@ -673,6 +674,9 @@ class _LibraryTabCardState extends ConsumerState<_LibraryTabCard>
   bool _hasMoreTracks = false;
 
   List<GroupSummaryDto> _groups = const [];
+  List<PlaylistSummaryDto> _playlists = const [];
+  bool _showCreatePlaylistModal = false;
+  PlaylistSummaryDto? _selectedInternalPlaylist;
   FolderListingDto? _folderListing;
 
   @override
@@ -770,7 +774,23 @@ class _LibraryTabCardState extends ConsumerState<_LibraryTabCard>
         return;
       }
 
-      // 2. First-level group tabs (Artist / Album / AlbumArtist / Genre / Playlist)
+      // 2. Playlists tab (W34 #7: split internal vs external playlists)
+      if (tab == LibraryTabId.playlists && drill == null) {
+        final playlists = await rust_lib.listPlaylists();
+        if (!mounted || epoch != _loadEpoch) return;
+        setState(() {
+          _playlists = playlists;
+          _groups = const [];
+          _tracks = const [];
+          _folderListing = null;
+          _totalTrackCount = playlists.length;
+          _hasMoreTracks = false;
+          _loading = false;
+        });
+        return;
+      }
+
+      // 3. First-level group tabs (Artist / Album / AlbumArtist / Genre)
       final groupKind = _groupKindForTab(tab);
       if (groupKind != null && drill == null) {
         final page = await rust_lib.queryGroups(
@@ -968,6 +988,20 @@ class _LibraryTabCardState extends ConsumerState<_LibraryTabCard>
               onClose: () =>
                   ref.read(shellNavigationProvider.notifier).closeModal(),
             ),
+            // W34 #7: Create / Import Playlist overlay (scoped to Playlists card)
+            if (widget.tab == LibraryTabId.playlists)
+              WindChimeCreatePlaylistOverlay(
+                visible: _showCreatePlaylistModal,
+                onClose: () => setState(() => _showCreatePlaylistModal = false),
+                onCreatedOrImported: () => unawaited(_loadView(drill: drill)),
+              ),
+            // W34 #7: Internal Playlist options overlay (Export / Rename / Delete)
+            if (widget.tab == LibraryTabId.playlists)
+              WindChimePlaylistDetailOverlay(
+                playlist: _selectedInternalPlaylist,
+                onClose: () => setState(() => _selectedInternalPlaylist = null),
+                onMutated: () => unawaited(_loadView(drill: drill)),
+              ),
           ],
         ),
       ),
@@ -1233,6 +1267,7 @@ class _LibraryTabCardState extends ConsumerState<_LibraryTabCard>
     if (_loading &&
         _tracks.isEmpty &&
         _groups.isEmpty &&
+        _playlists.isEmpty &&
         _folderListing == null) {
       return Center(child: CircularProgressIndicator(color: glass.accentColor));
     }
@@ -1322,7 +1357,12 @@ class _LibraryTabCardState extends ConsumerState<_LibraryTabCard>
       );
     }
 
-    // Grouped Dimension View (Artist / Album / AlbumArtist / Genre / Playlist)
+    // W34 #7: Dual-zone Playlists tab (Internal + External "来自 xxx" + pinned bottom Create button)
+    if (tab == LibraryTabId.playlists && drill == null) {
+      return _buildDualZonePlaylistsView(glass, l10n, bottomPad);
+    }
+
+    // Grouped Dimension View (Artist / Album / AlbumArtist / Genre)
     if (_groups.isNotEmpty) {
       return WindChimeFeatherMask(
         preset: WindChimeFeatherPreset.vertical25,
@@ -1502,6 +1542,233 @@ class _LibraryTabCardState extends ConsumerState<_LibraryTabCard>
               ),
             ],
           ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildDualZonePlaylistsView(
+    WindChimeGlassTheme glass,
+    WindChimeL10n l10n,
+    double bottomPad,
+  ) {
+    final internal = _playlists
+        .where((p) => p.kind == PlaylistKindDto.internal)
+        .toList(growable: false);
+    final external = _playlists
+        .where((p) => p.kind == PlaylistKindDto.external_)
+        .toList(growable: false);
+
+    return Column(
+      children: [
+        Expanded(
+          child: (internal.isEmpty && external.isEmpty)
+              ? _buildEmptyLibraryPrompt(LibraryTabId.playlists, null, glass, l10n)
+              : WindChimeFeatherMask(
+                  preset: WindChimeFeatherPreset.vertical25,
+                  child: CustomScrollView(
+                    controller: _scrollController,
+                    physics: const BouncingScrollPhysics(
+                      parent: AlwaysScrollableScrollPhysics(),
+                    ),
+                    slivers: [
+                      const SliverToBoxAdapter(child: SizedBox(height: 10)),
+                      if (internal.isNotEmpty) ...[
+                        SliverToBoxAdapter(
+                          child: _playlistSectionHeader(
+                            l10n.internalPlaylistsSection,
+                            glass,
+                          ),
+                        ),
+                        SliverFixedExtentList.builder(
+                          itemExtent: _groupRowExtent,
+                          itemCount: internal.length,
+                          itemBuilder: (context, index) => _buildPlaylistRow(
+                            internal[index],
+                            glass,
+                            l10n,
+                          ),
+                        ),
+                      ],
+                      if (external.isNotEmpty) ...[
+                        SliverToBoxAdapter(
+                          child: _playlistSectionHeader(
+                            l10n.externalPlaylistsSection,
+                            glass,
+                          ),
+                        ),
+                        SliverFixedExtentList.builder(
+                          itemExtent: _groupRowExtent,
+                          itemCount: external.length,
+                          itemBuilder: (context, index) => _buildPlaylistRow(
+                            external[index],
+                            glass,
+                            l10n,
+                          ),
+                        ),
+                      ],
+                      const SliverToBoxAdapter(child: SizedBox(height: 8)),
+                    ],
+                  ),
+                ),
+        ),
+        Padding(
+          padding: EdgeInsets.only(top: 6, bottom: bottomPad.clamp(12.0, 20.0)),
+          child: WindChimeTactileButton(
+            key: const ValueKey<String>('create_playlist_button'),
+            useGlassContainer: true,
+            width: double.infinity,
+            height: 44,
+            minTouchSize: 44,
+            borderRadius: BorderRadius.circular(22),
+            pressedScale: 0.96,
+            onTap: () {
+              WindChimeHaptics.tap();
+              setState(() => _showCreatePlaylistModal = true);
+            },
+            builder: (_, fg, _) => Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                WindChimeIcon(WindChimeIconData.plus, size: 15, color: fg),
+                const SizedBox(width: 7),
+                Text(
+                  l10n.createPlaylistBtn,
+                  style: TextStyle(
+                    fontSize: 13.5,
+                    fontWeight: FontWeight.w700,
+                    color: fg,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _playlistSectionHeader(String title, WindChimeGlassTheme glass) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(10, 4, 10, 8),
+      child: Text(
+        title,
+        style: TextStyle(
+          fontSize: 11.5,
+          fontWeight: FontWeight.w700,
+          letterSpacing: 0.2,
+          color: glass.foregroundMutedColor,
+        ),
+      ),
+    );
+  }
+
+  Widget _buildPlaylistRow(
+    PlaylistSummaryDto pl,
+    WindChimeGlassTheme glass,
+    WindChimeL10n l10n,
+  ) {
+    final bool isInternal = pl.kind == PlaylistKindDto.internal;
+    final String? fromLabel = (!isInternal &&
+            pl.sourceLabel != null &&
+            pl.sourceLabel!.isNotEmpty)
+        ? l10n.playlistFromSource(pl.sourceLabel!)
+        : null;
+
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 12.5),
+      child: _FlatPressRow(
+        height: 50,
+        onTap: () => ref
+            .read(shellNavigationProvider.notifier)
+            .pushLibraryGroup(LibraryTabId.playlists, pl.id.toString(), pl.name),
+        child: Padding(
+          padding: const EdgeInsets.only(left: 10, right: 4),
+          child: Row(
+            children: [
+              Container(
+                width: 28,
+                height: 28,
+                decoration: BoxDecoration(
+                  color: isInternal
+                      ? glass.accentColor.withValues(alpha: 0.28)
+                      : (glass.isLightCover
+                            ? const Color.fromRGBO(115, 115, 120, 0.85)
+                            : const Color.fromRGBO(255, 255, 255, 0.25)),
+                  shape: BoxShape.circle,
+                ),
+                alignment: Alignment.center,
+                child: WindChimeIcon(
+                  WindChimeIconData.queue,
+                  size: 14,
+                  color: isInternal
+                      ? glass.accentColor
+                      : Colors.white.withValues(alpha: 0.92),
+                ),
+              ),
+              const SizedBox(width: 12.5),
+              Expanded(
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      pl.name,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 13.5,
+                        fontWeight: FontWeight.w700,
+                        color: glass.foregroundStrongColor,
+                      ),
+                    ),
+                    if (fromLabel != null)
+                      Text(
+                        fromLabel,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 11,
+                          color: glass.foregroundMutedColor,
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+              Padding(
+                padding: EdgeInsets.only(right: isInternal ? 6 : 6),
+                child: Text(
+                  '${pl.trackCount}',
+                  style: TextStyle(
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w600,
+                    color: glass.foregroundMutedColor,
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
+                ),
+              ),
+              if (isInternal)
+                WindChimeTactileButton(
+                  key: ValueKey<String>('playlist_detail_${pl.id}'),
+                  useGlassContainer: true,
+                  width: 30,
+                  height: 30,
+                  minTouchSize: 34,
+                  circularHitTest: true,
+                  borderRadius: BorderRadius.circular(15),
+                  pressedScale: 0.90,
+                  semanticLabel: l10n.playlistDetailSemantic,
+                  onTap: () {
+                    WindChimeHaptics.tap();
+                    setState(() => _selectedInternalPlaylist = pl);
+                  },
+                  builder: (_, fg, _) => Icon(
+                    Icons.more_horiz_rounded,
+                    size: 16,
+                    color: fg,
+                  ),
+                ),
+            ],
+          ),
         ),
       ),
     );

@@ -46,7 +46,7 @@ mod tests {
     #[test]
     fn diagnostics_reflect_locked_defaults() {
         let diag = workspace_diagnostics();
-        assert_eq!(diag.schema_version, 1);
+        assert_eq!(diag.schema_version, library::SCHEMA_VERSION);
         assert_eq!(diag.sort_key_version, 1);
         assert_eq!(diag.eq_band_count, 10);
         assert_eq!(diag.circuit_breaker_threshold, 3);
