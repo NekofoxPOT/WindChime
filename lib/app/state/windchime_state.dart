@@ -1584,6 +1584,7 @@ class WindChimeEngineController {
   final List<StreamSubscription<dynamic>> _subs = [];
   bool _started = false;
   double _preDuckVolume = 1.0;
+  int _lastSyncedDurationMs = 0;
 
   Future<void> start() async {
     if (_started) return;
@@ -1777,6 +1778,14 @@ class WindChimeEngineController {
         // Isolated 5Hz progress stream: NEVER rebuilds root shell/pages and NEVER
         // triggers Android notification rebuilds! (doc/06 P1 & W16 120fps rule)
         _ref.read(playbackPositionProvider.notifier).applyPosition(ev);
+        // The track-change notification sync usually happens before the decoder
+        // reports a duration, so the host media session would keep showing an
+        // unknown length. Push exactly one extra sync once the duration lands.
+        final durationMs = ev.durationMs.toInt();
+        if (durationMs > 0 && _lastSyncedDurationMs <= 0) {
+          _lastSyncedDurationMs = durationMs;
+          unawaited(_syncAndroidNotification(reason: 'state'));
+        }
       }),
     );
 
@@ -1865,13 +1874,15 @@ class WindChimeEngineController {
     final track = pb.track;
     if (track == null && reason != 'stop') return;
     final l10n = WindChimeL10n(_ref.read(uiPrefsProvider).language);
+    final durationMs = pos.durationMs > 0 ? pos.durationMs : pb.durationMs;
+    _lastSyncedDurationMs = durationMs;
     await WindChimePlatformBridge.instance.syncMediaState(
       trackId: track?.id.toInt() ?? -1,
       title: track?.title ?? l10n.appName,
       artist: track?.artistDisplay ?? '',
       album: track?.albumName ?? '',
       coverPath: pb.activeMediumCoverPath ?? '',
-      durationMs: pos.durationMs > 0 ? pos.durationMs : pb.durationMs,
+      durationMs: durationMs,
       positionMs: pos.positionMs,
       isPlaying: pb.isPlaying,
       isFavorite: pb.isFavorite,
@@ -1940,6 +1951,17 @@ class WindChimeEngineController {
           final l10n = WindChimeL10n(_ref.read(uiPrefsProvider).language);
           _ref.read(toastProvider.notifier).show(l10n.playModeLabel(next));
           await rust_pb.setPlayMode(mode: next);
+          break;
+        case 'set_play_mode':
+          final requested = switch (cmd.reason) {
+            'singleLoop' => PlayModeDto.singleLoop,
+            'shuffle' => PlayModeDto.shuffle,
+            'sequential' => PlayModeDto.sequential,
+            _ => PlayModeDto.listLoop,
+          };
+          if (_ref.read(playbackProvider).playMode != requested) {
+            await rust_pb.setPlayMode(mode: requested);
+          }
           break;
         case 'duck':
           _preDuckVolume = _ref.read(playbackProvider).volume;

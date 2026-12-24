@@ -1,16 +1,16 @@
-{
+﻿{
   "string": [
     {
       "name": "module_desc",
-      "value": "module description"
+      "value": "WindChime music player module"
     },
     {
       "name": "EntryAbility_desc",
-      "value": "description"
+      "value": "WindChime music player"
     },
     {
       "name": "EntryAbility_label",
-      "value": "windchime"
+      "value": "WindChime"
     }
   ]
 }

@@ -204,7 +204,7 @@ class WindChimePlatformBridge {
     String playMode = 'listLoop',
     required String reason,
   }) async {
-    if (!isAndroidHost) return;
+    if (!isAndroidHost && !isOhosHost) return;
     try {
       await _channel.invokeMethod<void>('syncMediaState', {
         'trackId': trackId,

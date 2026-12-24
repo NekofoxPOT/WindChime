@@ -2,15 +2,15 @@
   "string": [
     {
       "name": "module_desc",
-      "value": "模块描述"
+      "value": "铃音音乐播放模块"
     },
     {
       "name": "EntryAbility_desc",
-      "value": "description"
+      "value": "铃音音乐播放器"
     },
     {
       "name": "EntryAbility_label",
-      "value": "windchime"
+      "value": "铃音"
     }
   ]
 }

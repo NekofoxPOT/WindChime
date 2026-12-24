@@ -10,6 +10,7 @@ import promptAction from '@ohos.promptAction';
 import { audio } from '@kit.AudioKit';
 import { vibrator } from '@kit.SensorServiceKit';
 import { BusinessError } from '@kit.BasicServicesKit';
+import { MediaSessionBridge, MediaStatePayload } from './MediaSessionBridge';
 
 const PLATFORM_CHANNEL = 'com.nekofox.windchime/platform';
 
@@ -23,6 +24,65 @@ const PLATFORM_CHANNEL = 'com.nekofox.windchime/platform';
  */
 export default class EntryAbility extends FlutterAbility {
   private platformChannel: MethodChannel | null = null;
+  private mediaSession: MediaSessionBridge | null = null;
+
+  private ensureMediaSession(): MediaSessionBridge {
+    if (this.mediaSession === null) {
+      this.mediaSession = new MediaSessionBridge(
+        this.context,
+        (command: string, positionMs: number, reason: string) => {
+          this.platformChannel?.invokeMethod('onMediaCommand', {
+            command: command,
+            positionMs: positionMs,
+            reason: reason
+          });
+        }
+      );
+    }
+    return this.mediaSession;
+  }
+
+  private parseNumber(call: MethodCall, key: string, fallback: number): number {
+    const raw = `${call.argument(key)}`;
+    if (raw === 'null' || raw === 'undefined' || raw.length === 0) {
+      return fallback;
+    }
+    const parsed = Number(raw);
+    return Number.isNaN(parsed) ? fallback : parsed;
+  }
+
+  private parseText(call: MethodCall, key: string, fallback: string): string {
+    const raw = `${call.argument(key)}`;
+    if (raw === 'null' || raw === 'undefined') {
+      return fallback;
+    }
+    return raw;
+  }
+
+  private syncMediaState(call: MethodCall, result: MethodResult): void {
+    const payload = new MediaStatePayload();
+    payload.trackId = this.parseNumber(call, 'trackId', -1);
+    payload.title = this.parseText(call, 'title', '');
+    payload.artist = this.parseText(call, 'artist', '');
+    payload.album = this.parseText(call, 'album', '');
+    payload.coverPath = this.parseText(call, 'coverPath', '');
+    payload.durationMs = this.parseNumber(call, 'durationMs', 0);
+    payload.positionMs = this.parseNumber(call, 'positionMs', 0);
+    payload.isPlaying = this.parseText(call, 'isPlaying', 'false') === 'true';
+    payload.isFavorite = this.parseText(call, 'isFavorite', 'false') === 'true';
+    payload.playMode = this.parseText(call, 'playMode', 'listLoop');
+    payload.reason = this.parseText(call, 'reason', 'state');
+    this.ensureMediaSession().sync(payload)
+      .then(() => result.success(null))
+      .catch(() => result.success(null));
+  }
+
+  onDestroy(): void {
+    if (this.mediaSession !== null) {
+      this.mediaSession.release().catch(() => {});
+    }
+    super.onDestroy();
+  }
 
   configureFlutterEngine(flutterEngine: FlutterEngine) {
     super.configureFlutterEngine(flutterEngine);
@@ -70,6 +130,9 @@ export default class EntryAbility extends FlutterAbility {
             break;
           case 'vibrate':
             this.vibrate(call, result);
+            break;
+          case 'syncMediaState':
+            this.syncMediaState(call, result);
             break;
           default:
             result.notImplemented();
