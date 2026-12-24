@@ -26,6 +26,7 @@ import 'package:windchime/ui/fluid_ui/features/library/library_page.dart';
 import 'package:windchime/ui/fluid_ui/features/library/library_search_card.dart';
 import 'package:windchime/ui/fluid_ui/features/library/playlist_overlays.dart';
 import 'package:windchime/ui/fluid_ui/features/library/track_detail_modal.dart';
+import 'package:windchime/ui/fluid_ui/features/player/audio_pipeline_overlay.dart';
 import 'package:windchime/ui/fluid_ui/features/player/sleep_timer_modal.dart';
 import 'package:windchime/ui/fluid_ui/features/queue/queue_page.dart';
 import 'package:windchime/ui/fluid_ui/features/settings/settings_page.dart';
@@ -1267,6 +1268,160 @@ void main() {
             .read(uiPrefsProvider.notifier)
             .setFontDisplayMode(FontDisplayMode.dark);
         expect(container.read(windChimeGlassThemeProvider).isLightCover, isTrue);
+      },
+    );
+
+    test(
+      'formatProgressAudioBrief formats sample rate, bit depth, and truncates long device names to 10 chars (W37 #9)',
+      () {
+        const l10n = WindChimeL10n(WindChimeLanguage.zh);
+        final brief = formatProgressAudioBrief(
+          track: TrackDetailDto(
+            id: 1,
+            path: '/a.flac',
+            fileName: 'a.flac',
+            fileSize: BigInt.from(100),
+            contentFingerprint: 'fp',
+            title: 'A',
+            artistDisplay: 'Artist',
+            artists: const ['Artist'],
+            albumName: 'Album',
+            albumArtist: 'Artist',
+            genre: 'Pop',
+            format: AudioFormatDto.flac,
+            codec: 'flac',
+            qualityBadge: QualityBadgeDto.hiRes,
+            channels: 2,
+            sampleRateHz: 44100,
+            bitDepth: 32,
+            bitrateBps: 1411000,
+            durationMs: BigInt.from(200000),
+            isFavorite: false,
+            playCount: BigInt.zero,
+          ),
+          diagnostics: AudioDiagnosticsDto(
+            activeBackend: AudioBackendKindDto.aAudio,
+            preferredBackend: AudioBackendPreferenceDto.aAudio,
+            sourceSampleRateHz: 44100,
+            actualOutputSampleRateHz: 44100,
+            resamplingActive: false,
+            gaplessEnabled: true,
+            fadeEnabled: false,
+            fadeDurationMs: 250,
+            bufferPreset: AudioBufferPresetDto.balanced,
+            srcMode: AudioSrcModeDto.followSource,
+            xrunCount: BigInt.zero,
+          ),
+          route: const AudioOutputRouteInfo(
+            deviceName: 'MoondropMIAD01HiFi',
+            kind: AudioOutputRouteKind.usbSystem,
+          ),
+          l10n: l10n,
+        );
+        expect(brief, '44.1kHz s32bit >>> MoondropMI…');
+      },
+    );
+
+    testWidgets(
+      'Progress bar supports hybrid/relative/absolute drag modes, 350ms long-press pipeline, and 4-stage modal (W37 #9)',
+      (tester) async {
+        tester.view.physicalSize = const Size(412, 915);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.reset);
+
+        int? committed;
+        int longPressCount = 0;
+
+        Widget buildBar(ProgressDragMode mode, {int posMs = 50000}) {
+          return MaterialApp(
+            theme: buildWindChimeThemeData(WindChimeGlassTheme.fromState()),
+            home: Scaffold(
+              body: Center(
+                child: SizedBox(
+                  width: 300,
+                  child: WindChimeCapsuleProgressBar(
+                    positionMs: posMs,
+                    durationMs: 100000,
+                    dragMode: mode,
+                    centerLabel: '44.1kHz s32bit >>> Speaker',
+                    onLongPress: () => longPressCount++,
+                    onSeekCommit: (ms) => committed = ms,
+                  ),
+                ),
+              ),
+            ),
+          );
+        }
+
+        // 1. Hybrid: quick tap commits absolute position (~80%)
+        await tester.pumpWidget(buildBar(ProgressDragMode.hybrid));
+        final rect = tester.getRect(find.byType(WindChimeCapsuleProgressBar));
+        await tester.tapAt(Offset(rect.left + rect.width * 0.8, rect.center.dy));
+        await tester.pump(const Duration(milliseconds: 120));
+        expect(committed, closeTo(80000, 1500));
+
+        // 2. Hybrid: stationary 380ms hold fires onLongPress without committing seek
+        committed = null;
+        final hold = await tester.startGesture(
+          Offset(rect.left + rect.width * 0.25, rect.center.dy),
+        );
+        await tester.pump(const Duration(milliseconds: 380));
+        await hold.up();
+        await tester.pump(const Duration(milliseconds: 50));
+        expect(longPressCount, 1);
+        expect(committed, isNull);
+
+        // 3. Relative drag: start at left edge (20%), drag +30% right -> lands at ~80% (50% + 30%)
+        committed = null;
+        final drag = await tester.startGesture(
+          Offset(rect.left + rect.width * 0.2, rect.center.dy),
+        );
+        await tester.pump(const Duration(milliseconds: 40));
+        await drag.moveBy(Offset(rect.width * 0.3, 0));
+        await tester.pump(const Duration(milliseconds: 40));
+        await drag.up();
+        await tester.pump(const Duration(milliseconds: 50));
+        expect(committed, closeTo(80000, 2000));
+
+        // 4. PowerAmp 4-stage pipeline modal renders all 4 stages
+        final container = ProviderContainer();
+        addTearDown(container.dispose);
+        await tester.pumpWidget(
+          UncontrolledProviderScope(
+            container: container,
+            child: MaterialApp(
+              theme: buildWindChimeThemeData(WindChimeGlassTheme.fromState()),
+              home: Scaffold(
+                body: WindChimeAudioPipelineModal(
+                  overrideDiagnosticsForTest: AudioDiagnosticsDto(
+                    activeBackend: AudioBackendKindDto.aAudio,
+                    preferredBackend: AudioBackendPreferenceDto.aAudio,
+                    sourceSampleRateHz: 96000,
+                    actualOutputSampleRateHz: 96000,
+                    resamplingActive: false,
+                    gaplessEnabled: true,
+                    fadeEnabled: true,
+                    fadeDurationMs: 250,
+                    bufferPreset: AudioBufferPresetDto.balanced,
+                    srcMode: AudioSrcModeDto.followSource,
+                    xrunCount: BigInt.zero,
+                  ),
+                  overrideRouteForTest: const AudioOutputRouteInfo(
+                    deviceName: 'WH-1000XM5',
+                    kind: AudioOutputRouteKind.bluetooth,
+                    bluetoothCodec: 'LDAC',
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pump(const Duration(milliseconds: 100));
+        expect(find.text('音频'), findsOneWidget);
+        expect(find.text('音轨'), findsOneWidget);
+        expect(find.text('输出接口'), findsOneWidget);
+        expect(find.text('硬件输出'), findsOneWidget);
+        expect(find.textContaining('LDAC'), findsOneWidget);
       },
     );
   });

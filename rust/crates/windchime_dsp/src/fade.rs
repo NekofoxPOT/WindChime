@@ -26,8 +26,14 @@ impl MicroFade {
     }
 
     pub fn set_sample_rate(&mut self, sample_rate_hz: u32) {
-        let frames = ((u64::from(sample_rate_hz.max(8_000)) * u64::from(MICRO_FADE_MS)) / 1_000)
-            .max(1) as f32;
+        self.set_duration_ms(sample_rate_hz, MICRO_FADE_MS);
+    }
+
+    /// Configures fade ramp duration (clamped to `5..=1000` ms) with zero allocations.
+    pub fn set_duration_ms(&mut self, sample_rate_hz: u32, duration_ms: u32) {
+        let dur = duration_ms.clamp(MICRO_FADE_MS, 1_000);
+        let frames =
+            ((u64::from(sample_rate_hz.max(8_000)) * u64::from(dur)) / 1_000).max(1) as f32;
         self.step_per_frame = 1.0 / frames;
     }
 
@@ -86,5 +92,16 @@ mod tests {
         fade.apply_stereo(&mut out_buf);
         assert!(fade.is_silent());
         assert_eq!(out_buf[out_buf.len() - 1], 0.0);
+
+        // Configurable longer fade duration (100ms @ 48kHz = 4800 frames)
+        let mut long_fade = MicroFade::new(48_000, 0.0);
+        long_fade.set_duration_ms(48_000, 100);
+        long_fade.fade_in();
+        let mut half = vec![1.0f32; 2400 * 2];
+        long_fade.apply_stereo(&mut half);
+        assert!(
+            (half.last().copied().unwrap_or(0.0) - 0.5).abs() < 0.02,
+            "100ms fade at 50ms midpoint should be ~0.5"
+        );
     }
 }

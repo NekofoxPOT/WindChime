@@ -430,13 +430,47 @@ pub struct WorkspaceDiagnosticsDto {
     pub dsd_sample_badge: QualityBadgeDto,
 }
 
-/// Runtime audio output diagnostics (D8 actual output sample rate reporting).
+/// Buffer prefill preset exposed in Audio Advanced Settings (W37).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AudioBufferPresetDto {
+    LowLatency,
+    Balanced,
+    Stable,
+}
+
+/// SRC target sample-rate mode exposed in Audio Advanced Settings (W37).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AudioSrcModeDto {
+    FollowSource,
+    Fixed48k,
+    Fixed96k,
+    Fixed192k,
+    SystemDefault,
+}
+
+/// Persisted advanced audio DSP & playback transition options (W37).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AudioAdvancedOptionsDto {
+    pub gapless_enabled: bool,
+    pub fade_enabled: bool,
+    pub fade_duration_ms: u32,
+    pub buffer_preset: AudioBufferPresetDto,
+    pub src_mode: AudioSrcModeDto,
+}
+
+/// Runtime audio output diagnostics (D8 / D18 honest pipeline reporting).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AudioDiagnosticsDto {
     pub active_backend: AudioBackendKindDto,
     pub preferred_backend: AudioBackendPreferenceDto,
     pub source_sample_rate_hz: Option<u32>,
     pub actual_output_sample_rate_hz: Option<u32>,
+    pub resampling_active: bool,
+    pub gapless_enabled: bool,
+    pub fade_enabled: bool,
+    pub fade_duration_ms: u32,
+    pub buffer_preset: AudioBufferPresetDto,
+    pub src_mode: AudioSrcModeDto,
     pub xrun_count: u64,
 }
 

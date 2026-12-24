@@ -357,6 +357,8 @@ void main() {
         );
         final gesture = await tester.startGesture(center);
         await tester.pump();
+        await gesture.moveBy(const Offset(30, 0));
+        await tester.pump();
         expect(scrubbing, isTrue);
 
         // Simulate incoming call / system overlay cancelling touch mid-drag

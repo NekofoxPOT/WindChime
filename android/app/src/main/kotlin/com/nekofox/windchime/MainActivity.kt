@@ -72,6 +72,7 @@ class MainActivity : FlutterActivity() {
     private var volumeObserver: ContentObserver? = null
     private var volumeBroadcastReceiver: BroadcastReceiver? = null
     private var volumeDeviceCallback: AudioDeviceCallback? = null
+    private var routeDeviceCallback: AudioDeviceCallback? = null
     private var lastAppVolumeSetMs: Long = 0L
     private var lastEmittedVolumeKey: Triple<Int, Int, Int>? = null
     private val observedStepUnitsBySpan = HashMap<Int, Int>()
@@ -136,6 +137,24 @@ class MainActivity : FlutterActivity() {
             args["command"] = command
             platformChannel?.invokeMethod("onMediaCommand", args)
         }
+
+        if (routeDeviceCallback == null) {
+            val cb = object : AudioDeviceCallback() {
+                override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>?) {
+                    mainHandler.postDelayed({
+                        platformChannel?.invokeMethod("onAudioOutputRouteChanged", readAudioOutputRouteMap())
+                    }, 120L)
+                }
+
+                override fun onAudioDevicesRemoved(removedDevices: Array<out AudioDeviceInfo>?) {
+                    mainHandler.postDelayed({
+                        platformChannel?.invokeMethod("onAudioOutputRouteChanged", readAudioOutputRouteMap())
+                    }, 120L)
+                }
+            }
+            audioManager.registerAudioDeviceCallback(cb, mainHandler)
+            routeDeviceCallback = cb
+        }
     }
 
     override fun onResume() {
@@ -147,6 +166,14 @@ class MainActivity : FlutterActivity() {
 
     override fun onDestroy() {
         setVolumeObservation(false)
+        routeDeviceCallback?.let { cb ->
+            try {
+                audioManager.unregisterAudioDeviceCallback(cb)
+            } catch (_: Throwable) {
+                // Safe ignore
+            }
+        }
+        routeDeviceCallback = null
         WindChimePlaybackService.commandListener = null
         platformChannel?.setMethodCallHandler(null)
         platformChannel = null
@@ -213,6 +240,9 @@ class MainActivity : FlutterActivity() {
                         "hasAmplitudeControl" to hasVibratorAmplitudeControl(),
                     ),
                 )
+            }
+            "getAudioOutputRouteInfo" -> {
+                result.success(readAudioOutputRouteMap())
             }
             "triggerHaptic" -> {
                 val durationMs = (call.argument<Number>("durationMs")?.toLong() ?: 16L).coerceIn(5L, 80L)
@@ -459,6 +489,95 @@ class MainActivity : FlutterActivity() {
             }
         } catch (_: Throwable) {
             // Best-effort haptic; never crash UI on restricted OEM power states
+        }
+    }
+
+    private fun readAudioOutputRouteMap(): Map<String, Any> {
+        return try {
+            val outputs = audioManager.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
+            val usbTypes = mutableSetOf(
+                AudioDeviceInfo.TYPE_USB_DEVICE,
+                AudioDeviceInfo.TYPE_USB_ACCESSORY,
+            )
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                usbTypes.add(AudioDeviceInfo.TYPE_USB_HEADSET)
+            }
+            val btTypes = mutableSetOf(AudioDeviceInfo.TYPE_BLUETOOTH_A2DP)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                btTypes.add(AudioDeviceInfo.TYPE_BLE_HEADSET)
+                btTypes.add(AudioDeviceInfo.TYPE_BLE_SPEAKER)
+            }
+            val wiredTypes = setOf(
+                AudioDeviceInfo.TYPE_WIRED_HEADSET,
+                AudioDeviceInfo.TYPE_WIRED_HEADPHONES,
+                AudioDeviceInfo.TYPE_LINE_ANALOG,
+                AudioDeviceInfo.TYPE_LINE_DIGITAL,
+            )
+
+            val selected = outputs.firstOrNull { it.type in usbTypes }
+                ?: outputs.firstOrNull { it.type in btTypes }
+                ?: outputs.firstOrNull { it.type in wiredTypes }
+                ?: outputs.firstOrNull { it.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER }
+                ?: outputs.firstOrNull()
+
+            val routeKind = when {
+                selected == null -> "speaker"
+                selected.type in usbTypes -> "usb_system"
+                selected.type in btTypes -> "bluetooth"
+                selected.type in wiredTypes -> "wired"
+                else -> "speaker"
+            }
+
+            val rawName = selected?.productName?.toString()?.trim().orEmpty()
+            val deviceName = if (rawName.isNotEmpty()) {
+                rawName
+            } else {
+                when (routeKind) {
+                    "usb_system" -> "USB Audio"
+                    "bluetooth" -> "Bluetooth"
+                    "wired" -> "Wired Headset"
+                    else -> "Speaker"
+                }
+            }
+
+            val btCodec = if (routeKind == "bluetooth") detectBluetoothCodecBestEffort() else ""
+            val rates = selected?.sampleRates?.toList()?.filter { it > 0 } ?: emptyList()
+
+            mapOf(
+                "deviceName" to deviceName,
+                "routeKind" to routeKind,
+                "bluetoothCodec" to btCodec,
+                "supportedRates" to rates,
+            )
+        } catch (_: Throwable) {
+            mapOf(
+                "deviceName" to "Speaker",
+                "routeKind" to "speaker",
+                "bluetoothCodec" to "",
+                "supportedRates" to emptyList<Int>(),
+            )
+        }
+    }
+
+    private fun detectBluetoothCodecBestEffort(): String {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return ""
+        return try {
+            val adapter = android.bluetooth.BluetoothAdapter.getDefaultAdapter() ?: return ""
+            val method = adapter.javaClass.getMethod("getCodecStatus")
+            val status = method.invoke(adapter) ?: return ""
+            val cfg = status.javaClass.getMethod("getCodecConfig").invoke(status) ?: return ""
+            val codecType = cfg.javaClass.getMethod("getCodecType").invoke(cfg) as? Int ?: return ""
+            when (codecType) {
+                0 -> "SBC"
+                1 -> "AAC"
+                2 -> "aptX"
+                3 -> "aptX HD"
+                4 -> "LDAC"
+                5, 6, 7 -> "LHDC"
+                else -> ""
+            }
+        } catch (_: Throwable) {
+            ""
         }
     }
 

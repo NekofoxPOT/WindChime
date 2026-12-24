@@ -9,7 +9,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use rusqlite::Connection;
 use windchime_bridge::audio::{
-    self, AudioBackendKind, AudioEngine, AudioEngineEvent, GenerationCounter,
+    self, AudioBackendKind, AudioBufferPreset, AudioEngine, AudioEngineEvent, AudioSrcMode,
+    GenerationCounter,
 };
 use windchime_bridge::core::{
     FailureCircuitBreaker, NavigationOutcome, PlayMode, QueueNavigator, ToastCode,
@@ -22,8 +23,9 @@ use windchime_bridge::metadata::{AudioFormat, QualityBadge};
 
 use crate::api::commands::library::map_filter;
 use crate::api::dto::{
-    ApiError, ApiErrorCode, AudioBackendKindDto, AudioBackendPreferenceDto, AudioDiagnosticsDto,
-    AudioFormatDto, CoverPaletteDto, EngineInitReportDto, LibraryEvent, LibraryRootDto,
+    ApiError, ApiErrorCode, AudioAdvancedOptionsDto, AudioBackendKindDto,
+    AudioBackendPreferenceDto, AudioBufferPresetDto, AudioDiagnosticsDto, AudioFormatDto,
+    AudioSrcModeDto, CoverPaletteDto, EngineInitReportDto, LibraryEvent, LibraryRootDto,
     LibraryRootKindDto, LibraryScopeDto, MiniTrackPreviewDto, NowPlayingEvent, PlayModeDto,
     PlaybackStateEvent, PlaybackStatusDto, PositionEvent, QualityBadgeDto, QueueEvent,
     QueueItemDto, QueuePageDto, SleepTimerEvent, ToastCodeDto, ToastEvent, TrackDetailDto,
@@ -83,6 +85,7 @@ pub(crate) struct EngineRuntime {
     queue_dirty: AtomicBool,
     state_dirty: AtomicBool,
     backend_pref: Mutex<AudioBackendPreferenceDto>,
+    audio_options: Mutex<AudioAdvancedOptionsDto>,
     playback_sink: Mutex<Option<StreamSink<PlaybackStateEvent>>>,
     now_playing_sink: Mutex<Option<StreamSink<NowPlayingEvent>>>,
     position_sink: Mutex<Option<StreamSink<PositionEvent>>>,
@@ -140,6 +143,7 @@ impl EngineRuntime {
             queue_dirty: AtomicBool::new(false),
             state_dirty: AtomicBool::new(false),
             backend_pref: Mutex::new(AudioBackendPreferenceDto::AAudio),
+            audio_options: Mutex::new(default_audio_options()),
             playback_sink: Mutex::new(None),
             now_playing_sink: Mutex::new(None),
             position_sink: Mutex::new(None),
@@ -167,9 +171,18 @@ impl EngineRuntime {
                 .lock()
                 .map(|g| map_pref_to_backend_kind(*g))
                 .unwrap_or(AudioBackendKind::AAudio);
-            AudioEngine::spawn_platform_with_backend(preferred, |event| {
+            let engine = AudioEngine::spawn_platform_with_backend(preferred, |event| {
                 runtime().handle_audio_engine_event(event);
-            })
+            });
+            if let Ok(opts) = self.audio_options.lock() {
+                engine.set_audio_options(
+                    opts.fade_enabled,
+                    opts.fade_duration_ms,
+                    map_buffer_preset_to_domain(opts.buffer_preset),
+                    map_src_mode_to_domain(opts.src_mode),
+                );
+            }
+            engine
         });
 
         self.ensure_ticker_started();
@@ -344,6 +357,49 @@ impl EngineRuntime {
             .is_some_and(|v| v == "true" || v == "1");
         self.shuffle_lock
             .store(saved_shuffle_lock, Ordering::Release);
+
+        let gapless_enabled = library::get_kv(&conn, "audio.gapless_enabled")
+            .map_err(|e| ApiError::storage(e.to_string()))?
+            .as_deref()
+            .map(|v| v != "false" && v != "0")
+            .unwrap_or(true);
+        let fade_enabled = library::get_kv(&conn, "audio.fade_enabled")
+            .map_err(|e| ApiError::storage(e.to_string()))?
+            .as_deref()
+            .is_some_and(|v| v == "true" || v == "1");
+        let fade_duration_ms = library::get_kv(&conn, "audio.fade_duration_ms")
+            .map_err(|e| ApiError::storage(e.to_string()))?
+            .and_then(|v| v.parse::<u32>().ok())
+            .unwrap_or(250)
+            .clamp(5, 1_000);
+        let buffer_preset = library::get_kv(&conn, "audio.buffer_preset")
+            .map_err(|e| ApiError::storage(e.to_string()))?
+            .as_deref()
+            .map(parse_buffer_preset)
+            .unwrap_or(AudioBufferPresetDto::Balanced);
+        let src_mode = library::get_kv(&conn, "audio.src_mode")
+            .map_err(|e| ApiError::storage(e.to_string()))?
+            .as_deref()
+            .map(parse_src_mode)
+            .unwrap_or(AudioSrcModeDto::FollowSource);
+        let loaded_opts = AudioAdvancedOptionsDto {
+            gapless_enabled,
+            fade_enabled,
+            fade_duration_ms,
+            buffer_preset,
+            src_mode,
+        };
+        if let Ok(mut opts) = self.audio_options.lock() {
+            *opts = loaded_opts;
+        }
+        if let Some(engine) = self.audio_engine.get() {
+            engine.set_audio_options(
+                loaded_opts.fade_enabled,
+                loaded_opts.fade_duration_ms,
+                map_buffer_preset_to_domain(loaded_opts.buffer_preset),
+                map_src_mode_to_domain(loaded_opts.src_mode),
+            );
+        }
 
         let mut guard = self
             .db
@@ -564,8 +620,18 @@ impl EngineRuntime {
         if let Ok(mut pref) = self.backend_pref.lock() {
             *pref = AudioBackendPreferenceDto::AAudio;
         }
+        let defaults = default_audio_options();
+        if let Ok(mut opts) = self.audio_options.lock() {
+            *opts = defaults;
+        }
         if let Some(engine) = self.audio_engine.get() {
             engine.switch_backend(AudioBackendKind::AAudio);
+            engine.set_audio_options(
+                defaults.fade_enabled,
+                defaults.fade_duration_ms,
+                map_buffer_preset_to_domain(defaults.buffer_preset),
+                map_src_mode_to_domain(defaults.src_mode),
+            );
         }
         let pb_ev = PlaybackStateEvent {
             status: PlaybackStatusDto::Stopped,
@@ -1699,6 +1765,15 @@ impl EngineRuntime {
         let Some(engine) = self.audio_engine.get() else {
             return;
         };
+        let gapless_enabled = self
+            .audio_options
+            .lock()
+            .map(|o| o.gapless_enabled)
+            .unwrap_or(true);
+        if !gapless_enabled {
+            engine.preload_next(None, 0);
+            return;
+        }
         let suppress_gapless = self.sleep_waiting_track_end.load(Ordering::Acquire)
             || self
                 .sleep_timer
@@ -1972,11 +2047,93 @@ impl EngineRuntime {
         Ok(())
     }
 
+    pub(crate) fn get_audio_dsp_options(&self) -> Result<AudioAdvancedOptionsDto, ApiError> {
+        self.audio_options
+            .lock()
+            .map(|g| *g)
+            .map_err(|_| ApiError::internal("audio_options mutex poisoned"))
+    }
+
+    pub(crate) fn set_audio_dsp_options(
+        &'static self,
+        mut options: AudioAdvancedOptionsDto,
+    ) -> Result<(), ApiError> {
+        options.fade_duration_ms = options.fade_duration_ms.clamp(5, 1_000);
+        *self
+            .audio_options
+            .lock()
+            .map_err(|_| ApiError::internal("audio_options mutex poisoned"))? = options;
+
+        let ts = now_unix_ms();
+        let _ = self.with_db(|conn| {
+            library::set_kv(
+                conn,
+                "audio.gapless_enabled",
+                if options.gapless_enabled {
+                    "true"
+                } else {
+                    "false"
+                },
+                ts,
+            )
+            .map_err(|e| ApiError::storage(e.to_string()))?;
+            library::set_kv(
+                conn,
+                "audio.fade_enabled",
+                if options.fade_enabled {
+                    "true"
+                } else {
+                    "false"
+                },
+                ts,
+            )
+            .map_err(|e| ApiError::storage(e.to_string()))?;
+            library::set_kv(
+                conn,
+                "audio.fade_duration_ms",
+                &options.fade_duration_ms.to_string(),
+                ts,
+            )
+            .map_err(|e| ApiError::storage(e.to_string()))?;
+            library::set_kv(
+                conn,
+                "audio.buffer_preset",
+                buffer_preset_to_str(options.buffer_preset),
+                ts,
+            )
+            .map_err(|e| ApiError::storage(e.to_string()))?;
+            library::set_kv(
+                conn,
+                "audio.src_mode",
+                src_mode_to_str(options.src_mode),
+                ts,
+            )
+            .map_err(|e| ApiError::storage(e.to_string()))?;
+            Ok(())
+        });
+
+        if let Some(engine) = self.audio_engine.get() {
+            engine.set_audio_options(
+                options.fade_enabled,
+                options.fade_duration_ms,
+                map_buffer_preset_to_domain(options.buffer_preset),
+                map_src_mode_to_domain(options.src_mode),
+            );
+        }
+        self.schedule_gapless_preload();
+        self.emit_library_updated(vec![LibraryScopeDto::Settings]);
+        Ok(())
+    }
+
     pub(crate) fn audio_diagnostics(&self) -> Result<AudioDiagnosticsDto, ApiError> {
         let preferred_backend = *self
             .backend_pref
             .lock()
             .map_err(|_| ApiError::internal("backend_pref mutex poisoned"))?;
+        let opts = *self
+            .audio_options
+            .lock()
+            .map_err(|_| ApiError::internal("audio_options mutex poisoned"))?;
 
         if let Some(engine) = self.audio_engine.get() {
             let snap = engine.snapshot();
@@ -1987,6 +2144,12 @@ impl EngineRuntime {
                     .then_some(snap.source_sample_rate_hz),
                 actual_output_sample_rate_hz: (snap.output_sample_rate_hz > 0)
                     .then_some(snap.output_sample_rate_hz),
+                resampling_active: snap.resampling_active,
+                gapless_enabled: opts.gapless_enabled,
+                fade_enabled: opts.fade_enabled,
+                fade_duration_ms: opts.fade_duration_ms,
+                buffer_preset: opts.buffer_preset,
+                src_mode: opts.src_mode,
                 xrun_count: snap.xrun_count,
             });
         }
@@ -2011,8 +2174,78 @@ impl EngineRuntime {
             preferred_backend,
             source_sample_rate_hz: None,
             actual_output_sample_rate_hz: None,
+            resampling_active: false,
+            gapless_enabled: opts.gapless_enabled,
+            fade_enabled: opts.fade_enabled,
+            fade_duration_ms: opts.fade_duration_ms,
+            buffer_preset: opts.buffer_preset,
+            src_mode: opts.src_mode,
             xrun_count: 0,
         })
+    }
+}
+
+fn default_audio_options() -> AudioAdvancedOptionsDto {
+    AudioAdvancedOptionsDto {
+        gapless_enabled: true,
+        fade_enabled: false,
+        fade_duration_ms: 250,
+        buffer_preset: AudioBufferPresetDto::Balanced,
+        src_mode: AudioSrcModeDto::FollowSource,
+    }
+}
+
+fn buffer_preset_to_str(preset: AudioBufferPresetDto) -> &'static str {
+    match preset {
+        AudioBufferPresetDto::LowLatency => "low_latency",
+        AudioBufferPresetDto::Balanced => "balanced",
+        AudioBufferPresetDto::Stable => "stable",
+    }
+}
+
+fn parse_buffer_preset(raw: &str) -> AudioBufferPresetDto {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "low_latency" => AudioBufferPresetDto::LowLatency,
+        "stable" => AudioBufferPresetDto::Stable,
+        _ => AudioBufferPresetDto::Balanced,
+    }
+}
+
+fn map_buffer_preset_to_domain(preset: AudioBufferPresetDto) -> AudioBufferPreset {
+    match preset {
+        AudioBufferPresetDto::LowLatency => AudioBufferPreset::LowLatency,
+        AudioBufferPresetDto::Balanced => AudioBufferPreset::Balanced,
+        AudioBufferPresetDto::Stable => AudioBufferPreset::Stable,
+    }
+}
+
+fn src_mode_to_str(mode: AudioSrcModeDto) -> &'static str {
+    match mode {
+        AudioSrcModeDto::FollowSource => "follow_source",
+        AudioSrcModeDto::Fixed48k => "fixed_48k",
+        AudioSrcModeDto::Fixed96k => "fixed_96k",
+        AudioSrcModeDto::Fixed192k => "fixed_192k",
+        AudioSrcModeDto::SystemDefault => "system_default",
+    }
+}
+
+fn parse_src_mode(raw: &str) -> AudioSrcModeDto {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "fixed_48k" => AudioSrcModeDto::Fixed48k,
+        "fixed_96k" => AudioSrcModeDto::Fixed96k,
+        "fixed_192k" => AudioSrcModeDto::Fixed192k,
+        "system_default" => AudioSrcModeDto::SystemDefault,
+        _ => AudioSrcModeDto::FollowSource,
+    }
+}
+
+fn map_src_mode_to_domain(mode: AudioSrcModeDto) -> AudioSrcMode {
+    match mode {
+        AudioSrcModeDto::FollowSource => AudioSrcMode::FollowSource,
+        AudioSrcModeDto::Fixed48k => AudioSrcMode::Fixed48k,
+        AudioSrcModeDto::Fixed96k => AudioSrcMode::Fixed96k,
+        AudioSrcModeDto::Fixed192k => AudioSrcMode::Fixed192k,
+        AudioSrcModeDto::SystemDefault => AudioSrcMode::SystemDefault,
     }
 }
 
@@ -2817,6 +3050,31 @@ mod tests {
 
         lib_cmd::delete_playlist(pl.id).expect("delete playlist");
         lib_cmd::delete_playlist(imported.playlist_id).expect("delete imported playlist");
+
+        // W37: Verify advanced audio DSP options persist across cold restart & appear in diagnostics
+        let custom_opts = AudioAdvancedOptionsDto {
+            gapless_enabled: false,
+            fade_enabled: true,
+            fade_duration_ms: 350,
+            buffer_preset: AudioBufferPresetDto::Stable,
+            src_mode: AudioSrcModeDto::Fixed96k,
+        };
+        settings::set_audio_dsp_options(custom_opts).expect("set audio dsp options");
+        app::init_engine(
+            db_path.to_string_lossy().into_owned(),
+            cache_dir.to_string_lossy().into_owned(),
+        )
+        .expect("re-init engine restores audio dsp options");
+        assert_eq!(
+            settings::get_audio_dsp_options().expect("get audio dsp options"),
+            custom_opts
+        );
+        let d_after = app::get_audio_diagnostics().expect("diagnostics after dsp options");
+        assert!(!d_after.gapless_enabled);
+        assert!(d_after.fade_enabled);
+        assert_eq!(d_after.fade_duration_ms, 350);
+        assert_eq!(d_after.buffer_preset, AudioBufferPresetDto::Stable);
+        assert_eq!(d_after.src_mode, AudioSrcModeDto::Fixed96k);
 
         // Verify reset_app_data wipes roots, settings, tracks, queue & cover cache cleanly
         playback::set_shuffle_lock(true).expect("enable shuffle_lock before reset");

@@ -37,6 +37,7 @@ enum SettingsSubPage {
 enum ActiveModalKind {
   none,
   sleepTimer,
+  audioPipeline,
   colorPicker,
   trackDetail,
   confirmDialog,
@@ -128,6 +129,7 @@ class ShellNavigationState {
   TaskbarMode get taskbarMode {
     if (fullscreenScrubActive) return TaskbarMode.doubleLayer;
     if (activeModal == ActiveModalKind.sleepTimer ||
+        activeModal == ActiveModalKind.audioPipeline ||
         activeModal == ActiveModalKind.colorPicker ||
         activeModal == ActiveModalKind.confirmDialog ||
         activeModal == ActiveModalKind.avatarCrop ||
@@ -424,6 +426,7 @@ class ShellNavigationNotifier extends Notifier<ShellNavigationState> {
         state.activeModal == ActiveModalKind.avatarCrop ||
         state.activeModal == ActiveModalKind.colorPicker ||
         state.activeModal == ActiveModalKind.sleepTimer ||
+        state.activeModal == ActiveModalKind.audioPipeline ||
         state.activeModal == ActiveModalKind.trackDetail ||
         state.activeModal == ActiveModalKind.libraryMenu ||
         state.activeModal == ActiveModalKind.onboarding) {

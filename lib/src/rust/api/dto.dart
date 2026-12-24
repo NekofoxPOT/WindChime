@@ -9,7 +9,7 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 import 'package:freezed_annotation/freezed_annotation.dart' hide protected;
 part 'dto.freezed.dart';
 
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 // These functions have error during generation (see debug logs or enable `stop_on_error: true` for more details): `internal`, `invalid_argument`, `new`, `not_found`, `storage`
 
 /// Strongly-typed FFI error payload (replaces raw error strings).
@@ -47,18 +47,63 @@ enum ApiErrorCode {
   internal,
 }
 
+/// Persisted advanced audio DSP & playback transition options (W37).
+class AudioAdvancedOptionsDto {
+  final bool gaplessEnabled;
+  final bool fadeEnabled;
+  final int fadeDurationMs;
+  final AudioBufferPresetDto bufferPreset;
+  final AudioSrcModeDto srcMode;
+
+  const AudioAdvancedOptionsDto({
+    required this.gaplessEnabled,
+    required this.fadeEnabled,
+    required this.fadeDurationMs,
+    required this.bufferPreset,
+    required this.srcMode,
+  });
+
+  @override
+  int get hashCode =>
+      gaplessEnabled.hashCode ^
+      fadeEnabled.hashCode ^
+      fadeDurationMs.hashCode ^
+      bufferPreset.hashCode ^
+      srcMode.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is AudioAdvancedOptionsDto &&
+          runtimeType == other.runtimeType &&
+          gaplessEnabled == other.gaplessEnabled &&
+          fadeEnabled == other.fadeEnabled &&
+          fadeDurationMs == other.fadeDurationMs &&
+          bufferPreset == other.bufferPreset &&
+          srcMode == other.srcMode;
+}
+
 /// Audio output backend kind reported for diagnostics / advanced fallback (D3 / D11).
 enum AudioBackendKindDto { aAudio, openSlEs, audioTrack, cpalDesktop, null_ }
 
 /// User preference for advanced audio output fallback (D3 / D11).
 enum AudioBackendPreferenceDto { auto, aAudio, openSlEs, audioTrack }
 
-/// Runtime audio output diagnostics (D8 actual output sample rate reporting).
+/// Buffer prefill preset exposed in Audio Advanced Settings (W37).
+enum AudioBufferPresetDto { lowLatency, balanced, stable }
+
+/// Runtime audio output diagnostics (D8 / D18 honest pipeline reporting).
 class AudioDiagnosticsDto {
   final AudioBackendKindDto activeBackend;
   final AudioBackendPreferenceDto preferredBackend;
   final int? sourceSampleRateHz;
   final int? actualOutputSampleRateHz;
+  final bool resamplingActive;
+  final bool gaplessEnabled;
+  final bool fadeEnabled;
+  final int fadeDurationMs;
+  final AudioBufferPresetDto bufferPreset;
+  final AudioSrcModeDto srcMode;
   final BigInt xrunCount;
 
   const AudioDiagnosticsDto({
@@ -66,6 +111,12 @@ class AudioDiagnosticsDto {
     required this.preferredBackend,
     this.sourceSampleRateHz,
     this.actualOutputSampleRateHz,
+    required this.resamplingActive,
+    required this.gaplessEnabled,
+    required this.fadeEnabled,
+    required this.fadeDurationMs,
+    required this.bufferPreset,
+    required this.srcMode,
     required this.xrunCount,
   });
 
@@ -75,6 +126,12 @@ class AudioDiagnosticsDto {
       preferredBackend.hashCode ^
       sourceSampleRateHz.hashCode ^
       actualOutputSampleRateHz.hashCode ^
+      resamplingActive.hashCode ^
+      gaplessEnabled.hashCode ^
+      fadeEnabled.hashCode ^
+      fadeDurationMs.hashCode ^
+      bufferPreset.hashCode ^
+      srcMode.hashCode ^
       xrunCount.hashCode;
 
   @override
@@ -86,6 +143,12 @@ class AudioDiagnosticsDto {
           preferredBackend == other.preferredBackend &&
           sourceSampleRateHz == other.sourceSampleRateHz &&
           actualOutputSampleRateHz == other.actualOutputSampleRateHz &&
+          resamplingActive == other.resamplingActive &&
+          gaplessEnabled == other.gaplessEnabled &&
+          fadeEnabled == other.fadeEnabled &&
+          fadeDurationMs == other.fadeDurationMs &&
+          bufferPreset == other.bufferPreset &&
+          srcMode == other.srcMode &&
           xrunCount == other.xrunCount;
 }
 
@@ -101,6 +164,15 @@ enum AudioFormatDto {
   dsf,
   dff,
   unknown,
+}
+
+/// SRC target sample-rate mode exposed in Audio Advanced Settings (W37).
+enum AudioSrcModeDto {
+  followSource,
+  fixed48K,
+  fixed96K,
+  fixed192K,
+  systemDefault,
 }
 
 /// Extracted ambient visual palette for an album cover (zero Base64 across FFI).

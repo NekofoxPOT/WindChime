@@ -15,6 +15,7 @@ import 'package:windchime/ui/fluid_ui/widgets/frosted_backdrop_host.dart';
 import 'package:windchime/ui/fluid_ui/widgets/windchime_toast.dart';
 import 'package:windchime/ui/fluid_ui/features/library/library_page.dart';
 import 'package:windchime/ui/fluid_ui/features/onboarding/onboarding_overlay.dart';
+import 'package:windchime/ui/fluid_ui/features/player/audio_pipeline_overlay.dart';
 import 'package:windchime/ui/fluid_ui/features/player/player_page.dart';
 import 'package:windchime/ui/fluid_ui/features/player/sleep_timer_modal.dart';
 import 'package:windchime/ui/fluid_ui/features/queue/queue_page.dart';
@@ -300,6 +301,7 @@ class _AnimatedModalHostState extends State<_AnimatedModalHost>
 
   bool _isRootModal(ActiveModalKind kind) {
     return kind == ActiveModalKind.sleepTimer ||
+        kind == ActiveModalKind.audioPipeline ||
         kind == ActiveModalKind.colorPicker ||
         kind == ActiveModalKind.confirmDialog ||
         kind == ActiveModalKind.avatarCrop ||
@@ -348,6 +350,7 @@ class _AnimatedModalHostState extends State<_AnimatedModalHost>
 
     final Widget? modalChild = switch (_renderedModal) {
       ActiveModalKind.sleepTimer => const WindChimeSleepTimerModal(),
+      ActiveModalKind.audioPipeline => const WindChimeAudioPipelineModal(),
       ActiveModalKind.colorPicker => const WindChimeColorPickerModal(),
       ActiveModalKind.confirmDialog when _cachedConfirmPayload != null =>
         WindChimeConfirmDialogModal(payload: _cachedConfirmPayload!),

@@ -69,6 +69,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ApiErrorCode dco_decode_api_error_code(dynamic raw);
 
   @protected
+  AudioAdvancedOptionsDto dco_decode_audio_advanced_options_dto(dynamic raw);
+
+  @protected
   AudioBackendKindDto dco_decode_audio_backend_kind_dto(dynamic raw);
 
   @protected
@@ -77,13 +80,24 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  AudioBufferPresetDto dco_decode_audio_buffer_preset_dto(dynamic raw);
+
+  @protected
   AudioDiagnosticsDto dco_decode_audio_diagnostics_dto(dynamic raw);
 
   @protected
   AudioFormatDto dco_decode_audio_format_dto(dynamic raw);
 
   @protected
+  AudioSrcModeDto dco_decode_audio_src_mode_dto(dynamic raw);
+
+  @protected
   bool dco_decode_bool(dynamic raw);
+
+  @protected
+  AudioAdvancedOptionsDto dco_decode_box_autoadd_audio_advanced_options_dto(
+    dynamic raw,
+  );
 
   @protected
   CoverPaletteDto dco_decode_box_autoadd_cover_palette_dto(dynamic raw);
@@ -382,12 +396,22 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ApiErrorCode sse_decode_api_error_code(SseDeserializer deserializer);
 
   @protected
+  AudioAdvancedOptionsDto sse_decode_audio_advanced_options_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   AudioBackendKindDto sse_decode_audio_backend_kind_dto(
     SseDeserializer deserializer,
   );
 
   @protected
   AudioBackendPreferenceDto sse_decode_audio_backend_preference_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  AudioBufferPresetDto sse_decode_audio_buffer_preset_dto(
     SseDeserializer deserializer,
   );
 
@@ -400,7 +424,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   AudioFormatDto sse_decode_audio_format_dto(SseDeserializer deserializer);
 
   @protected
+  AudioSrcModeDto sse_decode_audio_src_mode_dto(SseDeserializer deserializer);
+
+  @protected
   bool sse_decode_bool(SseDeserializer deserializer);
+
+  @protected
+  AudioAdvancedOptionsDto sse_decode_box_autoadd_audio_advanced_options_dto(
+    SseDeserializer deserializer,
+  );
 
   @protected
   CoverPaletteDto sse_decode_box_autoadd_cover_palette_dto(
@@ -772,6 +804,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_api_error_code(ApiErrorCode self, SseSerializer serializer);
 
   @protected
+  void sse_encode_audio_advanced_options_dto(
+    AudioAdvancedOptionsDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_audio_backend_kind_dto(
     AudioBackendKindDto self,
     SseSerializer serializer,
@@ -780,6 +818,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_audio_backend_preference_dto(
     AudioBackendPreferenceDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_audio_buffer_preset_dto(
+    AudioBufferPresetDto self,
     SseSerializer serializer,
   );
 
@@ -796,7 +840,19 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_audio_src_mode_dto(
+    AudioSrcModeDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_bool(bool self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_box_autoadd_audio_advanced_options_dto(
+    AudioAdvancedOptionsDto self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_box_autoadd_cover_palette_dto(

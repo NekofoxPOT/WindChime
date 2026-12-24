@@ -1,21 +1,49 @@
 import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
+import 'package:windchime/core/l10n/windchime_l10n.dart';
+import 'package:windchime/core/platform/platform_bridge.dart';
+import 'package:windchime/core/state/windchime_state.dart';
+import 'package:windchime/src/rust/api/dto.dart';
 import 'package:windchime/ui/fluid_ui/theme/windchime_glass_theme.dart';
 import 'package:windchime/ui/fluid_ui/theme/windchime_motion.dart';
 import 'package:windchime/ui/fluid_ui/widgets/glass_container.dart';
 
-/// 1:1 original `glass_ui` Symmetric Double-Capsule Liquid Progress Bar
-/// (`player_controller.css:59-118`, `taskbar/js/event_listener.js:274-287`, `update.js:67-107`):
+/// Formats the compact center audio brief displayed on the Player progress bar (W37 #9):
+/// e.g. `44.1kHz s32bit >>> Speaker` (device name strictly truncated to 10 characters + `…`).
+String formatProgressAudioBrief({
+  required TrackDetailDto? track,
+  required AudioDiagnosticsDto? diagnostics,
+  required AudioOutputRouteInfo? route,
+  required WindChimeL10n l10n,
+}) {
+  final srHz = diagnostics?.actualOutputSampleRateHz ??
+      diagnostics?.sourceSampleRateHz ??
+      track?.sampleRateHz ??
+      0;
+  final srText = srHz > 0
+      ? '${(srHz / 1000.0).toStringAsFixed(srHz % 1000 == 0 ? 0 : 1)}kHz'
+      : '--kHz';
+  final bits = track != null && track.bitDepth > 0 ? track.bitDepth : 32;
+  final rawDevice = route != null && route.deviceName.trim().isNotEmpty
+      ? route.deviceName.trim()
+      : l10n.routeSpeaker;
+  final runes = rawDevice.runes.toList(growable: false);
+  final deviceText =
+      runes.length > 10 ? '${String.fromCharCodes(runes.take(10))}…' : rawDevice;
+  return '$srText s${bits}bit >>> $deviceText';
+}
+
+/// 1:1 original `glass_ui` Symmetric Double-Capsule Liquid Progress Bar with W37 upgrades:
 ///
 /// - 100% opaque `active_color` liquid fill with symmetric double-capsule geometry
 ///   (`width: 2*ratio*W, left: -ratio*W`) so even 0.1% progress stays full and rounded.
-/// - Exact 3-state fill transition:
-///   1. Tap jump (within first 100ms of pointer-down) & reset-to-0 (`positionMs == 0`):
-///      smooth **`100ms ease`** glide!
-///   2. Continuous drag scrub (> 100ms): **0ms** instantaneous finger tracking!
-///   3. Normal 5Hz playback ticks: **0ms** direct update.
-/// - Pressing scales the whole bar to `1.05` over **`300ms jelly`**.
+/// - Supports 3 drag modes (`absolute` / `relative` / `hybrid` default):
+///   - `absolute`: jumps immediately to finger position on touch down & drag.
+///   - `relative`: scrubs relative to initial position without jumping on touch down.
+///   - `hybrid` (default): stationary quick tap jumps absolutely; horizontal drag scrubs relatively.
+/// - Supports `350ms` stationary (`< 8px` move) long-press callback for PowerAmp-style
+///   audio pipeline inspection without accidentally triggering a seek!
 class WindChimeCapsuleProgressBar extends StatefulWidget {
   const WindChimeCapsuleProgressBar({
     super.key,
@@ -25,6 +53,9 @@ class WindChimeCapsuleProgressBar extends StatefulWidget {
     this.onScrubStart,
     this.onScrubUpdate,
     this.onScrubCancel,
+    this.onLongPress,
+    this.dragMode = ProgressDragMode.hybrid,
+    this.centerLabel,
     this.height = 25.0,
     this.showTimeLabels = true,
     this.interactive = true,
@@ -36,6 +67,9 @@ class WindChimeCapsuleProgressBar extends StatefulWidget {
   final VoidCallback? onScrubStart;
   final ValueChanged<int>? onScrubUpdate;
   final VoidCallback? onScrubCancel;
+  final VoidCallback? onLongPress;
+  final ProgressDragMode dragMode;
+  final String? centerLabel;
   final double height;
   final bool showTimeLabels;
   final bool interactive;
@@ -47,10 +81,20 @@ class WindChimeCapsuleProgressBar extends StatefulWidget {
 
 class _WindChimeCapsuleProgressBarState
     extends State<WindChimeCapsuleProgressBar> {
+  static const double _moveSlopPx = 8.0;
+  static const Duration _longPressDelay = Duration(milliseconds: 350);
+
   bool _dragging = false;
+  bool _pressing = false;
+  bool _movedBeyondSlop = false;
+  bool _longPressFired = false;
   double? _dragRatio;
+  double _downDx = 0.0;
+  Offset? _downPos;
+  double _dragStartRatio = 0.0;
   bool _animateGlide = false;
   Timer? _glideTimer;
+  Timer? _longPressTimer;
   int? _activePointer;
 
   @override
@@ -65,6 +109,7 @@ class _WindChimeCapsuleProgressBarState
   @override
   void dispose() {
     _glideTimer?.cancel();
+    _longPressTimer?.cancel();
     if (_dragging) {
       _dragging = false;
       widget.onScrubCancel?.call();
@@ -81,10 +126,14 @@ class _WindChimeCapsuleProgressBarState
     });
   }
 
-  double get _effectiveRatio {
-    if (_dragging && _dragRatio != null) return _dragRatio!;
+  double get _currentRatio {
     if (widget.durationMs <= 0) return 0.0;
     return (widget.positionMs / widget.durationMs).clamp(0.0, 1.0);
+  }
+
+  double get _effectiveRatio {
+    if (_dragging && _dragRatio != null) return _dragRatio!;
+    return _currentRatio;
   }
 
   int get _effectivePositionMs {
@@ -94,40 +143,27 @@ class _WindChimeCapsuleProgressBarState
     return widget.positionMs;
   }
 
-  void _updateFromLocalDx(double localDx, double width) {
-    if (width <= 0) return;
-    final nextRatio = (localDx / width).clamp(0.0, 1.0);
+  void _applyRatio(double nextRatio) {
+    final clamped = nextRatio.clamp(0.0, 1.0);
     setState(() {
       _dragging = true;
-      _dragRatio = nextRatio;
+      _dragRatio = clamped;
     });
     if (widget.durationMs > 0) {
-      widget.onScrubUpdate?.call((nextRatio * widget.durationMs).round());
+      widget.onScrubUpdate?.call((clamped * widget.durationMs).round());
     }
   }
 
-  void _commitDrag() {
-    final ratio = _dragRatio;
+  void _resetPointerState() {
+    _longPressTimer?.cancel();
+    _longPressTimer = null;
     _activePointer = null;
-    setState(() {
-      _dragging = false;
-      _dragRatio = null;
-    });
-    if (ratio != null && widget.durationMs > 0) {
-      widget.onSeekCommit?.call((ratio * widget.durationMs).round());
-    }
-  }
-
-  void _cancelDrag() {
-    final wasDragging = _dragging;
-    _activePointer = null;
-    setState(() {
-      _dragging = false;
-      _dragRatio = null;
-    });
-    if (wasDragging) {
-      widget.onScrubCancel?.call();
-    }
+    _downPos = null;
+    _pressing = false;
+    _movedBeyondSlop = false;
+    _longPressFired = false;
+    _dragging = false;
+    _dragRatio = null;
   }
 
   @override
@@ -136,13 +172,17 @@ class _WindChimeCapsuleProgressBarState
     final ratio = _effectiveRatio;
     final radius = widget.height * 0.5;
     final borderRadius = BorderRadius.circular(radius);
+    final centerText = widget.centerLabel?.trim();
+    final hasCenterLabel = centerText != null && centerText.isNotEmpty;
 
     return LayoutBuilder(
       builder: (context, constraints) {
         final barWidth = constraints.maxWidth;
 
         Widget bar = AnimatedScale(
-          scale: _dragging ? WindChimeMotion.scaleProgressFocus : 1.0,
+          scale: (_pressing || _dragging)
+              ? WindChimeMotion.scaleProgressFocus
+              : 1.0,
           duration: WindChimeMotion.standard,
           curve: WindChimeMotion.jelly,
           child: RepaintBoundary(
@@ -167,34 +207,59 @@ class _WindChimeCapsuleProgressBarState
                       ),
                     ),
                   ),
-                  if (widget.showTimeLabels)
+                  if (widget.showTimeLabels || hasCenterLabel)
                     Padding(
                       padding: const EdgeInsets.symmetric(horizontal: 10),
                       child: Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
                         children: [
-                          Text(
-                            formatDurationMs(_effectivePositionMs),
-                            style: TextStyle(
-                              fontSize: 10,
-                              fontWeight: FontWeight.w700,
-                              color: glass.foregroundStrongColor,
-                              fontFeatures: const [
-                                FontFeature.tabularFigures(),
-                              ],
+                          if (widget.showTimeLabels)
+                            Text(
+                              formatDurationMs(_effectivePositionMs),
+                              style: TextStyle(
+                                fontSize: 10,
+                                fontWeight: FontWeight.w700,
+                                color: glass.foregroundStrongColor,
+                                fontFeatures: const [
+                                  FontFeature.tabularFigures(),
+                                ],
+                              ),
                             ),
-                          ),
-                          Text(
-                            formatDurationMs(widget.durationMs),
-                            style: TextStyle(
-                              fontSize: 10,
-                              fontWeight: FontWeight.w700,
-                              color: glass.foregroundStrongColor,
-                              fontFeatures: const [
-                                FontFeature.tabularFigures(),
-                              ],
+                          if (hasCenterLabel)
+                            Expanded(
+                              child: Padding(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 6,
+                                ),
+                                child: Text(
+                                  centerText,
+                                  textAlign: TextAlign.center,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontSize: 9.5,
+                                    fontWeight: FontWeight.w600,
+                                    color: glass.foregroundColor,
+                                    fontFeatures: const [
+                                      FontFeature.tabularFigures(),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                            )
+                          else
+                            const Spacer(),
+                          if (widget.showTimeLabels)
+                            Text(
+                              formatDurationMs(widget.durationMs),
+                              style: TextStyle(
+                                fontSize: 10,
+                                fontWeight: FontWeight.w700,
+                                color: glass.foregroundStrongColor,
+                                fontFeatures: const [
+                                  FontFeature.tabularFigures(),
+                                ],
+                              ),
                             ),
-                          ),
                         ],
                       ),
                     ),
@@ -206,27 +271,99 @@ class _WindChimeCapsuleProgressBarState
 
         if (!widget.interactive) return bar;
 
-        // Raw Listener gives 0ms scale-up + 100ms ease tap-jump glide + 0ms drag follow!
         return Listener(
           behavior: HitTestBehavior.opaque,
           onPointerDown: (e) {
             if (_activePointer != null) return;
             _activePointer = e.pointer;
-            _triggerTransientGlide();
-            widget.onScrubStart?.call();
-            _updateFromLocalDx(e.localPosition.dx, barWidth);
+            _downPos = e.position;
+            _downDx = e.localPosition.dx;
+            _dragStartRatio = _currentRatio;
+            _movedBeyondSlop = false;
+            _longPressFired = false;
+            setState(() => _pressing = true);
+
+            _longPressTimer?.cancel();
+            if (widget.onLongPress != null) {
+              _longPressTimer = Timer(_longPressDelay, () {
+                if (!mounted ||
+                    _activePointer != e.pointer ||
+                    _movedBeyondSlop) {
+                  return;
+                }
+                _longPressFired = true;
+                final wasDragging = _dragging;
+                setState(() {
+                  _pressing = false;
+                  _dragging = false;
+                  _dragRatio = null;
+                });
+                if (wasDragging) {
+                  widget.onScrubCancel?.call();
+                }
+                widget.onLongPress?.call();
+              });
+            }
+
+            if (widget.dragMode == ProgressDragMode.absolute && barWidth > 0) {
+              _triggerTransientGlide();
+              widget.onScrubStart?.call();
+              _applyRatio(e.localPosition.dx / barWidth);
+            }
           },
           onPointerMove: (e) {
-            if (_activePointer != e.pointer) return;
-            _updateFromLocalDx(e.localPosition.dx, barWidth);
+            if (_activePointer != e.pointer || _longPressFired) return;
+            if (!_movedBeyondSlop && _downPos != null) {
+              if ((e.position - _downPos!).distance >= _moveSlopPx) {
+                _movedBeyondSlop = true;
+                _longPressTimer?.cancel();
+                _longPressTimer = null;
+                if (!_dragging) {
+                  widget.onScrubStart?.call();
+                }
+              }
+            }
+            if (!_movedBeyondSlop || barWidth <= 0) return;
+
+            final double nextRatio = switch (widget.dragMode) {
+              ProgressDragMode.absolute => e.localPosition.dx / barWidth,
+              ProgressDragMode.relative || ProgressDragMode.hybrid =>
+                _dragStartRatio + ((e.localPosition.dx - _downDx) / barWidth),
+            };
+            _applyRatio(nextRatio);
           },
           onPointerUp: (e) {
             if (_activePointer != e.pointer) return;
-            _commitDrag();
+            final bool longPressed = _longPressFired;
+            final bool moved = _movedBeyondSlop;
+            final double? draggedRatio = _dragRatio;
+            final double upDx = e.localPosition.dx;
+            setState(_resetPointerState);
+
+            if (longPressed || widget.durationMs <= 0 || barWidth <= 0) return;
+
+            if (moved && draggedRatio != null) {
+              widget.onSeekCommit?.call(
+                (draggedRatio * widget.durationMs).round(),
+              );
+              return;
+            }
+
+            // Stationary tap (before 350ms long-press):
+            if (widget.dragMode == ProgressDragMode.hybrid ||
+                widget.dragMode == ProgressDragMode.absolute) {
+              _triggerTransientGlide();
+              final tapRatio = (upDx / barWidth).clamp(0.0, 1.0);
+              widget.onSeekCommit?.call((tapRatio * widget.durationMs).round());
+            }
           },
           onPointerCancel: (e) {
             if (_activePointer != e.pointer) return;
-            _cancelDrag();
+            final wasDragging = _dragging;
+            setState(_resetPointerState);
+            if (wasDragging) {
+              widget.onScrubCancel?.call();
+            }
           },
           child: ConstrainedBox(
             constraints: const BoxConstraints(minHeight: 48),

@@ -54,6 +54,48 @@ class AvatarSourceImage {
   final int height;
 }
 
+/// Honest active hardware output route category reported by Android `AudioManager` (D18).
+enum AudioOutputRouteKind {
+  speaker('speaker'),
+  wired('wired'),
+  bluetooth('bluetooth'),
+  usbSystem('usb_system'),
+  usbExclusiveReserved('usb_exclusive_reserved');
+
+  const AudioOutputRouteKind(this.key);
+  final String key;
+
+  static AudioOutputRouteKind fromKey(String? raw) {
+    return switch (raw?.trim().toLowerCase()) {
+      'wired' => AudioOutputRouteKind.wired,
+      'bluetooth' => AudioOutputRouteKind.bluetooth,
+      'usb_system' => AudioOutputRouteKind.usbSystem,
+      'usb_exclusive_reserved' => AudioOutputRouteKind.usbExclusiveReserved,
+      _ => AudioOutputRouteKind.speaker,
+    };
+  }
+}
+
+/// Snapshot of the active physical audio output route, optional Bluetooth codec & supported rates.
+class AudioOutputRouteInfo {
+  const AudioOutputRouteInfo({
+    required this.deviceName,
+    required this.kind,
+    this.bluetoothCodec = '',
+    this.supportedRates = const [],
+  });
+
+  final String deviceName;
+  final AudioOutputRouteKind kind;
+  final String bluetoothCodec;
+  final List<int> supportedRates;
+
+  static const AudioOutputRouteInfo desktopDefault = AudioOutputRouteInfo(
+    deviceName: 'Speaker',
+    kind: AudioOutputRouteKind.speaker,
+  );
+}
+
 /// Hardware media volume step snapshot normalized to authentic discrete device levels
 /// (e.g. `0..15` with `stepUnit = 10` on HyperOS/MIUI 150-step ROMs, or `0..15`/`0..30` with `stepUnit = 1`).
 class HardwareVolumeSnapshot {
@@ -121,6 +163,8 @@ class WindChimePlatformBridge {
       StreamController<MediaHostCommand>.broadcast();
   final StreamController<HardwareVolumeSnapshot> _hardwareVolumeController =
       StreamController<HardwareVolumeSnapshot>.broadcast();
+  final StreamController<AudioOutputRouteInfo> _audioOutputRouteController =
+      StreamController<AudioOutputRouteInfo>.broadcast();
 
   bool _attached = false;
 
@@ -136,6 +180,9 @@ class WindChimePlatformBridge {
 
   Stream<HardwareVolumeSnapshot> get hardwareVolumeChanges =>
       _hardwareVolumeController.stream;
+
+  Stream<AudioOutputRouteInfo> get audioOutputRouteChanges =>
+      _audioOutputRouteController.stream;
 
   void attach() {
     if (_attached) return;
@@ -173,6 +220,38 @@ class WindChimePlatformBridge {
           ),
         );
         break;
+      case 'onAudioOutputRouteChanged':
+        _audioOutputRouteController.add(_parseAudioRoute(args));
+        break;
+    }
+  }
+
+  AudioOutputRouteInfo _parseAudioRoute(Map<String, dynamic> map) {
+    final name = (map['deviceName'] as String?)?.trim() ?? '';
+    final kind = AudioOutputRouteKind.fromKey(map['routeKind'] as String?);
+    final codec = (map['bluetoothCodec'] as String?)?.trim() ?? '';
+    final rawRates = map['supportedRates'];
+    final rates = rawRates is List
+        ? rawRates.whereType<num>().map((n) => n.toInt()).toList(growable: false)
+        : const <int>[];
+    return AudioOutputRouteInfo(
+      deviceName: name.isNotEmpty ? name : 'Speaker',
+      kind: kind,
+      bluetoothCodec: codec,
+      supportedRates: rates,
+    );
+  }
+
+  Future<AudioOutputRouteInfo> getAudioOutputRouteInfo() async {
+    if (!isAndroidHost) return AudioOutputRouteInfo.desktopDefault;
+    try {
+      final res = await _channel.invokeMapMethod<String, dynamic>(
+        'getAudioOutputRouteInfo',
+      );
+      if (res == null) return AudioOutputRouteInfo.desktopDefault;
+      return _parseAudioRoute(res);
+    } on MissingPluginException {
+      return AudioOutputRouteInfo.desktopDefault;
     }
   }
 

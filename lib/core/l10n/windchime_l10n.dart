@@ -112,6 +112,43 @@ class WindChimeL10n {
       isEn ? 'Remaining $formatted' : '剩余 $formatted';
   String get sleepWaitingTrackEnd =>
       isEn ? 'Time up · Stopping after current track' : '计时已到 · 本曲播完后停止';
+
+  // Progress Bar Audio Brief & PowerAmp 4-Stage Pipeline (W37 #9, D18)
+  String get pipelineTitle => isEn ? 'Audio Signal Path' : '音频处理链路';
+  String get pipelineStageAudio => isEn ? 'Audio Source' : '音频';
+  String get pipelineStageTrack => isEn ? 'Track / DSP' : '音轨';
+  String get pipelineStageOutput => isEn ? 'Output Interface' : '输出接口';
+  String get pipelineStageHardware => isEn ? 'Hardware Output' : '硬件输出';
+  String get pipelineResampleBypass => isEn ? 'Direct (No SRC)' : '直通（无重采样）';
+  String get pipelineResampleActive => isEn ? 'Resampled (SRC)' : '重采样处理 (SRC)';
+  String get pipelineGaplessOn => isEn ? 'Gapless On' : '无间隙已开启';
+  String get pipelineGaplessOff => isEn ? 'Gapless Off' : '无间隙已关闭';
+  String get pipelineFadeOff => isEn ? 'Fade Off' : '淡入淡出已关闭';
+  String pipelineFadeOn(int ms) =>
+      isEn ? 'Fade ${ms}ms' : '淡入淡出 ${ms}ms';
+  String get routeSpeaker => isEn ? 'Speaker' : '扬声器';
+  String get routeWired => isEn ? 'Wired Headset' : '有线耳机';
+  String get routeBluetooth => isEn ? 'Bluetooth' : '蓝牙';
+  String get routeUsbSystem =>
+      isEn ? 'USB (System Route)' : 'USB（系统路由）';
+  String get routeUsbExclusiveReservedHint =>
+      isEn ? 'USB exclusive mode reserved for future release' : 'USB 独占模式将在后续版本支持';
+  String get progressShowAudioInfoTitle =>
+      isEn ? 'Show Audio Info on Progress Bar' : '播放进度条显示播放详情';
+  String get progressDragModeTitle =>
+      isEn ? 'Progress Bar Drag Mode' : '播放页进度条调节';
+  String progressDragModeLabel(ProgressDragMode mode) {
+    return switch (mode) {
+      ProgressDragMode.absolute => isEn ? 'Absolute' : '绝对模式',
+      ProgressDragMode.relative => isEn ? 'Relative' : '相对模式',
+      ProgressDragMode.hybrid => isEn ? 'Hybrid (Default)' : '混合模式（默认）',
+    };
+  }
+  String get audioFadeTitle => isEn ? 'Fade In / Out' : '淡出淡入设置';
+  String get audioGaplessTitle => isEn ? 'Gapless Playback' : '切换歌曲无间隙设置';
+  String get audioBufferTitle => isEn ? 'Buffer Size' : '缓冲区设置';
+  String get audioSrcTitle => isEn ? 'SRC Sample Rate' : 'SRC 采样设置';
+  String get audioAdvancedGroupTitle => isEn ? 'Advanced Settings' : '高级设置';
   String get hours => isEn ? 'Hours' : '小时';
   String get minutes => isEn ? 'Minutes' : '分钟';
   String get startTimer => isEn ? 'Start' : '开始计时';

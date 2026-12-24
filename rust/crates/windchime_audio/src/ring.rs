@@ -25,6 +25,7 @@ pub struct RealtimeSharedState {
     /// Idempotent across arbitrarily many rapid seeks: never drops post-seek samples!
     stale_cutoff_samples: AtomicU64,
     output_sample_rate_hz: AtomicU32,
+    fade_duration_ms: AtomicU32,
 }
 
 impl RealtimeSharedState {
@@ -37,7 +38,17 @@ impl RealtimeSharedState {
             xrun_count: AtomicU64::new(0),
             stale_cutoff_samples: AtomicU64::new(0),
             output_sample_rate_hz: AtomicU32::new(initial_sample_rate_hz.max(8_000)),
+            fade_duration_ms: AtomicU32::new(5),
         }
+    }
+
+    pub fn set_fade_duration_ms(&self, duration_ms: u32) {
+        self.fade_duration_ms
+            .store(duration_ms.clamp(5, 1_000), Ordering::Release);
+    }
+
+    pub fn fade_duration_ms(&self) -> u32 {
+        self.fade_duration_ms.load(Ordering::Acquire)
     }
 
     pub fn set_playing(&self, playing: bool) {
@@ -103,17 +114,22 @@ pub struct RealtimeConsumer {
     shared: Arc<RealtimeSharedState>,
     fade: MicroFade,
     last_sr: u32,
+    last_fade_ms: u32,
     consumed_samples: u64,
 }
 
 impl RealtimeConsumer {
     pub fn new(consumer: Consumer<f32>, shared: Arc<RealtimeSharedState>) -> Self {
         let sr = shared.output_sample_rate_hz();
+        let fade_ms = shared.fade_duration_ms();
+        let mut fade = MicroFade::new(sr, 0.0);
+        fade.set_duration_ms(sr, fade_ms);
         Self {
             consumer,
             shared,
-            fade: MicroFade::new(sr, 0.0),
+            fade,
             last_sr: sr,
+            last_fade_ms: fade_ms,
             consumed_samples: 0,
         }
     }
@@ -150,9 +166,11 @@ impl RealtimeConsumer {
     pub fn fill_stereo_output(&mut self, out_interleaved: &mut [f32]) {
         self.shared.callback_ticks.fetch_add(1, Ordering::Relaxed);
         let sr = self.shared.output_sample_rate_hz();
-        if sr != self.last_sr {
-            self.fade.set_sample_rate(sr);
+        let fade_ms = self.shared.fade_duration_ms();
+        if sr != self.last_sr || fade_ms != self.last_fade_ms {
+            self.fade.set_duration_ms(sr, fade_ms);
             self.last_sr = sr;
+            self.last_fade_ms = fade_ms;
         }
 
         // Drop only exact stale samples below cutoff without touching post-seek audio

@@ -2,7 +2,9 @@
 
 use windchime_bridge::library;
 
-use crate::api::dto::{ApiError, AudioBackendPreferenceDto, LibraryScopeDto, SettingEntryDto};
+use crate::api::dto::{
+    ApiError, AudioAdvancedOptionsDto, AudioBackendPreferenceDto, LibraryScopeDto, SettingEntryDto,
+};
 use crate::runtime::{now_unix_ms, runtime};
 
 const SETTING_KEY_AUDIO_BACKEND: &str = "audio.backend_preference";
@@ -61,4 +63,14 @@ pub fn set_audio_backend_preference(backend: AudioBackendPreferenceDto) -> Resul
             .map_err(|e| ApiError::storage(e.to_string()))
     });
     Ok(())
+}
+
+/// Returns current persisted advanced audio DSP options (gapless / fade / buffer / SRC).
+pub fn get_audio_dsp_options() -> Result<AudioAdvancedOptionsDto, ApiError> {
+    runtime().get_audio_dsp_options()
+}
+
+/// Persists and hot-applies advanced audio DSP options (gapless / fade / buffer / SRC).
+pub fn set_audio_dsp_options(options: AudioAdvancedOptionsDto) -> Result<(), ApiError> {
+    runtime().set_audio_dsp_options(options)
 }

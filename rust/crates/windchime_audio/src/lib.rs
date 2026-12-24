@@ -14,7 +14,8 @@ pub use decoder::{
     DsfStreamDecoder, SymphoniaDecoder,
 };
 pub use engine::{
-    AudioEngine, AudioEngineEvent, AudioEngineSnapshot, GAPLESS_PRELOAD_THRESHOLD_MS,
+    resolve_src_target_rate, AudioBufferPreset, AudioEngine, AudioEngineEvent, AudioEngineSnapshot,
+    AudioSrcMode, GAPLESS_PRELOAD_THRESHOLD_MS,
 };
 pub use ring::{
     create_realtime_channel, RealtimeConsumer, RealtimeSharedState, DEFAULT_RING_SAMPLES,
@@ -177,6 +178,26 @@ mod tests {
         assert_eq!(
             candidate_output_sample_rates(384_000),
             vec![384_000, 192_000, 96_000, 48_000]
+        );
+        assert_eq!(
+            resolve_src_target_rate(AudioSrcMode::FollowSource, 88_200),
+            88_200
+        );
+        assert_eq!(
+            resolve_src_target_rate(AudioSrcMode::Fixed48k, 96_000),
+            48_000
+        );
+        assert_eq!(
+            resolve_src_target_rate(AudioSrcMode::Fixed96k, 44_100),
+            96_000
+        );
+        assert_eq!(
+            resolve_src_target_rate(AudioSrcMode::Fixed192k, 44_100),
+            192_000
+        );
+        assert_eq!(
+            resolve_src_target_rate(AudioSrcMode::SystemDefault, 96_000),
+            48_000
         );
     }
 

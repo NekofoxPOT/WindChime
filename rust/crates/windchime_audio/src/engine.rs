@@ -29,6 +29,44 @@ use crate::sink::{
 /// Remaining-duration threshold triggering Gapless next-track pre-open (< 3s, doc/04 §2.3).
 pub const GAPLESS_PRELOAD_THRESHOLD_MS: u64 = 3_000;
 
+/// User-selectable buffer prefill preset controlling latency vs dropout safety (W37).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AudioBufferPreset {
+    LowLatency,
+    Balanced,
+    Stable,
+}
+
+impl AudioBufferPreset {
+    pub const fn prefill_samples(&self) -> usize {
+        match self {
+            Self::LowLatency => 1_024,
+            Self::Balanced => 2_048,
+            Self::Stable => 6_144,
+        }
+    }
+}
+
+/// User-selectable SRC target sample-rate mode (W37).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AudioSrcMode {
+    FollowSource,
+    Fixed48k,
+    Fixed96k,
+    Fixed192k,
+    SystemDefault,
+}
+
+/// Resolves target output sample rate honoring `AudioSrcMode`.
+pub fn resolve_src_target_rate(mode: AudioSrcMode, decoder_sr: u32) -> u32 {
+    match mode {
+        AudioSrcMode::FollowSource => normalize_target_sample_rate(decoder_sr),
+        AudioSrcMode::Fixed48k | AudioSrcMode::SystemDefault => 48_000,
+        AudioSrcMode::Fixed96k => 96_000,
+        AudioSrcMode::Fixed192k => 192_000,
+    }
+}
+
 /// Events emitted asynchronously from the decode thread back to application orchestration.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AudioEngineEvent {
@@ -78,6 +116,12 @@ enum EngineCommand {
         kind: FilterKind,
         band: EqBand,
     },
+    SetAudioOptions {
+        fade_enabled: bool,
+        fade_duration_ms: u32,
+        buffer_preset: AudioBufferPreset,
+        src_mode: AudioSrcMode,
+    },
     SwitchBackend(AudioBackendKind),
     Shutdown,
 }
@@ -89,6 +133,7 @@ pub struct AudioEngineSnapshot {
     pub is_playing: bool,
     pub source_sample_rate_hz: u32,
     pub output_sample_rate_hz: u32,
+    pub resampling_active: bool,
     pub position_ms: u64,
     pub duration_ms: u64,
     pub xrun_count: u64,
@@ -299,6 +344,27 @@ impl AudioEngine {
         self.send_cmd(EngineCommand::SetEqBand { index, kind, band });
     }
 
+    pub fn set_audio_options(
+        &self,
+        fade_enabled: bool,
+        fade_duration_ms: u32,
+        buffer_preset: AudioBufferPreset,
+        src_mode: AudioSrcMode,
+    ) {
+        let effective_fade = if fade_enabled {
+            fade_duration_ms.clamp(5, 1_000)
+        } else {
+            5
+        };
+        self.shared.set_fade_duration_ms(effective_fade);
+        self.send_cmd(EngineCommand::SetAudioOptions {
+            fade_enabled,
+            fade_duration_ms: effective_fade,
+            buffer_preset,
+            src_mode,
+        });
+    }
+
     /// Seamlessly hot-switches the live hardware output backend (e.g. AAudio <-> OpenSL ES)
     /// without losing the current track, queue, or playback position.
     pub fn switch_backend(&self, preferred: AudioBackendKind) {
@@ -327,11 +393,13 @@ impl AudioEngine {
         };
         let clamped_pos = if dur > 0 { pos.min(dur) } else { pos };
 
+        let src_hz = self.source_sr.load(Ordering::Acquire);
         AudioEngineSnapshot {
             backend: AudioBackendKind::from_u8(self.backend_kind.load(Ordering::Acquire)),
             is_playing: self.shared.is_playing(),
-            source_sample_rate_hz: self.source_sr.load(Ordering::Acquire),
+            source_sample_rate_hz: src_hz,
             output_sample_rate_hz: out_sr,
+            resampling_active: src_hz > 0 && out_sr > 0 && src_hz != out_sr,
             position_ms: clamped_pos,
             duration_ms: dur,
             xrun_count: self.shared.xrun_count(),
@@ -375,6 +443,8 @@ fn run_decode_loop<F>(
     let out_sr = shared.output_sample_rate_hz();
     let mut desired_output_sr: u32 = out_sr;
     let mut dsd_enabled = true;
+    let mut buffer_preset = AudioBufferPreset::Balanced;
+    let mut src_mode = AudioSrcMode::FollowSource;
     let mut eq = TenBandEqChain::new_flat(out_sr);
     let mut decoder: Option<Box<dyn AudioDecoder>> = None;
     let mut decoder_eof = false;
@@ -506,6 +576,45 @@ fn run_decode_loop<F>(
                     EngineCommand::SetEqEnabled(en) => eq.set_enabled(en),
                     EngineCommand::SetEqBand { index, kind, band } => {
                         eq.set_band(index, kind, band);
+                    }
+                    EngineCommand::SetAudioOptions {
+                        fade_enabled,
+                        fade_duration_ms,
+                        buffer_preset: next_buf,
+                        src_mode: next_src,
+                    } => {
+                        shared.set_fade_duration_ms(if fade_enabled {
+                            fade_duration_ms.clamp(5, 1_000)
+                        } else {
+                            5
+                        });
+                        buffer_preset = next_buf;
+                        let src_changed = src_mode != next_src;
+                        src_mode = next_src;
+                        if src_changed {
+                            if let Some(dec) = decoder.as_ref() {
+                                desired_output_sr = resolve_src_target_rate(
+                                    src_mode,
+                                    dec.output_spec().sample_rate_hz,
+                                );
+                                if shared.is_playing() {
+                                    ensure_hardware_running(
+                                        &mut output_stream,
+                                        &shared,
+                                        &base_position_ms,
+                                        &mut resampler,
+                                        &mut eq,
+                                        &decoder,
+                                        &mut hardware_paused,
+                                        &mut paused_since,
+                                        &mut last_observed_frames,
+                                        &mut last_observed_cb_ticks,
+                                        Some(desired_output_sr),
+                                        false,
+                                    );
+                                }
+                            }
+                        }
                     }
                     EngineCommand::SwitchBackend(preferred) => {
                         let should_switch = output_stream.as_ref().is_some_and(|s| {
@@ -649,7 +758,7 @@ fn run_decode_loop<F>(
                                 let src_hz = dec.source_sample_rate_hz();
                                 let dur = dec.duration_ms();
                                 desired_output_sr =
-                                    normalize_target_sample_rate(dec_spec.sample_rate_hz);
+                                    resolve_src_target_rate(src_mode, dec_spec.sample_rate_hz);
 
                                 // Pause RT playback gate before reconfiguring the hardware sample
                                 // rate so rate transitions are click-free and report the exact new
@@ -912,7 +1021,11 @@ fn run_decode_loop<F>(
             }
         }
 
-        if producer.slots() < 2048 {
+        if producer.slots()
+            < buffer_preset
+                .prefill_samples()
+                .min(producer.buffer().capacity())
+        {
             thread::sleep(Duration::from_millis(2));
             continue;
         }
@@ -931,8 +1044,10 @@ fn run_decode_loop<F>(
                 let ended_gen = active_gen;
                 let can_gapless = preloaded_next.as_ref().is_some_and(|next| {
                     output_stream.is_none()
-                        || normalize_target_sample_rate(next.decoder.output_spec().sample_rate_hz)
-                            == desired_output_sr
+                        || resolve_src_target_rate(
+                            src_mode,
+                            next.decoder.output_spec().sample_rate_hz,
+                        ) == desired_output_sr
                 });
                 if can_gapless {
                     let next = preloaded_next.take().unwrap();

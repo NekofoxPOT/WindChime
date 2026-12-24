@@ -25,3 +25,13 @@ Future<void> setAudioBackendPreference({
 }) => RustLib.instance.api.crateApiCommandsSettingsSetAudioBackendPreference(
   backend: backend,
 );
+
+/// Returns current persisted advanced audio DSP options (gapless / fade / buffer / SRC).
+Future<AudioAdvancedOptionsDto> getAudioDspOptions() =>
+    RustLib.instance.api.crateApiCommandsSettingsGetAudioDspOptions();
+
+/// Persists and hot-applies advanced audio DSP options (gapless / fade / buffer / SRC).
+Future<void> setAudioDspOptions({required AudioAdvancedOptionsDto options}) =>
+    RustLib.instance.api.crateApiCommandsSettingsSetAudioDspOptions(
+      options: options,
+    );

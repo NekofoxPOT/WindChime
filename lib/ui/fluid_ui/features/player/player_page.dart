@@ -827,12 +827,40 @@ class _PlayerProgressBarSlot extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final pos = ref.watch(playbackPositionProvider);
     final fallbackDur = ref.watch(playbackProvider.select((s) => s.durationMs));
+    final track = ref.watch(playbackProvider.select((s) => s.track));
+    final diag = ref.watch(
+      engineBootstrapProvider.select((s) => s.diagnostics),
+    );
+    final route = ref.watch(audioOutputRouteProvider);
+    final dragMode = ref.watch(
+      uiPrefsProvider.select((s) => s.progressDragMode),
+    );
+    final showAudioInfo = ref.watch(
+      uiPrefsProvider.select((s) => s.progressShowAudioInfo),
+    );
+    final l10n = ref.watch(windChimeL10nProvider);
     final dur = pos.durationMs > 0 ? pos.durationMs : fallbackDur;
+    final brief = showAudioInfo
+        ? formatProgressAudioBrief(
+            track: track,
+            diagnostics: diag,
+            route: route,
+            l10n: l10n,
+          )
+        : null;
 
     return WindChimeCapsuleProgressBar(
       positionMs: pos.positionMs,
       durationMs: dur,
       height: 25.0,
+      dragMode: dragMode,
+      centerLabel: brief,
+      onLongPress: () {
+        WindChimeHaptics.heavy();
+        ref
+            .read(shellNavigationProvider.notifier)
+            .openModal(ActiveModalKind.audioPipeline);
+      },
       onScrubStart: () =>
           ref.read(playbackPositionProvider.notifier).setScrubbing(true),
       onScrubUpdate: (ms) => ref

@@ -408,6 +408,24 @@ enum FontDisplayMode {
   }
 }
 
+/// Player progress bar drag interaction mode (W37 / Settings UI).
+enum ProgressDragMode {
+  absolute('absolute'),
+  relative('relative'),
+  hybrid('hybrid');
+
+  const ProgressDragMode(this.key);
+  final String key;
+
+  static ProgressDragMode fromKey(String? raw) {
+    return switch (raw?.trim().toLowerCase()) {
+      'absolute' => ProgressDragMode.absolute,
+      'relative' => ProgressDragMode.relative,
+      _ => ProgressDragMode.hybrid,
+    };
+  }
+}
+
 /// Persisted UI preferences backed by SQLite `app_kv`.
 @immutable
 class UiPrefsState {
@@ -416,6 +434,8 @@ class UiPrefsState {
     this.accentColor = kWindChimeSakuraPink,
     this.accentFromCover = false,
     this.fontDisplayMode = FontDisplayMode.auto,
+    this.progressDragMode = ProgressDragMode.hybrid,
+    this.progressShowAudioInfo = true,
     this.blurIntensity = 50.0,
     this.buttonHighlightEnabled = true,
     this.hapticEnabled = true,
@@ -455,6 +475,8 @@ class UiPrefsState {
   final Color accentColor;
   final bool accentFromCover;
   final FontDisplayMode fontDisplayMode;
+  final ProgressDragMode progressDragMode;
+  final bool progressShowAudioInfo;
   final double blurIntensity;
   final bool buttonHighlightEnabled;
   final bool hapticEnabled;
@@ -480,6 +502,8 @@ class UiPrefsState {
     Color? accentColor,
     bool? accentFromCover,
     FontDisplayMode? fontDisplayMode,
+    ProgressDragMode? progressDragMode,
+    bool? progressShowAudioInfo,
     double? blurIntensity,
     bool? buttonHighlightEnabled,
     bool? hapticEnabled,
@@ -503,6 +527,9 @@ class UiPrefsState {
       accentColor: accentColor ?? this.accentColor,
       accentFromCover: accentFromCover ?? this.accentFromCover,
       fontDisplayMode: fontDisplayMode ?? this.fontDisplayMode,
+      progressDragMode: progressDragMode ?? this.progressDragMode,
+      progressShowAudioInfo:
+          progressShowAudioInfo ?? this.progressShowAudioInfo,
       blurIntensity: blurIntensity ?? this.blurIntensity,
       buttonHighlightEnabled:
           buttonHighlightEnabled ?? this.buttonHighlightEnabled,
@@ -1150,6 +1177,8 @@ class UiPrefsNotifier extends Notifier<UiPrefsState> {
     Color accent = state.accentColor;
     bool accentFromCover = state.accentFromCover;
     FontDisplayMode fontDisplayMode = state.fontDisplayMode;
+    ProgressDragMode progressDragMode = state.progressDragMode;
+    bool progressShowAudioInfo = state.progressShowAudioInfo;
     double blur = state.blurIntensity;
     bool highlight = state.buttonHighlightEnabled;
     bool hapticEnabled = state.hapticEnabled;
@@ -1179,6 +1208,12 @@ class UiPrefsNotifier extends Notifier<UiPrefsState> {
           break;
         case 'ui.font_display_mode':
           fontDisplayMode = FontDisplayMode.fromKey(entry.value);
+          break;
+        case 'player.progress_drag_mode':
+          progressDragMode = ProgressDragMode.fromKey(entry.value);
+          break;
+        case 'player.progress_show_audio_info':
+          progressShowAudioInfo = entry.value == 'true' || entry.value == '1';
           break;
         case 'ui.blur_intensity':
         case 'blur':
@@ -1257,6 +1292,8 @@ class UiPrefsNotifier extends Notifier<UiPrefsState> {
       accentColor: accent,
       accentFromCover: accentFromCover,
       fontDisplayMode: fontDisplayMode,
+      progressDragMode: progressDragMode,
+      progressShowAudioInfo: progressShowAudioInfo,
       blurIntensity: blur,
       buttonHighlightEnabled: highlight,
       hapticEnabled: hapticEnabled,
@@ -1407,6 +1444,21 @@ class UiPrefsNotifier extends Notifier<UiPrefsState> {
     if (state.fontDisplayMode == mode) return;
     state = state.copyWith(fontDisplayMode: mode);
     await _persistSetting('ui.font_display_mode', mode.key);
+  }
+
+  Future<void> setProgressDragMode(ProgressDragMode mode) async {
+    if (state.progressDragMode == mode) return;
+    state = state.copyWith(progressDragMode: mode);
+    await _persistSetting('player.progress_drag_mode', mode.key);
+  }
+
+  Future<void> setProgressShowAudioInfo(bool enabled) async {
+    if (state.progressShowAudioInfo == enabled) return;
+    state = state.copyWith(progressShowAudioInfo: enabled);
+    await _persistSetting(
+      'player.progress_show_audio_info',
+      enabled ? 'true' : 'false',
+    );
   }
 
   void setBlurIntensityPreview(double sigma) {
@@ -1642,6 +1694,21 @@ final trackLyricsProvider =
       TrackLyricsNotifier.new,
     );
 
+/// Active hardware audio output route snapshot reported by Android `AudioManager` (D18).
+class AudioOutputRouteNotifier extends Notifier<AudioOutputRouteInfo> {
+  @override
+  AudioOutputRouteInfo build() => AudioOutputRouteInfo.desktopDefault;
+
+  void update(AudioOutputRouteInfo info) {
+    state = info;
+  }
+}
+
+final audioOutputRouteProvider =
+    NotifierProvider<AudioOutputRouteNotifier, AudioOutputRouteInfo>(
+      AudioOutputRouteNotifier.new,
+    );
+
 /// Derived O(1) Liquid Glass theme combining persisted UI prefs + active cover luminance
 /// (D17 high-contrast WCAG engine + cover auto-accent with default `CD.png` fallback).
 final windChimeGlassThemeProvider = Provider<WindChimeGlassTheme>((ref) {
@@ -1698,6 +1765,17 @@ class WindChimeEngineController {
     WindChimePlatformBridge.instance.attach();
     _subs.add(
       WindChimePlatformBridge.instance.mediaCommands.listen(_handleHostCommand),
+    );
+    _subs.add(
+      WindChimePlatformBridge.instance.audioOutputRouteChanges.listen((info) {
+        _ref.read(audioOutputRouteProvider.notifier).update(info);
+      }),
+    );
+    unawaited(
+      WindChimePlatformBridge.instance
+          .getAudioOutputRouteInfo()
+          .then((info) => _ref.read(audioOutputRouteProvider.notifier).update(info))
+          .catchError((_) {}),
     );
 
     try {
