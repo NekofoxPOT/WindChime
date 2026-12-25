@@ -1094,7 +1094,7 @@ void main() {
     });
 
     testWidgets(
-      'Player page swipes Cover <-> Lyrics both ways, exposes left priority & right font controls, and shows "...静听松风寒..." when lyrics are absent',
+      'Player page swipes UP to open Lyrics, exposes left priority & right font controls, returns via side-edge tap, and shows "...静听松风寒..." when lyrics are absent',
       (tester) async {
         tester.view.physicalSize = const Size(412, 915);
         tester.view.devicePixelRatio = 1.0;
@@ -1139,20 +1139,16 @@ void main() {
         expect(find.byType(WindChimeVinylDisc), findsOneWidget);
         expect(find.text('内嵌优先'), findsNothing);
 
-        // Swipe LEFT on cover -> switches to Lyrics entering from RIGHT (+1)
+        // Swipe UP on cover -> switches smoothly to Lyrics
         final zone = find.byKey(
           const ValueKey<String>('player_cover_lyrics_gesture_zone'),
         );
-        await tester.drag(zone, const Offset(-140, 0));
+        await tester.drag(zone, const Offset(0, -140));
         await tester.pumpAndSettle();
 
         expect(
           container.read(shellNavigationProvider).playerLyricsVisible,
           isTrue,
-        );
-        expect(
-          container.read(shellNavigationProvider).playerLyricsDirection,
-          1,
         );
         expect(find.text('内嵌优先'), findsOneWidget);
         expect(find.text('LRC优先'), findsOneWidget);
@@ -1173,32 +1169,24 @@ void main() {
         expect(container.read(uiPrefsProvider).lyricsFontSize, 20.0);
         expect(find.text('20'), findsOneWidget);
 
-        // Swipe RIGHT on lyrics -> returns to Album Cover entering from LEFT (-1)
-        await tester.drag(zone, const Offset(140, 0));
+        // Tapping outer left edge margin returns to Album Cover
+        await tester.tap(
+          find.byKey(const ValueKey<String>('lyrics_edge_back_left')),
+        );
         await tester.pumpAndSettle();
         expect(
           container.read(shellNavigationProvider).playerLyricsVisible,
           isFalse,
         );
-        expect(
-          container.read(shellNavigationProvider).playerLyricsDirection,
-          -1,
-        );
         expect(find.byType(WindChimeVinylDisc), findsOneWidget);
 
-        // Swipe RIGHT on cover -> switches to Lyrics entering from LEFT (-1)
-        await tester.drag(zone, const Offset(140, 0));
+        // Swipe UP again -> enters Lyrics; switching to no-lyrics track shows "...静听松风寒..."
+        await tester.drag(zone, const Offset(0, -140));
         await tester.pumpAndSettle();
         expect(
           container.read(shellNavigationProvider).playerLyricsVisible,
           isTrue,
         );
-        expect(
-          container.read(shellNavigationProvider).playerLyricsDirection,
-          -1,
-        );
-
-        // Switching to a track with NO lyrics stays on Lyrics view and displays "...静听松风寒..."!
         container.read(trackLyricsProvider.notifier).setResolvedLyrics(
           const TrackLyricsDto(
             trackId: 99,
@@ -1210,18 +1198,14 @@ void main() {
           ),
         );
         await tester.pumpAndSettle();
-        expect(
-          container.read(shellNavigationProvider).playerLyricsVisible,
-          isTrue,
-        );
         expect(find.text('...静听松风寒...'), findsOneWidget);
         expect(find.byType(WindChimeVinylDisc), findsNothing);
 
-        // Even from Cover on a no-lyrics track, swiping left opens Lyrics showing "...静听松风寒..."
-        await tester.drag(zone, const Offset(140, 0));
+        // Tapping "...静听松风寒..." returns to Cover; swiping UP opens it again
+        await tester.tap(find.text('...静听松风寒...'));
         await tester.pumpAndSettle();
         expect(find.byType(WindChimeVinylDisc), findsOneWidget);
-        await tester.drag(zone, const Offset(-140, 0));
+        await tester.drag(zone, const Offset(0, -140));
         await tester.pumpAndSettle();
         expect(find.text('...静听松风寒...'), findsOneWidget);
       },

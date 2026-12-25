@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 import 'dart:ui';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -12,19 +13,27 @@ import 'package:windchime/ui/fluid_ui/theme/windchime_glass_theme.dart';
 import 'package:windchime/ui/fluid_ui/theme/windchime_motion.dart';
 import 'package:windchime/ui/fluid_ui/widgets/capsule_progress_bar.dart';
 import 'package:windchime/ui/fluid_ui/widgets/glass_container.dart';
+import 'package:windchime/ui/fluid_ui/widgets/racing_chevrons.dart';
 
 /// PowerAmp-style 4-Stage Audio Signal Path Overlay triggered by long-pressing
-/// the Player progress bar (W37 #9, D18).
+/// the Player progress bar (W37 #9 / W40 #5 & #6, D18):
 ///
-/// Displays a live cloned progress bar on top with the honest 4-stage pipeline below:
-/// `音频 (Audio Source) → 音轨 (Track / DSP) → 输出接口 (Output Interface) → 硬件输出 (Hardware)`.
+/// - **Zero background darkening** (`Colors.transparent` behind blurred glass veil).
+/// - **No accent highlight** on Stage 4 Hardware Output (clean neutral glass).
+/// - **Continuous one-shot morph ("一镜到底")** smoothly expanding straight out of the
+///   exact progress bar `originRect` into the centered glass card and reversing back.
+/// - **Racing chevron directional flow** between all 4 pipeline stages.
 class WindChimeAudioPipelineModal extends ConsumerWidget {
   const WindChimeAudioPipelineModal({
     super.key,
+    this.animation,
+    this.originRect,
     @visibleForTesting this.overrideDiagnosticsForTest,
     @visibleForTesting this.overrideRouteForTest,
   });
 
+  final Animation<double>? animation;
+  final Rect? originRect;
   final AudioDiagnosticsDto? overrideDiagnosticsForTest;
   final AudioOutputRouteInfo? overrideRouteForTest;
 
@@ -66,7 +75,7 @@ class WindChimeAudioPipelineModal extends ConsumerWidget {
         ? l10n.pipelineFadeOn(diag?.fadeDurationMs ?? 250)
         : l10n.pipelineFadeOff;
     final trackSummary =
-        'float32 DSP · ${resampling ? l10n.pipelineResampleActive : l10n.pipelineResampleBypass}\n'
+        '32bit DSP · ${resampling ? l10n.pipelineResampleActive : l10n.pipelineResampleBypass}\n'
         '$gaplessText · $fadeText';
 
     final backendLabel = switch (diag?.activeBackend) {
@@ -81,9 +90,10 @@ class WindChimeAudioPipelineModal extends ConsumerWidget {
         ? '${(outSrHz / 1000.0).toStringAsFixed(outSrHz % 1000 == 0 ? 0 : 1)} kHz'
         : '--';
     final bufLabel = switch (diag?.bufferPreset) {
-      AudioBufferPresetDto.lowLatency => 'Low Latency',
-      AudioBufferPresetDto.stable => 'Stable',
-      _ => 'Balanced',
+      AudioBufferPresetDto.lowLatency => l10n.audioBufferLabel(AudioBufferPresetDto.lowLatency),
+      AudioBufferPresetDto.stable => l10n.audioBufferLabel(AudioBufferPresetDto.stable),
+      AudioBufferPresetDto.custom => '${diag?.customBufferMs ?? 80}ms',
+      _ => l10n.audioBufferLabel(AudioBufferPresetDto.balanced),
     };
     final outputSummary =
         '$backendLabel · $outSrLabel · $bufLabel\n'
@@ -111,90 +121,199 @@ class WindChimeAudioPipelineModal extends ConsumerWidget {
       l10n: l10n,
     );
 
+    final progressBar = WindChimeCapsuleProgressBar(
+      positionMs: pos.positionMs,
+      durationMs: dur,
+      height: 28,
+      dragMode: dragMode,
+      centerLabel: brief,
+      onScrubStart: () => ref
+          .read(playbackPositionProvider.notifier)
+          .setScrubbing(true),
+      onScrubUpdate: (ms) => ref
+          .read(playbackPositionProvider.notifier)
+          .setScrubbing(true, previewPositionMs: ms),
+      onScrubCancel: () => ref
+          .read(playbackPositionProvider.notifier)
+          .setScrubbing(false),
+      onSeekCommit: (ms) =>
+          unawaited(ref.read(engineControllerProvider).seekAndSync(ms)),
+    );
+
+    final stagesBody = Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _pipelineStage(
+          index: '1',
+          title: l10n.pipelineStageAudio,
+          body: audioSummary,
+          glass: glass,
+        ),
+        _pipelineArrow(glass, 0.0),
+        _pipelineStage(
+          index: '2',
+          title: l10n.pipelineStageTrack,
+          body: trackSummary,
+          glass: glass,
+        ),
+        _pipelineArrow(glass, 0.25),
+        _pipelineStage(
+          index: '3',
+          title: l10n.pipelineStageOutput,
+          body: outputSummary,
+          glass: glass,
+        ),
+        _pipelineArrow(glass, 0.50),
+        _pipelineStage(
+          index: '4',
+          title: l10n.pipelineStageHardware,
+          body: hardwareSummary,
+          glass: glass,
+        ),
+      ],
+    );
+
+    final fullCard = WindChimeGlassContainer(
+      borderRadius: BorderRadius.circular(24),
+      padding: const EdgeInsets.fromLTRB(18, 20, 18, 20),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(
+            l10n.pipelineTitle,
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              fontSize: 15.5,
+              fontWeight: FontWeight.w700,
+              color: glass.foregroundStrongColor,
+            ),
+          ),
+          const SizedBox(height: 12),
+          progressBar,
+          const SizedBox(height: 14),
+          stagesBody,
+        ],
+      ),
+    );
+
+    final anim = animation;
+    final origin = originRect;
+
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
       onTap: () => ref.read(shellNavigationProvider.notifier).closeModal(),
-      child: BackdropFilter(
-        filter: ImageFilter.blur(sigmaX: 10, sigmaY: 10),
-        child: Container(
-          color: Colors.black.withValues(alpha: 0.14),
-          alignment: Alignment.center,
-          padding: const EdgeInsets.symmetric(horizontal: 20),
-          child: GestureDetector(
-            onTap: () {},
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 420),
-              child: WindChimeGlassContainer(
-                borderRadius: BorderRadius.circular(24),
-                padding: const EdgeInsets.fromLTRB(18, 20, 18, 20),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Text(
-                      l10n.pipelineTitle,
-                      textAlign: TextAlign.center,
-                      style: TextStyle(
-                        fontSize: 15.5,
-                        fontWeight: FontWeight.w700,
-                        color: glass.foregroundStrongColor,
-                      ),
-                    ),
-                    const SizedBox(height: 12),
-                    WindChimeCapsuleProgressBar(
-                      positionMs: pos.positionMs,
-                      durationMs: dur,
-                      height: 28,
-                      dragMode: dragMode,
-                      centerLabel: brief,
-                      onScrubStart: () => ref
-                          .read(playbackPositionProvider.notifier)
-                          .setScrubbing(true),
-                      onScrubUpdate: (ms) => ref
-                          .read(playbackPositionProvider.notifier)
-                          .setScrubbing(true, previewPositionMs: ms),
-                      onScrubCancel: () => ref
-                          .read(playbackPositionProvider.notifier)
-                          .setScrubbing(false),
-                      onSeekCommit: (ms) => unawaited(
-                        ref.read(engineControllerProvider).seekAndSync(ms),
-                      ),
-                    ),
-                    const SizedBox(height: 14),
-                    _pipelineStage(
-                      index: '1',
-                      title: l10n.pipelineStageAudio,
-                      body: audioSummary,
-                      glass: glass,
-                    ),
-                    _pipelineArrow(glass),
-                    _pipelineStage(
-                      index: '2',
-                      title: l10n.pipelineStageTrack,
-                      body: trackSummary,
-                      glass: glass,
-                    ),
-                    _pipelineArrow(glass),
-                    _pipelineStage(
-                      index: '3',
-                      title: l10n.pipelineStageOutput,
-                      body: outputSummary,
-                      glass: glass,
-                    ),
-                    _pipelineArrow(glass),
-                    _pipelineStage(
-                      index: '4',
-                      title: l10n.pipelineStageHardware,
-                      body: hardwareSummary,
-                      glass: glass,
-                      highlight: true,
-                    ),
-                  ],
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          if (anim == null || origin == null || origin.isEmpty) {
+            return BackdropFilter(
+              filter: ImageFilter.blur(sigmaX: 12, sigmaY: 12),
+              child: Container(
+                color: Colors.transparent,
+                alignment: Alignment.center,
+                padding: const EdgeInsets.symmetric(horizontal: 20),
+                child: GestureDetector(
+                  onTap: () {},
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 420),
+                    child: fullCard,
+                  ),
                 ),
               ),
-            ),
-          ),
-        ),
+            );
+          }
+
+          final screenW = constraints.maxWidth;
+          final screenH = constraints.maxHeight;
+          final targetW = math.min(screenW - 40.0, 420.0);
+          const targetH = 500.0;
+          final targetRect = Rect.fromCenter(
+            center: Offset(screenW * 0.5, screenH * 0.5),
+            width: targetW,
+            height: math.min(targetH, screenH - 48.0),
+          );
+
+          return AnimatedBuilder(
+            animation: anim,
+            builder: (context, _) {
+              final rawT = anim.value.clamp(0.0, 1.0);
+              final posT = const Cubic(0.22, 1.0, 0.36, 1.0).transform(rawT);
+              final sigma = 12.0 * Curves.easeOut.transform(rawT);
+              final curRect = Rect.lerp(origin, targetRect, posT) ?? targetRect;
+              final curRadius = lerpDouble(12.5, 24.0, posT) ?? 24.0;
+              final bodyAlpha = ((rawT - 0.22) / 0.55).clamp(0.0, 1.0);
+              final titleAlpha = ((rawT - 0.18) / 0.45).clamp(0.0, 1.0);
+
+              Widget morphLayer = Stack(
+                fit: StackFit.expand,
+                children: [
+                  Positioned.fromRect(
+                    rect: curRect,
+                    child: GestureDetector(
+                      onTap: () {},
+                      child: WindChimeGlassContainer(
+                        borderRadius: BorderRadius.circular(curRadius),
+                        padding: EdgeInsets.symmetric(
+                          horizontal: lerpDouble(0, 18, posT) ?? 18,
+                          vertical: lerpDouble(0, 18, posT) ?? 18,
+                        ),
+                        child: ClipRect(
+                          child: Column(
+                            mainAxisSize: MainAxisSize.max,
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              if (posT > 0.15)
+                                Opacity(
+                                  opacity: titleAlpha,
+                                  child: Padding(
+                                    padding: const EdgeInsets.only(bottom: 10),
+                                    child: Text(
+                                      l10n.pipelineTitle,
+                                      textAlign: TextAlign.center,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(
+                                        fontSize: 15.5,
+                                        fontWeight: FontWeight.w700,
+                                        color: glass.foregroundStrongColor,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              progressBar,
+                              if (posT > 0.22)
+                                Expanded(
+                                  child: Opacity(
+                                    opacity: bodyAlpha,
+                                    child: Padding(
+                                      padding: const EdgeInsets.only(top: 12),
+                                      child: SingleChildScrollView(
+                                        physics: const BouncingScrollPhysics(),
+                                        child: stagesBody,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              );
+
+              if (sigma > 0.05) {
+                morphLayer = BackdropFilter(
+                  filter: ImageFilter.blur(sigmaX: sigma, sigmaY: sigma),
+                  child: Container(color: Colors.transparent, child: morphLayer),
+                );
+              }
+              return morphLayer;
+            },
+          );
+        },
       ),
     );
   }
@@ -204,21 +323,13 @@ class WindChimeAudioPipelineModal extends ConsumerWidget {
     required String title,
     required String body,
     required WindChimeGlassTheme glass,
-    bool highlight = false,
   }) {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
       decoration: BoxDecoration(
         borderRadius: BorderRadius.circular(14),
-        color: highlight
-            ? glass.accentColor.withValues(alpha: 0.14)
-            : glass.activeChipSurfaceColor,
-        border: Border.all(
-          color: highlight
-              ? glass.accentColor.withValues(alpha: 0.45)
-              : glass.glassBorderColor,
-          width: 0.8,
-        ),
+        color: glass.activeChipSurfaceColor,
+        border: Border.all(color: glass.glassBorderColor, width: 0.8),
       ),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -228,9 +339,7 @@ class WindChimeAudioPipelineModal extends ConsumerWidget {
             height: 20,
             decoration: BoxDecoration(
               shape: BoxShape.circle,
-              color: highlight
-                  ? glass.accentColor
-                  : glass.foregroundMutedColor.withValues(alpha: 0.25),
+              color: glass.foregroundMutedColor.withValues(alpha: 0.25),
             ),
             alignment: Alignment.center,
             child: Text(
@@ -238,9 +347,7 @@ class WindChimeAudioPipelineModal extends ConsumerWidget {
               style: TextStyle(
                 fontSize: 10.5,
                 fontWeight: FontWeight.w800,
-                color: highlight
-                    ? Colors.black.withValues(alpha: 0.72)
-                    : glass.foregroundStrongColor,
+                color: glass.foregroundStrongColor,
               ),
             ),
           ),
@@ -275,13 +382,16 @@ class WindChimeAudioPipelineModal extends ConsumerWidget {
     );
   }
 
-  Widget _pipelineArrow(WindChimeGlassTheme glass) {
+  Widget _pipelineArrow(WindChimeGlassTheme glass, double phaseOffset) {
     return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 2),
-      child: Icon(
-        Icons.arrow_downward_rounded,
-        size: 14,
-        color: glass.foregroundMutedColor,
+      padding: const EdgeInsets.symmetric(vertical: 1.5),
+      child: Center(
+        child: WindChimeRacingChevrons(
+          direction: AxisDirection.down,
+          color: glass.foregroundMutedColor,
+          size: 10.0,
+          phaseOffset: phaseOffset,
+        ),
       ),
     );
   }

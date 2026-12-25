@@ -2595,14 +2595,16 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   AudioAdvancedOptionsDto dco_decode_audio_advanced_options_dto(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 5)
-      throw Exception('unexpected arr length: expect 5 but see ${arr.length}');
+    if (arr.length != 7)
+      throw Exception('unexpected arr length: expect 7 but see ${arr.length}');
     return AudioAdvancedOptionsDto(
       gaplessEnabled: dco_decode_bool(arr[0]),
       fadeEnabled: dco_decode_bool(arr[1]),
       fadeDurationMs: dco_decode_u_32(arr[2]),
       bufferPreset: dco_decode_audio_buffer_preset_dto(arr[3]),
-      srcMode: dco_decode_audio_src_mode_dto(arr[4]),
+      customBufferMs: dco_decode_u_32(arr[4]),
+      srcMode: dco_decode_audio_src_mode_dto(arr[5]),
+      shuffleKeepCurrentFirst: dco_decode_bool(arr[6]),
     );
   }
 
@@ -2630,8 +2632,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   AudioDiagnosticsDto dco_decode_audio_diagnostics_dto(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 11)
-      throw Exception('unexpected arr length: expect 11 but see ${arr.length}');
+    if (arr.length != 13)
+      throw Exception('unexpected arr length: expect 13 but see ${arr.length}');
     return AudioDiagnosticsDto(
       activeBackend: dco_decode_audio_backend_kind_dto(arr[0]),
       preferredBackend: dco_decode_audio_backend_preference_dto(arr[1]),
@@ -2642,8 +2644,10 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       fadeEnabled: dco_decode_bool(arr[6]),
       fadeDurationMs: dco_decode_u_32(arr[7]),
       bufferPreset: dco_decode_audio_buffer_preset_dto(arr[8]),
-      srcMode: dco_decode_audio_src_mode_dto(arr[9]),
-      xrunCount: dco_decode_u_64(arr[10]),
+      customBufferMs: dco_decode_u_32(arr[9]),
+      srcMode: dco_decode_audio_src_mode_dto(arr[10]),
+      shuffleKeepCurrentFirst: dco_decode_bool(arr[11]),
+      xrunCount: dco_decode_u_64(arr[12]),
     );
   }
 
@@ -2863,16 +2867,17 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   GroupedSearchResultDto dco_decode_grouped_search_result_dto(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 7)
-      throw Exception('unexpected arr length: expect 7 but see ${arr.length}');
+    if (arr.length != 8)
+      throw Exception('unexpected arr length: expect 8 but see ${arr.length}');
     return GroupedSearchResultDto(
       query: dco_decode_String(arr[0]),
       tracks: dco_decode_list_track_summary_dto(arr[1]),
       playlists: dco_decode_list_search_group_match_dto(arr[2]),
       albums: dco_decode_list_search_group_match_dto(arr[3]),
       artists: dco_decode_list_search_group_match_dto(arr[4]),
-      genres: dco_decode_list_search_group_match_dto(arr[5]),
-      folders: dco_decode_list_search_group_match_dto(arr[6]),
+      albumArtists: dco_decode_list_search_group_match_dto(arr[5]),
+      genres: dco_decode_list_search_group_match_dto(arr[6]),
+      folders: dco_decode_list_search_group_match_dto(arr[7]),
     );
   }
 
@@ -3679,13 +3684,17 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_fadeEnabled = sse_decode_bool(deserializer);
     var var_fadeDurationMs = sse_decode_u_32(deserializer);
     var var_bufferPreset = sse_decode_audio_buffer_preset_dto(deserializer);
+    var var_customBufferMs = sse_decode_u_32(deserializer);
     var var_srcMode = sse_decode_audio_src_mode_dto(deserializer);
+    var var_shuffleKeepCurrentFirst = sse_decode_bool(deserializer);
     return AudioAdvancedOptionsDto(
       gaplessEnabled: var_gaplessEnabled,
       fadeEnabled: var_fadeEnabled,
       fadeDurationMs: var_fadeDurationMs,
       bufferPreset: var_bufferPreset,
+      customBufferMs: var_customBufferMs,
       srcMode: var_srcMode,
+      shuffleKeepCurrentFirst: var_shuffleKeepCurrentFirst,
     );
   }
 
@@ -3734,7 +3743,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_fadeEnabled = sse_decode_bool(deserializer);
     var var_fadeDurationMs = sse_decode_u_32(deserializer);
     var var_bufferPreset = sse_decode_audio_buffer_preset_dto(deserializer);
+    var var_customBufferMs = sse_decode_u_32(deserializer);
     var var_srcMode = sse_decode_audio_src_mode_dto(deserializer);
+    var var_shuffleKeepCurrentFirst = sse_decode_bool(deserializer);
     var var_xrunCount = sse_decode_u_64(deserializer);
     return AudioDiagnosticsDto(
       activeBackend: var_activeBackend,
@@ -3746,7 +3757,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       fadeEnabled: var_fadeEnabled,
       fadeDurationMs: var_fadeDurationMs,
       bufferPreset: var_bufferPreset,
+      customBufferMs: var_customBufferMs,
       srcMode: var_srcMode,
+      shuffleKeepCurrentFirst: var_shuffleKeepCurrentFirst,
       xrunCount: var_xrunCount,
     );
   }
@@ -4004,6 +4017,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_playlists = sse_decode_list_search_group_match_dto(deserializer);
     var var_albums = sse_decode_list_search_group_match_dto(deserializer);
     var var_artists = sse_decode_list_search_group_match_dto(deserializer);
+    var var_albumArtists = sse_decode_list_search_group_match_dto(deserializer);
     var var_genres = sse_decode_list_search_group_match_dto(deserializer);
     var var_folders = sse_decode_list_search_group_match_dto(deserializer);
     return GroupedSearchResultDto(
@@ -4012,6 +4026,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       playlists: var_playlists,
       albums: var_albums,
       artists: var_artists,
+      albumArtists: var_albumArtists,
       genres: var_genres,
       folders: var_folders,
     );
@@ -5160,7 +5175,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_bool(self.fadeEnabled, serializer);
     sse_encode_u_32(self.fadeDurationMs, serializer);
     sse_encode_audio_buffer_preset_dto(self.bufferPreset, serializer);
+    sse_encode_u_32(self.customBufferMs, serializer);
     sse_encode_audio_src_mode_dto(self.srcMode, serializer);
+    sse_encode_bool(self.shuffleKeepCurrentFirst, serializer);
   }
 
   @protected
@@ -5205,7 +5222,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_bool(self.fadeEnabled, serializer);
     sse_encode_u_32(self.fadeDurationMs, serializer);
     sse_encode_audio_buffer_preset_dto(self.bufferPreset, serializer);
+    sse_encode_u_32(self.customBufferMs, serializer);
     sse_encode_audio_src_mode_dto(self.srcMode, serializer);
+    sse_encode_bool(self.shuffleKeepCurrentFirst, serializer);
     sse_encode_u_64(self.xrunCount, serializer);
   }
 
@@ -5436,6 +5455,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_list_search_group_match_dto(self.playlists, serializer);
     sse_encode_list_search_group_match_dto(self.albums, serializer);
     sse_encode_list_search_group_match_dto(self.artists, serializer);
+    sse_encode_list_search_group_match_dto(self.albumArtists, serializer);
     sse_encode_list_search_group_match_dto(self.genres, serializer);
     sse_encode_list_search_group_match_dto(self.folders, serializer);
   }

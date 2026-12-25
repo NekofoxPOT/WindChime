@@ -564,34 +564,26 @@ class _WindChimeTrackDetailCardOverlayState
       borderRadius: BorderRadius.circular(18),
       pressedScale: 0.94,
       onTap: onTap,
-      builder: (_, fg, _) => DecoratedBox(
-        decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(18),
-          color: destructive
-              ? const Color(0xFFE05263).withValues(alpha: 0.12)
-              : Colors.transparent,
-        ),
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 8),
-          child: Row(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              Icon(icon, size: 14.5, color: destructive ? tint : fg),
-              const SizedBox(width: 4.5),
-              Flexible(
-                child: Text(
-                  label,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontSize: 11.5,
-                    fontWeight: FontWeight.w600,
-                    color: destructive ? tint : fg,
-                  ),
+      builder: (_, fg, _) => Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 8),
+        child: Row(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Icon(icon, size: 14.5, color: destructive ? tint : fg),
+            const SizedBox(width: 4.5),
+            Flexible(
+              child: Text(
+                label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.w600,
+                  color: destructive ? tint : fg,
                 ),
               ),
-            ],
-          ),
+            ),
+          ],
         ),
       ),
     );

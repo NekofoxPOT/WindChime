@@ -43,6 +43,7 @@ class WindChimePlayerPage extends ConsumerStatefulWidget {
 }
 
 class _WindChimePlayerPageState extends ConsumerState<WindChimePlayerPage> {
+  final GlobalKey _sleepBtnKey = GlobalKey();
   HardwareVolumeSnapshot _hwVolume = const HardwareVolumeSnapshot(
     current: 8,
     max: 15,
@@ -454,6 +455,7 @@ class _WindChimePlayerPageState extends ConsumerState<WindChimePlayerPage> {
           top: 40,
           right: 0,
           child: WindChimeTactileButton(
+            key: _sleepBtnKey,
             useGlassContainer: true,
             width: 40,
             height: 40,
@@ -465,9 +467,15 @@ class _WindChimePlayerPageState extends ConsumerState<WindChimePlayerPage> {
             semanticLabel: l10n.sleepTimer,
             onTap: () {
               WindChimeHaptics.tap();
+              Rect? originRect;
+              final box =
+                  _sleepBtnKey.currentContext?.findRenderObject() as RenderBox?;
+              if (box != null && box.hasSize) {
+                originRect = box.localToGlobal(Offset.zero) & box.size;
+              }
               ref
                   .read(shellNavigationProvider.notifier)
-                  .openModal(ActiveModalKind.sleepTimer);
+                  .openModal(ActiveModalKind.sleepTimer, originRect: originRect);
             },
             builder: (_, fg, _) => WindChimeIcon(
               WindChimeIconData.sleepTimer,
@@ -841,14 +849,24 @@ class _WindChimePlayerPageState extends ConsumerState<WindChimePlayerPage> {
 
 /// Isolated 5Hz consumer for Page 1's bottom progress bar so 200ms ticks NEVER
 /// rebuild the Vinyl Disc, Title pills, or Transport buttons!
-class _PlayerProgressBarSlot extends ConsumerWidget {
+class _PlayerProgressBarSlot extends ConsumerStatefulWidget {
   const _PlayerProgressBarSlot();
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<_PlayerProgressBarSlot> createState() =>
+      _PlayerProgressBarSlotState();
+}
+
+class _PlayerProgressBarSlotState
+    extends ConsumerState<_PlayerProgressBarSlot> {
+  final GlobalKey _barKey = GlobalKey();
+
+  @override
+  Widget build(BuildContext context) {
     final pos = ref.watch(playbackPositionProvider);
     final fallbackDur = ref.watch(playbackProvider.select((s) => s.durationMs));
     final track = ref.watch(playbackProvider.select((s) => s.track));
+    final isPlaying = ref.watch(playbackProvider.select((s) => s.isPlaying));
     final diag = ref.watch(
       engineBootstrapProvider.select((s) => s.diagnostics),
     );
@@ -871,16 +889,28 @@ class _PlayerProgressBarSlot extends ConsumerWidget {
         : null;
 
     return WindChimeCapsuleProgressBar(
+      key: _barKey,
       positionMs: pos.positionMs,
       durationMs: dur,
       height: 25.0,
       dragMode: dragMode,
       centerLabel: brief,
+      animateChevrons: isPlaying,
       onLongPress: () {
         WindChimeHaptics.heavy();
+        Rect? originRect;
+        final box = _barKey.currentContext?.findRenderObject() as RenderBox?;
+        if (box != null && box.hasSize) {
+          final raw = box.localToGlobal(Offset.zero) & box.size;
+          originRect = Rect.fromCenter(
+            center: raw.center,
+            width: raw.width,
+            height: 25.0,
+          );
+        }
         ref
             .read(shellNavigationProvider.notifier)
-            .openModal(ActiveModalKind.audioPipeline);
+            .openModal(ActiveModalKind.audioPipeline, originRect: originRect);
       },
       onScrubStart: () =>
           ref.read(playbackPositionProvider.notifier).setScrubbing(true),

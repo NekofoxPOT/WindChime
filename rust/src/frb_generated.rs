@@ -2575,13 +2575,17 @@ impl SseDecode for crate::api::dto::AudioAdvancedOptionsDto {
         let mut var_fadeDurationMs = <u32>::sse_decode(deserializer);
         let mut var_bufferPreset =
             <crate::api::dto::AudioBufferPresetDto>::sse_decode(deserializer);
+        let mut var_customBufferMs = <u32>::sse_decode(deserializer);
         let mut var_srcMode = <crate::api::dto::AudioSrcModeDto>::sse_decode(deserializer);
+        let mut var_shuffleKeepCurrentFirst = <bool>::sse_decode(deserializer);
         return crate::api::dto::AudioAdvancedOptionsDto {
             gapless_enabled: var_gaplessEnabled,
             fade_enabled: var_fadeEnabled,
             fade_duration_ms: var_fadeDurationMs,
             buffer_preset: var_bufferPreset,
+            custom_buffer_ms: var_customBufferMs,
             src_mode: var_srcMode,
+            shuffle_keep_current_first: var_shuffleKeepCurrentFirst,
         };
     }
 }
@@ -2623,6 +2627,7 @@ impl SseDecode for crate::api::dto::AudioBufferPresetDto {
             0 => crate::api::dto::AudioBufferPresetDto::LowLatency,
             1 => crate::api::dto::AudioBufferPresetDto::Balanced,
             2 => crate::api::dto::AudioBufferPresetDto::Stable,
+            3 => crate::api::dto::AudioBufferPresetDto::Custom,
             _ => unreachable!("Invalid variant for AudioBufferPresetDto: {}", inner),
         };
     }
@@ -2643,7 +2648,9 @@ impl SseDecode for crate::api::dto::AudioDiagnosticsDto {
         let mut var_fadeDurationMs = <u32>::sse_decode(deserializer);
         let mut var_bufferPreset =
             <crate::api::dto::AudioBufferPresetDto>::sse_decode(deserializer);
+        let mut var_customBufferMs = <u32>::sse_decode(deserializer);
         let mut var_srcMode = <crate::api::dto::AudioSrcModeDto>::sse_decode(deserializer);
+        let mut var_shuffleKeepCurrentFirst = <bool>::sse_decode(deserializer);
         let mut var_xrunCount = <u64>::sse_decode(deserializer);
         return crate::api::dto::AudioDiagnosticsDto {
             active_backend: var_activeBackend,
@@ -2655,7 +2662,9 @@ impl SseDecode for crate::api::dto::AudioDiagnosticsDto {
             fade_enabled: var_fadeEnabled,
             fade_duration_ms: var_fadeDurationMs,
             buffer_preset: var_bufferPreset,
+            custom_buffer_ms: var_customBufferMs,
             src_mode: var_srcMode,
+            shuffle_keep_current_first: var_shuffleKeepCurrentFirst,
             xrun_count: var_xrunCount,
         };
     }
@@ -2686,11 +2695,11 @@ impl SseDecode for crate::api::dto::AudioSrcModeDto {
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
         let mut inner = <i32>::sse_decode(deserializer);
         return match inner {
-            0 => crate::api::dto::AudioSrcModeDto::FollowSource,
-            1 => crate::api::dto::AudioSrcModeDto::Fixed48k,
-            2 => crate::api::dto::AudioSrcModeDto::Fixed96k,
-            3 => crate::api::dto::AudioSrcModeDto::Fixed192k,
-            4 => crate::api::dto::AudioSrcModeDto::SystemDefault,
+            0 => crate::api::dto::AudioSrcModeDto::Disabled,
+            1 => crate::api::dto::AudioSrcModeDto::Fixed44k1,
+            2 => crate::api::dto::AudioSrcModeDto::Fixed48k,
+            3 => crate::api::dto::AudioSrcModeDto::Fixed96k,
+            4 => crate::api::dto::AudioSrcModeDto::Fixed192k,
             _ => unreachable!("Invalid variant for AudioSrcModeDto: {}", inner),
         };
     }
@@ -2875,6 +2884,8 @@ impl SseDecode for crate::api::dto::GroupedSearchResultDto {
             <Vec<crate::api::dto::SearchGroupMatchDto>>::sse_decode(deserializer);
         let mut var_albums = <Vec<crate::api::dto::SearchGroupMatchDto>>::sse_decode(deserializer);
         let mut var_artists = <Vec<crate::api::dto::SearchGroupMatchDto>>::sse_decode(deserializer);
+        let mut var_albumArtists =
+            <Vec<crate::api::dto::SearchGroupMatchDto>>::sse_decode(deserializer);
         let mut var_genres = <Vec<crate::api::dto::SearchGroupMatchDto>>::sse_decode(deserializer);
         let mut var_folders = <Vec<crate::api::dto::SearchGroupMatchDto>>::sse_decode(deserializer);
         return crate::api::dto::GroupedSearchResultDto {
@@ -2883,6 +2894,7 @@ impl SseDecode for crate::api::dto::GroupedSearchResultDto {
             playlists: var_playlists,
             albums: var_albums,
             artists: var_artists,
+            album_artists: var_albumArtists,
             genres: var_genres,
             folders: var_folders,
         };
@@ -4390,7 +4402,9 @@ impl flutter_rust_bridge::IntoDart for crate::api::dto::AudioAdvancedOptionsDto 
             self.fade_enabled.into_into_dart().into_dart(),
             self.fade_duration_ms.into_into_dart().into_dart(),
             self.buffer_preset.into_into_dart().into_dart(),
+            self.custom_buffer_ms.into_into_dart().into_dart(),
             self.src_mode.into_into_dart().into_dart(),
+            self.shuffle_keep_current_first.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -4460,6 +4474,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::dto::AudioBufferPresetDto {
             Self::LowLatency => 0.into_dart(),
             Self::Balanced => 1.into_dart(),
             Self::Stable => 2.into_dart(),
+            Self::Custom => 3.into_dart(),
             _ => unreachable!(),
         }
     }
@@ -4490,7 +4505,9 @@ impl flutter_rust_bridge::IntoDart for crate::api::dto::AudioDiagnosticsDto {
             self.fade_enabled.into_into_dart().into_dart(),
             self.fade_duration_ms.into_into_dart().into_dart(),
             self.buffer_preset.into_into_dart().into_dart(),
+            self.custom_buffer_ms.into_into_dart().into_dart(),
             self.src_mode.into_into_dart().into_dart(),
+            self.shuffle_keep_current_first.into_into_dart().into_dart(),
             self.xrun_count.into_into_dart().into_dart(),
         ]
         .into_dart()
@@ -4540,11 +4557,11 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::dto::AudioFormatDto>
 impl flutter_rust_bridge::IntoDart for crate::api::dto::AudioSrcModeDto {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
         match self {
-            Self::FollowSource => 0.into_dart(),
-            Self::Fixed48k => 1.into_dart(),
-            Self::Fixed96k => 2.into_dart(),
-            Self::Fixed192k => 3.into_dart(),
-            Self::SystemDefault => 4.into_dart(),
+            Self::Disabled => 0.into_dart(),
+            Self::Fixed44k1 => 1.into_dart(),
+            Self::Fixed48k => 2.into_dart(),
+            Self::Fixed96k => 3.into_dart(),
+            Self::Fixed192k => 4.into_dart(),
             _ => unreachable!(),
         }
     }
@@ -4778,6 +4795,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::dto::GroupedSearchResultDto {
             self.playlists.into_into_dart().into_dart(),
             self.albums.into_into_dart().into_dart(),
             self.artists.into_into_dart().into_dart(),
+            self.album_artists.into_into_dart().into_dart(),
             self.genres.into_into_dart().into_dart(),
             self.folders.into_into_dart().into_dart(),
         ]
@@ -5821,7 +5839,9 @@ impl SseEncode for crate::api::dto::AudioAdvancedOptionsDto {
         <bool>::sse_encode(self.fade_enabled, serializer);
         <u32>::sse_encode(self.fade_duration_ms, serializer);
         <crate::api::dto::AudioBufferPresetDto>::sse_encode(self.buffer_preset, serializer);
+        <u32>::sse_encode(self.custom_buffer_ms, serializer);
         <crate::api::dto::AudioSrcModeDto>::sse_encode(self.src_mode, serializer);
+        <bool>::sse_encode(self.shuffle_keep_current_first, serializer);
     }
 }
 
@@ -5870,6 +5890,7 @@ impl SseEncode for crate::api::dto::AudioBufferPresetDto {
                 crate::api::dto::AudioBufferPresetDto::LowLatency => 0,
                 crate::api::dto::AudioBufferPresetDto::Balanced => 1,
                 crate::api::dto::AudioBufferPresetDto::Stable => 2,
+                crate::api::dto::AudioBufferPresetDto::Custom => 3,
                 _ => {
                     unimplemented!("");
                 }
@@ -5894,7 +5915,9 @@ impl SseEncode for crate::api::dto::AudioDiagnosticsDto {
         <bool>::sse_encode(self.fade_enabled, serializer);
         <u32>::sse_encode(self.fade_duration_ms, serializer);
         <crate::api::dto::AudioBufferPresetDto>::sse_encode(self.buffer_preset, serializer);
+        <u32>::sse_encode(self.custom_buffer_ms, serializer);
         <crate::api::dto::AudioSrcModeDto>::sse_encode(self.src_mode, serializer);
+        <bool>::sse_encode(self.shuffle_keep_current_first, serializer);
         <u64>::sse_encode(self.xrun_count, serializer);
     }
 }
@@ -5928,11 +5951,11 @@ impl SseEncode for crate::api::dto::AudioSrcModeDto {
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
         <i32>::sse_encode(
             match self {
-                crate::api::dto::AudioSrcModeDto::FollowSource => 0,
-                crate::api::dto::AudioSrcModeDto::Fixed48k => 1,
-                crate::api::dto::AudioSrcModeDto::Fixed96k => 2,
-                crate::api::dto::AudioSrcModeDto::Fixed192k => 3,
-                crate::api::dto::AudioSrcModeDto::SystemDefault => 4,
+                crate::api::dto::AudioSrcModeDto::Disabled => 0,
+                crate::api::dto::AudioSrcModeDto::Fixed44k1 => 1,
+                crate::api::dto::AudioSrcModeDto::Fixed48k => 2,
+                crate::api::dto::AudioSrcModeDto::Fixed96k => 3,
+                crate::api::dto::AudioSrcModeDto::Fixed192k => 4,
                 _ => {
                     unimplemented!("");
                 }
@@ -6070,6 +6093,7 @@ impl SseEncode for crate::api::dto::GroupedSearchResultDto {
         <Vec<crate::api::dto::SearchGroupMatchDto>>::sse_encode(self.playlists, serializer);
         <Vec<crate::api::dto::SearchGroupMatchDto>>::sse_encode(self.albums, serializer);
         <Vec<crate::api::dto::SearchGroupMatchDto>>::sse_encode(self.artists, serializer);
+        <Vec<crate::api::dto::SearchGroupMatchDto>>::sse_encode(self.album_artists, serializer);
         <Vec<crate::api::dto::SearchGroupMatchDto>>::sse_encode(self.genres, serializer);
         <Vec<crate::api::dto::SearchGroupMatchDto>>::sse_encode(self.folders, serializer);
     }

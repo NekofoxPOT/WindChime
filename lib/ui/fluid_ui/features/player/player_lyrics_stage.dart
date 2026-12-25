@@ -5,16 +5,16 @@ import 'dart:ui' show lerpDouble;
 import 'package:flutter/rendering.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:windchime/core/l10n/windchime_l10n.dart';
 import 'package:windchime/core/platform/windchime_haptics.dart';
 import 'package:windchime/core/state/windchime_state.dart';
+import 'package:windchime/src/rust/api/dto.dart';
+import 'package:windchime/ui/fluid_ui/features/player/vinyl_cover_disc.dart';
 import 'package:windchime/ui/fluid_ui/theme/windchime_glass_theme.dart';
-import 'package:windchime/core/l10n/windchime_l10n.dart';
 import 'package:windchime/ui/fluid_ui/theme/windchime_motion.dart';
 import 'package:windchime/ui/fluid_ui/widgets/feather_mask.dart';
 import 'package:windchime/ui/fluid_ui/widgets/glass_container.dart';
 import 'package:windchime/ui/fluid_ui/widgets/tactile_glass_button.dart';
-import 'package:windchime/ui/fluid_ui/features/player/vinyl_cover_disc.dart';
-import 'package:windchime/src/rust/api/dto.dart';
 
 /// Silky fluid deceleration curve (zero sticky pause, zero rubbery overshoot).
 const Curve _kFluidDecelCurve = Cubic(0.22, 1.0, 0.36, 1.0);
@@ -44,13 +44,14 @@ int findActiveLyricIndex(List<LyricLineDto> lines, int positionMs) {
   return ans;
 }
 
-/// Computes horizontal directional staggered offset & opacity for Cover <-> Lyrics switching.
+/// Computes horizontal directional staggered offset & opacity for Cover <-> Lyrics and
+/// Lyrics-mode horizontal track switching:
 ///
-/// - `direction == +1` (user swiped LEFT): outgoing glides smoothly LEFT (`-dx`, continuing
-///   from exact 1:1 release offset [startDragDx] with zero rebound), incoming cascades in
-///   tier-by-tier from RIGHT (`+dx -> 0`).
-/// - `direction == -1` (user swiped RIGHT): outgoing glides smoothly RIGHT (`+dx`), incoming
-///   cascades in tier-by-tier from LEFT (`-dx -> 0`).
+/// - `direction == +1` (user swiped LEFT / Next track): outgoing glides smoothly LEFT
+///   (`-dx`, continuing from exact 1:1 release offset [startDragDx] with zero rebound),
+///   incoming cascades in tier-by-tier from RIGHT to LEFT (`+dx -> 0`).
+/// - `direction == -1` (user swiped RIGHT / Previous track): outgoing glides smoothly RIGHT
+///   (`+dx`), incoming cascades in tier-by-tier from LEFT to RIGHT (`-dx -> 0`).
 ({double dx, double opacity}) computeDirectionalStaggerTransform({
   required double progress,
   required int tierIndex,
@@ -88,17 +89,7 @@ int findActiveLyricIndex(List<LyricLineDto> lines, int positionMs) {
   }
 }
 
-/// Computes lockstep full-viewport vertical reel transform for track switching:
-///
-/// - `trackDirection == +1` (Next track / 下一首):
-///   - Outgoing old lyrics slide **UP** out (`0 -> -travelPx`);
-///   - Incoming new lyrics slide **UP from bottom** in (`+travelPx -> 0`).
-/// - `trackDirection == -1` (Previous track / 上一首):
-///   - Outgoing old lyrics slide **DOWN** out (`0 -> +travelPx`);
-///   - Incoming new lyrics slide **DOWN from top** in (`-travelPx -> 0`).
-///
-/// Both layers share the exact same fluid curve so `|inDy - outDy| == travelPx` at every
-/// frame — old and new lyrics NEVER overlap by even 1 pixel!
+/// Preserved pure lockstep vertical reel transform math helper.
 ({double dy, double opacity}) computeTrackRollTransform({
   required double progress,
   required int trackDirection,
@@ -110,15 +101,12 @@ int findActiveLyricIndex(List<LyricLineDto> lines, int positionMs) {
   final eased = _kFluidDecelCurve.transform(p);
 
   if (!isEntering) {
-    // Next (+1): old slides UP (0 -> -travelPx); Prev (-1): old slides DOWN (0 -> +travelPx)
     final fadeT = (p / 0.72).clamp(0.0, 1.0);
     return (
       dy: -dir * travelPx * eased,
       opacity: (1.0 - Curves.easeOut.transform(fadeT)).clamp(0.0, 1.0),
     );
   } else {
-    // Next (+1): new slides UP from bottom (+travelPx -> 0);
-    // Prev (-1): new slides DOWN from top (-travelPx -> 0).
     final fadeT = ((p - 0.08) / 0.50).clamp(0.0, 1.0);
     return (
       dy: dir * travelPx * (1.0 - eased),
@@ -127,8 +115,21 @@ int findActiveLyricIndex(List<LyricLineDto> lines, int positionMs) {
   }
 }
 
+/// Derives the 720px cached medium cover path from a queue item's 128px thumb path
+/// (written atomically together by `windchime_visual`).
+String? _deriveMediumCoverPath(String? thumbPath) {
+  if (thumbPath == null || thumbPath.isEmpty) return null;
+  if (thumbPath.contains('/thumb/')) {
+    return thumbPath.replaceFirst('/thumb/', '/medium/');
+  }
+  if (thumbPath.contains('\\thumb\\')) {
+    return thumbPath.replaceFirst('\\thumb\\', '\\medium\\');
+  }
+  return thumbPath;
+}
+
 /// Upper 50% Player Stage switching between the rotating Vinyl Album Cover and the
-/// Liquid Glass Synchronized Lyrics view via smooth 1:1 left/right swipes.
+/// Liquid Glass Synchronized Lyrics view with 1:1 finger-following horizontal track switches.
 class WindChimePlayerCoverLyricsStage extends ConsumerStatefulWidget {
   const WindChimePlayerCoverLyricsStage({
     super.key,
@@ -176,18 +177,43 @@ class _WindChimePlayerCoverLyricsStageState
 
   late final AnimationController _transitionCtrl;
   late final AnimationController _dragResetCtrl;
+  late final AnimationController _coverSlideCtrl;
+  final ValueNotifier<double> _activeVinylAngleSpy = ValueNotifier<double>(0.0);
 
   late bool _currentShowLyrics;
   bool _fromShowLyrics = false;
   bool _transitioning = false;
   bool _verticalTapTransition = false;
-  int _direction = 1; // +1: swiped left (enter from right), -1: swiped right (enter from left)
+  int _direction = 1;
+
+  // Cover disc-slide track-switch state (zero Element unmount, zero angle/shape jump!)
+  String? _outgoingCoverPath;
+  int? _outgoingTrackId;
+  bool _outgoingWasPlaying = false;
+  double _outgoingCoverAngleDeg = 0.0;
+  int _coverSlideDir = 1;
+  double _coverExitStartDx = 0.0;
+  double _coverIncomingStartDx = 0.0;
+  bool _coverSliding = false;
+  bool _pendingCoverSwipeSwitch = false;
+  int? _pendingCoverSwipeSourceTrackId;
+  String? _coverIncomingPeekPath;
+  int? _coverIncomingPeekTrackId;
+  Timer? _pendingCoverFallbackTimer;
+
+  // Optimistic lyrics horizontal swipe trigger forwarded to viewport (zero rebound!)
+  int _optimisticLyricsSwipeSeq = 0;
+  int _optimisticLyricsSwipeDir = 1;
+  double _optimisticLyricsSwipeStartDx = 0.0;
 
   double _dragRawDx = 0.0;
   double _dragVisualDx = 0.0;
   double _dragResetStartDx = 0.0;
   double _exitStartDragDx = 0.0;
+  double _verticalDragDy = 0.0;
   bool _isDragging = false;
+
+  double get _coverTravelPx => math.max(widget.width * 0.92, widget.coverSize + 36.0);
 
   @override
   void initState() {
@@ -198,7 +224,7 @@ class _WindChimePlayerCoverLyricsStageState
 
     _transitionCtrl = AnimationController(
       vsync: this,
-      duration: const Duration(milliseconds: 400),
+      duration: const Duration(milliseconds: 380),
     )..addStatusListener((status) {
         if (status == AnimationStatus.completed && mounted) {
           setState(() {
@@ -212,19 +238,113 @@ class _WindChimePlayerCoverLyricsStageState
 
     _dragResetCtrl = AnimationController(
       vsync: this,
-      duration: const Duration(milliseconds: 200),
+      duration: const Duration(milliseconds: 220),
     )..addListener(() {
-        if (!mounted || _isDragging || _transitioning) return;
-        final t = Curves.easeOutCubic.transform(_dragResetCtrl.value);
+        if (!mounted || _isDragging || _transitioning || _coverSliding) return;
+        final t = _kFluidDecelCurve.transform(_dragResetCtrl.value);
         setState(() {
           _dragVisualDx = _dragResetStartDx * (1.0 - t);
         });
       });
+
+    _coverSlideCtrl = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 320),
+    )..addStatusListener((status) {
+        if (status == AnimationStatus.completed && mounted) {
+          setState(() {
+            _coverSliding = false;
+            _outgoingCoverPath = null;
+            _outgoingTrackId = null;
+            _outgoingWasPlaying = false;
+            _outgoingCoverAngleDeg = 0.0;
+            _coverExitStartDx = 0.0;
+            _coverIncomingStartDx = 0.0;
+            if (!_pendingCoverSwipeSwitch) {
+              _coverIncomingPeekPath = null;
+              _coverIncomingPeekTrackId = null;
+            }
+          });
+        }
+      });
+    _coverSlideCtrl.value = 1.0;
+  }
+
+  ({int trackId, String? coverPath})? _resolveAdjacentTrack(int dir) {
+    final playMode = ref.read(playbackProvider.select((s) => s.playMode));
+    if (playMode == PlayModeDto.shuffle) return null;
+    final queue = ref.read(queueProvider);
+    final cur = queue.currentIndex;
+    final total = queue.totalCount;
+    if (cur == null || total <= 1) return null;
+
+    int? nextIdx;
+    if (dir >= 0) {
+      if (cur + 1 < total) {
+        nextIdx = cur + 1;
+      } else if (playMode == PlayModeDto.listLoop ||
+          playMode == PlayModeDto.singleLoop) {
+        nextIdx = 0;
+      }
+    } else {
+      if (cur - 1 >= 0) {
+        nextIdx = cur - 1;
+      } else if (playMode == PlayModeDto.listLoop ||
+          playMode == PlayModeDto.singleLoop) {
+        nextIdx = total - 1;
+      }
+    }
+    if (nextIdx == null) return null;
+    final item = queue.loadedItems[nextIdx];
+    if (item == null) return null;
+    return (
+      trackId: item.trackId,
+      coverPath: _deriveMediumCoverPath(item.thumbCoverPath),
+    );
   }
 
   @override
   void didUpdateWidget(covariant WindChimePlayerCoverLyricsStage oldWidget) {
     super.didUpdateWidget(oldWidget);
+    // Track switched (confirmed from Rust)
+    if (oldWidget.trackId != null &&
+        widget.trackId != null &&
+        oldWidget.trackId != widget.trackId) {
+      _pendingCoverFallbackTimer?.cancel();
+      if (_pendingCoverSwipeSwitch) {
+        // Optimistic swipe slide is already gliding smoothly from exact finger offset —
+        // seamlessly promote real track without restarting the animation (ZERO hitch!).
+        setState(() {
+          _pendingCoverSwipeSwitch = false;
+          _pendingCoverSwipeSourceTrackId = null;
+          _coverIncomingPeekPath = null;
+          _coverIncomingPeekTrackId = null;
+        });
+      } else {
+        // Triggered via Prev/Next buttons or natural auto-advance
+        _dragResetCtrl.stop();
+        final dir = widget.trackSwitchDirection < 0 ? -1 : 1;
+        final travel = _coverTravelPx;
+        setState(() {
+          _outgoingCoverPath = oldWidget.coverPath;
+          _outgoingTrackId = oldWidget.trackId;
+          _outgoingWasPlaying = oldWidget.isPlaying;
+          _outgoingCoverAngleDeg = _activeVinylAngleSpy.value;
+          _coverSlideDir = dir;
+          _coverExitStartDx = _dragVisualDx;
+          _coverIncomingStartDx = dir * travel + _dragVisualDx;
+          _coverIncomingPeekPath = null;
+          _coverIncomingPeekTrackId = null;
+          _coverSliding = true;
+          _dragRawDx = 0.0;
+          _dragVisualDx = 0.0;
+          _isDragging = false;
+        });
+        _coverSlideCtrl
+          ..duration = const Duration(milliseconds: 320)
+          ..forward(from: 0.0);
+      }
+    }
     if (oldWidget.showLyrics != widget.showLyrics) {
       _dragResetCtrl.stop();
       setState(() {
@@ -232,7 +352,6 @@ class _WindChimePlayerCoverLyricsStageState
         _currentShowLyrics = widget.showLyrics;
         _direction = widget.transitionDirection < 0 ? -1 : 1;
         _transitioning = true;
-        // Latch exact 1:1 release drag offset so outgoing glides away with zero rebound!
         _exitStartDragDx = _dragVisualDx;
         _dragRawDx = 0.0;
         _dragVisualDx = 0.0;
@@ -244,8 +363,11 @@ class _WindChimePlayerCoverLyricsStageState
 
   @override
   void dispose() {
+    _pendingCoverFallbackTimer?.cancel();
     _transitionCtrl.dispose();
     _dragResetCtrl.dispose();
+    _coverSlideCtrl.dispose();
+    _activeVinylAngleSpy.dispose();
     super.dispose();
   }
 
@@ -261,6 +383,17 @@ class _WindChimePlayerCoverLyricsStageState
   void _onHorizontalDragStart(DragStartDetails details) {
     if (_transitioning) return;
     _dragResetCtrl.stop();
+    if (_coverSliding) {
+      // Allow uninterrupted rapid re-grab mid-slide!
+      _coverSlideCtrl.stop();
+      _pendingCoverFallbackTimer?.cancel();
+      _coverSliding = false;
+      _outgoingCoverPath = null;
+      _outgoingTrackId = null;
+      _pendingCoverSwipeSwitch = false;
+      _coverIncomingPeekPath = null;
+      _coverIncomingPeekTrackId = null;
+    }
     setState(() {
       _isDragging = true;
       _dragRawDx = 0.0;
@@ -272,7 +405,7 @@ class _WindChimePlayerCoverLyricsStageState
     if (!_isDragging || _transitioning) return;
     _dragRawDx += details.delta.dx;
     setState(() {
-      // Smooth 1:1 finger tracking (ZERO sticky/viscous damping!)
+      // True 1:1 finger tracking (zero rubbery damping or lag!)
       _dragVisualDx = _dragRawDx.clamp(-widget.width, widget.width);
     });
   }
@@ -281,6 +414,7 @@ class _WindChimePlayerCoverLyricsStageState
     if (!_isDragging) return;
     final velocity = details.primaryVelocity ?? 0.0;
     final rawDx = _dragRawDx;
+    final releaseDx = _dragVisualDx;
     _isDragging = false;
     _dragRawDx = 0.0;
 
@@ -295,16 +429,78 @@ class _WindChimePlayerCoverLyricsStageState
     final swipedLeft = rawDx.abs() >= 10.0 ? rawDx < 0 : velocity < 0;
     final int dir = swipedLeft ? 1 : -1;
 
-    // W38: Cover horizontal swipe can switch Next/Previous track when configured.
-    if (!_currentShowLyrics &&
-        widget.coverSwipeAction == CoverSwipeAction.track) {
+    if (widget.onRequestSwitchTrack != null) {
       WindChimeHaptics.tap();
+
+      if (!_currentShowLyrics && widget.trackId != null) {
+        // Optimistic immediate sleeve-slide from exact release pixel offset (ZERO rebound!)
+        final travel = _coverTravelPx;
+        final adjacent = _resolveAdjacentTrack(dir);
+        final remainingRatio = ((travel - releaseDx.abs()) / travel).clamp(
+          0.25,
+          1.0,
+        );
+        final velocityFactor = (velocity.abs() / 1600.0).clamp(0.0, 0.35);
+        final durMs = ((310 * remainingRatio) * (1.0 - velocityFactor))
+            .round()
+            .clamp(190, 320);
+
+        _pendingCoverFallbackTimer?.cancel();
+        setState(() {
+          _outgoingCoverPath = widget.coverPath;
+          _outgoingTrackId = widget.trackId;
+          _outgoingWasPlaying = widget.isPlaying;
+          _outgoingCoverAngleDeg = _activeVinylAngleSpy.value;
+          _coverSlideDir = dir;
+          _coverExitStartDx = releaseDx;
+          _coverIncomingStartDx = dir * travel + releaseDx;
+          _coverIncomingPeekPath = adjacent?.coverPath;
+          _coverIncomingPeekTrackId = adjacent?.trackId;
+          _coverSliding = true;
+          _pendingCoverSwipeSwitch = true;
+          _pendingCoverSwipeSourceTrackId = widget.trackId;
+          _dragVisualDx = 0.0;
+        });
+        _coverSlideCtrl
+          ..duration = Duration(milliseconds: durMs)
+          ..forward(from: 0.0);
+
+        // Safety fallback if queue couldn't advance (e.g. 1-song sequential end)
+        _pendingCoverFallbackTimer = Timer(
+          const Duration(milliseconds: 450),
+          () {
+            if (!mounted) return;
+            if (_pendingCoverSwipeSwitch &&
+                widget.trackId == _pendingCoverSwipeSourceTrackId) {
+              setState(() {
+                _pendingCoverSwipeSwitch = false;
+                _pendingCoverSwipeSourceTrackId = null;
+                _coverIncomingPeekPath = null;
+                _coverIncomingPeekTrackId = null;
+                _coverSliding = false;
+                _outgoingCoverPath = null;
+                _outgoingTrackId = null;
+              });
+            }
+          },
+        );
+      } else if (_currentShowLyrics && widget.trackId != null) {
+        // Optimistic immediate lyrics horizontal staggered departure (ZERO rebound!)
+        setState(() {
+          _optimisticLyricsSwipeSeq++;
+          _optimisticLyricsSwipeDir = dir;
+          _optimisticLyricsSwipeStartDx = releaseDx;
+          _dragVisualDx = 0.0;
+        });
+      } else {
+        setState(() => _dragVisualDx = 0.0);
+      }
+
       widget.onRequestSwitchTrack?.call(dir);
-      _glideDragBackToZero();
       return;
     }
 
-    // Horizontal swipe always uses staggered directional cascade.
+    // Fallback (standalone tests without switch callback)
     _verticalTapTransition = false;
     WindChimeHaptics.tap();
     widget.onRequestToggleLyrics(!_currentShowLyrics, dir);
@@ -315,6 +511,25 @@ class _WindChimePlayerCoverLyricsStageState
     _verticalTapTransition = true;
     WindChimeHaptics.tap();
     widget.onRequestToggleLyrics(nextShowLyrics, nextShowLyrics ? 1 : -1);
+  }
+
+  void _onVerticalDragStart(DragStartDetails details) {
+    _verticalDragDy = 0.0;
+  }
+
+  void _onVerticalDragUpdate(DragUpdateDetails details) {
+    _verticalDragDy += details.delta.dy;
+  }
+
+  void _onVerticalDragEnd(DragEndDetails details) {
+    final vel = details.primaryVelocity ?? 0.0;
+    final dy = _verticalDragDy;
+    _verticalDragDy = 0.0;
+    if (!_currentShowLyrics && (dy <= -36.0 || vel <= -200.0)) {
+      _triggerVerticalTapToggle(true);
+    } else if (_currentShowLyrics && (dy >= 40.0 || vel >= 220.0)) {
+      _triggerVerticalTapToggle(false);
+    }
   }
 
   void _onHorizontalDragCancel() {
@@ -347,6 +562,9 @@ class _WindChimePlayerCoverLyricsStageState
       onHorizontalDragUpdate: _onHorizontalDragUpdate,
       onHorizontalDragEnd: _onHorizontalDragEnd,
       onHorizontalDragCancel: _onHorizontalDragCancel,
+      onVerticalDragStart: !_currentShowLyrics ? _onVerticalDragStart : null,
+      onVerticalDragUpdate: !_currentShowLyrics ? _onVerticalDragUpdate : null,
+      onVerticalDragEnd: !_currentShowLyrics ? _onVerticalDragEnd : null,
       child: ClipRect(
         child: SizedBox(
           width: widget.width,
@@ -359,9 +577,6 @@ class _WindChimePlayerCoverLyricsStageState
               return Stack(
                 fit: StackFit.expand,
                 children: [
-                  // Explicit stable ValueKeys on BOTH Stack layers prevent Flutter from
-                  // re-matching Lyrics to Cover's Element slot when Cover unmounts at
-                  // transition end (eliminates the Cover -> Lyrics completion flash!).
                   if (showCoverLayer)
                     _buildCoverLayer(
                       progress: progress,
@@ -390,28 +605,26 @@ class _WindChimePlayerCoverLyricsStageState
     required double progress,
     required bool isIncoming,
   }) {
-    double dx = 0.0;
-    double dy = 0.0;
-    double scale = 1.0;
-    double opacity = 1.0;
+    double stageDx = 0.0;
+    double stageDy = 0.0;
+    double stageScale = 1.0;
+    double stageOpacity = 1.0;
 
     if (_transitioning) {
       if (_verticalTapTransition) {
         if (isIncoming) {
-          // Returning to Cover: glide smoothly DOWN from top into center
           final localT = ((progress - 0.06) / 0.94).clamp(0.0, 1.0);
           final eased = _kFluidDecelCurve.transform(localT);
           final fadeT = ((progress - 0.06) / 0.36).clamp(0.0, 1.0);
-          dy = -widget.height * 0.55 * (1.0 - eased);
-          scale = 0.93 + 0.07 * eased;
-          opacity = Curves.easeOut.transform(fadeT).clamp(0.0, 1.0);
+          stageDy = -widget.height * 0.55 * (1.0 - eased);
+          stageScale = 0.93 + 0.07 * eased;
+          stageOpacity = Curves.easeOut.transform(fadeT).clamp(0.0, 1.0);
         } else {
-          // Leaving Cover on tap: fly smoothly UP off the stage
           final localT = (progress / 0.52).clamp(0.0, 1.0);
           final eased = Curves.easeOutCubic.transform(localT);
-          dy = -widget.height * 0.72 * eased;
-          scale = 1.0 - 0.08 * eased;
-          opacity = (1.0 - eased).clamp(0.0, 1.0);
+          stageDy = -widget.height * 0.72 * eased;
+          stageScale = 1.0 - 0.08 * eased;
+          stageOpacity = (1.0 - eased).clamp(0.0, 1.0);
         }
       } else {
         final dir = _direction < 0 ? -1.0 : 1.0;
@@ -419,11 +632,10 @@ class _WindChimePlayerCoverLyricsStageState
           final localT = ((progress - 0.10) / 0.90).clamp(0.0, 1.0);
           final easedPos = _kFluidDecelCurve.transform(localT);
           final fadeT = ((progress - 0.10) / 0.34).clamp(0.0, 1.0);
-          dx = dir * widget.width * 0.50 * (1.0 - easedPos);
-          scale = 0.94 + 0.06 * easedPos;
-          opacity = Curves.easeOut.transform(fadeT).clamp(0.0, 1.0);
+          stageDx = dir * widget.width * 0.50 * (1.0 - easedPos);
+          stageScale = 0.94 + 0.06 * easedPos;
+          stageOpacity = Curves.easeOut.transform(fadeT).clamp(0.0, 1.0);
         } else {
-          // Continue smoothly from exact 1:1 release drag offset with zero sticky pause!
           final localT = (progress / 0.38).clamp(0.0, 1.0);
           final eased = Curves.easeOutCubic.transform(localT);
           final targetDx =
@@ -433,40 +645,155 @@ class _WindChimePlayerCoverLyricsStageState
                 0.45,
                 1.0,
               );
-          dx = _exitStartDragDx + (targetDx - _exitStartDragDx) * eased;
-          scale = 1.0 - 0.06 * eased;
-          opacity = (startOpacity * (1.0 - eased)).clamp(0.0, 1.0);
+          stageDx = _exitStartDragDx + (targetDx - _exitStartDragDx) * eased;
+          stageScale = 1.0 - 0.06 * eased;
+          stageOpacity = (startOpacity * (1.0 - eased)).clamp(0.0, 1.0);
         }
       }
-    } else if (!_currentShowLyrics) {
-      dx = _dragVisualDx;
-      opacity = (1.0 - (_dragVisualDx.abs() / widget.width) * 0.45).clamp(
-        0.45,
-        1.0,
-      );
     }
+
+    final double travel = _coverTravelPx;
+    final bool liveDraggingCover =
+        !_transitioning && !_currentShowLyrics && !_coverSliding && _dragVisualDx.abs() > 0.5;
+    final int liveDragDir = _dragVisualDx < 0 ? 1 : -1;
+    final ({int trackId, String? coverPath})? liveDragPeek =
+        liveDraggingCover ? _resolveAdjacentTrack(liveDragDir) : null;
+
+    // During optimistic swipe slide before Rust confirms trackId, show peek artwork in
+    // the incoming slot (or keep invisible briefly in Shuffle mode) so old cover never duplicates!
+    final bool waitingShuffleConfirm =
+        _coverSliding && _pendingCoverSwipeSwitch && _coverIncomingPeekTrackId == null;
+    final String? effectiveActiveCoverPath =
+        (_coverSliding && _pendingCoverSwipeSwitch && _coverIncomingPeekTrackId != null)
+            ? _coverIncomingPeekPath
+            : widget.coverPath;
+    final int? effectiveActiveTrackId =
+        (_coverSliding && _pendingCoverSwipeSwitch && _coverIncomingPeekTrackId != null)
+            ? _coverIncomingPeekTrackId
+            : widget.trackId;
 
     return IgnorePointer(
       key: const ValueKey<String>('player_cover_layer'),
       ignoring: !isIncoming || _transitioning,
       child: Opacity(
-        opacity: opacity.clamp(0.0, 1.0),
+        opacity: stageOpacity.clamp(0.0, 1.0),
         child: Transform.translate(
-          offset: Offset(dx, dy),
+          offset: Offset(stageDx, stageDy),
           child: Transform.scale(
-            scale: scale,
-            child: Center(
-              child: GestureDetector(
-                behavior: HitTestBehavior.opaque,
-                onTap: widget.tapCoverToggleLyrics
-                    ? () => _triggerVerticalTapToggle(true)
-                    : null,
-                child: WindChimeVinylDisc(
-                  coverPath: widget.coverPath,
-                  size: widget.coverSize,
-                  isPlaying: widget.isPlaying && !_currentShowLyrics,
-                  trackKey: widget.trackId,
-                  restingRadiusFraction: 0.05,
+            scale: stageScale,
+            child: AnimatedBuilder(
+              animation: _coverSlideCtrl,
+              builder: (context, activeDiscChild) {
+                double activeDx = 0.0;
+                double activeOpacity = 1.0;
+                double outDx = 0.0;
+                double outOpacity = 0.0;
+
+                if (_coverSliding && _outgoingTrackId != null) {
+                  final rawT = _coverSlideCtrl.value.clamp(0.0, 1.0);
+                  final eased = _kFluidDecelCurve.transform(rawT);
+                  final dir = _coverSlideDir < 0 ? -1.0 : 1.0;
+                  outDx =
+                      _coverExitStartDx + (-dir * travel - _coverExitStartDx) * eased;
+                  outOpacity = (1.0 - Curves.easeIn.transform(rawT)).clamp(0.0, 1.0);
+                  activeDx = _coverIncomingStartDx * (1.0 - eased);
+                  activeOpacity = waitingShuffleConfirm
+                      ? 0.0
+                      : Curves.easeOut.transform((rawT / 0.55).clamp(0.0, 1.0));
+                } else if (liveDraggingCover) {
+                  activeDx = _dragVisualDx;
+                  activeOpacity =
+                      (1.0 - (_dragVisualDx.abs() / travel) * 0.18).clamp(0.82, 1.0);
+                }
+
+                final double peekDx = liveDragDir * travel + _dragVisualDx;
+                final double peekOpacity =
+                    (_dragVisualDx.abs() / (travel * 0.65)).clamp(0.0, 1.0);
+
+                // INVARIANT Stack tree: active vinyl disc NEVER unmounts or remounts
+                // across idle <-> dragging <-> sliding states (ZERO playback hitch!).
+                return Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    if (_coverSliding && _outgoingTrackId != null)
+                      IgnorePointer(
+                        key: ValueKey<String>('cover_outgoing_${_outgoingTrackId}_$_coverSlideDir'),
+                        child: Opacity(
+                          opacity: outOpacity,
+                          child: Transform.translate(
+                            offset: Offset(outDx, 0),
+                            child: RepaintBoundary(
+                              child: Center(
+                                child: WindChimeVinylDisc(
+                                  coverPath: _outgoingCoverPath,
+                                  size: widget.coverSize,
+                                  isPlaying: false,
+                                  trackKey: _outgoingTrackId,
+                                  restingRadiusFraction: 0.05,
+                                  initialAngleDeg: _outgoingCoverAngleDeg,
+                                  initialCircular: _outgoingWasPlaying,
+                                  holdShapeOnPause: true,
+                                  snapOnTrackChange: false,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+
+                    if (liveDraggingCover && liveDragPeek != null)
+                      IgnorePointer(
+                        key: ValueKey<String>('cover_drag_peek_${liveDragPeek.trackId}'),
+                        child: Opacity(
+                          opacity: peekOpacity,
+                          child: Transform.translate(
+                            offset: Offset(peekDx, 0),
+                            child: RepaintBoundary(
+                              child: Center(
+                                child: WindChimeVinylDisc(
+                                  coverPath: liveDragPeek.coverPath,
+                                  size: widget.coverSize,
+                                  isPlaying: false,
+                                  trackKey: liveDragPeek.trackId,
+                                  restingRadiusFraction: 0.05,
+                                  initialCircular: widget.isPlaying,
+                                  holdShapeOnPause: true,
+                                  snapOnTrackChange: false,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+
+                    Opacity(
+                      key: const ValueKey<String>('player_active_vinyl_slot'),
+                      opacity: activeOpacity,
+                      child: Transform.translate(
+                        offset: Offset(activeDx, 0),
+                        child: activeDiscChild,
+                      ),
+                    ),
+                  ],
+                );
+              },
+              child: RepaintBoundary(
+                child: Center(
+                  child: GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onTap: widget.tapCoverToggleLyrics
+                        ? () => _triggerVerticalTapToggle(true)
+                        : null,
+                    child: WindChimeVinylDisc(
+                      coverPath: effectiveActiveCoverPath,
+                      size: widget.coverSize,
+                      isPlaying: widget.isPlaying && !_currentShowLyrics,
+                      trackKey: effectiveActiveTrackId,
+                      restingRadiusFraction: 0.05,
+                      snapOnTrackChange: false,
+                      angleSpy: _activeVinylAngleSpy,
+                    ),
+                  ),
                 ),
               ),
             ),
@@ -485,29 +812,26 @@ class _WindChimePlayerCoverLyricsStageState
     required WindChimeGlassTheme glass,
     required WindChimeL10n l10n,
   }) {
-    final dragDx = (!_transitioning && _currentShowLyrics) ? _dragVisualDx : 0.0;
+    // Only the lyrics viewport tracks horizontal drag; top-left & top-right buttons stay FIXED!
+    final double lyricsDragDx =
+        (!_transitioning && _currentShowLyrics) ? _dragVisualDx : 0.0;
     final bool useVertical = _transitioning && _verticalTapTransition;
     double verticalDy = 0.0;
     double verticalOpacity = 1.0;
     if (useVertical) {
       if (isIncoming) {
-        // Lyrics rise smoothly UP from bottom
         final localT = ((progress - 0.06) / 0.94).clamp(0.0, 1.0);
         final eased = _kFluidDecelCurve.transform(localT);
         final fadeT = ((progress - 0.06) / 0.34).clamp(0.0, 1.0);
         verticalDy = widget.height * 0.48 * (1.0 - eased);
         verticalOpacity = Curves.easeOut.transform(fadeT).clamp(0.0, 1.0);
       } else {
-        // Lyrics glide smoothly DOWN out when returning to cover via side-edge tap
         final localT = (progress / 0.48).clamp(0.0, 1.0);
         final eased = Curves.easeOutCubic.transform(localT);
         verticalDy = widget.height * 0.48 * eased;
         verticalOpacity = (1.0 - eased).clamp(0.0, 1.0);
       }
     }
-    final dragOpacity = (!_transitioning && _currentShowLyrics)
-        ? (1.0 - (_dragVisualDx.abs() / widget.width) * 0.45).clamp(0.45, 1.0)
-        : verticalOpacity;
 
     final headerTransform = (_transitioning && !useVertical)
         ? computeDirectionalStaggerTransform(
@@ -526,32 +850,38 @@ class _WindChimePlayerCoverLyricsStageState
       key: const ValueKey<String>('player_lyrics_layer'),
       ignoring: !isIncoming || _transitioning,
       child: Opacity(
-        opacity: dragOpacity,
+        opacity: verticalOpacity,
         child: Transform.translate(
-          offset: Offset(dragDx, verticalDy),
+          offset: Offset(0, verticalDy),
           child: Column(
             children: [
-              // Tier 0: Left Priority Toggle (`内嵌优先 / LRC优先`) | Right Font Size (`A- / 18 / A+`)
-              Opacity(
-                opacity: headerTransform.opacity,
-                child: Transform.translate(
-                  offset: Offset(headerTransform.dx, 0),
-                  child: SizedBox(
-                    width: widget.contentWidth,
-                    height: 38,
-                    child: _buildLyricsTopToolbar(
-                      glass: glass,
-                      l10n: l10n,
-                      priority: priority,
-                      activeSource: lyricsState.data?.activeSource,
-                      fontSize: fontSize,
+              // Fixed top toolbar (NEVER shifts horizontally when swiping tracks in Lyrics mode!)
+              GestureDetector(
+                behavior: HitTestBehavior.translucent,
+                onVerticalDragStart: _onVerticalDragStart,
+                onVerticalDragUpdate: _onVerticalDragUpdate,
+                onVerticalDragEnd: _onVerticalDragEnd,
+                child: Opacity(
+                  opacity: headerTransform.opacity,
+                  child: Transform.translate(
+                    offset: Offset(headerTransform.dx, 0),
+                    child: SizedBox(
+                      width: widget.contentWidth,
+                      height: 38,
+                      child: _buildLyricsTopToolbar(
+                        glass: glass,
+                        l10n: l10n,
+                        priority: priority,
+                        activeSource: lyricsState.data?.activeSource,
+                        fontSize: fontSize,
+                      ),
                     ),
                   ),
                 ),
               ),
               const SizedBox(height: 6),
 
-              // Tiers 1..7: Isolated 5Hz Synchronized Lyrics Viewport (or "...静听松风寒...")
+              // Isolated 5Hz Synchronized Lyrics Viewport (1:1 horizontal follow + staggered switch)
               Expanded(
                 child: Stack(
                   fit: StackFit.expand,
@@ -567,40 +897,43 @@ class _WindChimePlayerCoverLyricsStageState
                           fontSize: fontSize,
                           glass: glass,
                           l10n: l10n,
+                          viewportWidth: widget.contentWidth,
+                          lyricsDragDx: lyricsDragDx,
+                          optimisticSwipeSeq: _optimisticLyricsSwipeSeq,
+                          optimisticSwipeDir: _optimisticLyricsSwipeDir,
+                          optimisticSwipeStartDx: _optimisticLyricsSwipeStartDx,
                           transitioning: _transitioning && !useVertical,
                           transitionProgress: progress,
                           transitionDirection: _direction,
                           isEntering: isIncoming,
                           exitStartDragDx: isIncoming ? 0.0 : _exitStartDragDx,
+                          onRequestReturnToCover: () =>
+                              _triggerVerticalTapToggle(false),
                         ),
                       ),
                     ),
-                    // W38: When tap-cover-to-lyrics is enabled, tapping outer left/right edges
-                    // returns smoothly back to the album cover without blocking center lyric seek taps.
-                    if (widget.tapCoverToggleLyrics) ...[
-                      Positioned(
-                        left: 0,
-                        top: 0,
-                        bottom: 0,
-                        width: edgeMarginWidth,
-                        child: GestureDetector(
-                          key: const ValueKey<String>('lyrics_edge_back_left'),
-                          behavior: HitTestBehavior.translucent,
-                          onTap: () => _triggerVerticalTapToggle(false),
-                        ),
+                    Positioned(
+                      left: 0,
+                      top: 0,
+                      bottom: 0,
+                      width: edgeMarginWidth,
+                      child: GestureDetector(
+                        key: const ValueKey<String>('lyrics_edge_back_left'),
+                        behavior: HitTestBehavior.translucent,
+                        onTap: () => _triggerVerticalTapToggle(false),
                       ),
-                      Positioned(
-                        right: 0,
-                        top: 0,
-                        bottom: 0,
-                        width: edgeMarginWidth,
-                        child: GestureDetector(
-                          key: const ValueKey<String>('lyrics_edge_back_right'),
-                          behavior: HitTestBehavior.translucent,
-                          onTap: () => _triggerVerticalTapToggle(false),
-                        ),
+                    ),
+                    Positioned(
+                      right: 0,
+                      top: 0,
+                      bottom: 0,
+                      width: edgeMarginWidth,
+                      child: GestureDetector(
+                        key: const ValueKey<String>('lyrics_edge_back_right'),
+                        behavior: HitTestBehavior.translucent,
+                        onTap: () => _triggerVerticalTapToggle(false),
                       ),
-                    ],
+                    ),
                   ],
                 ),
               ),
@@ -807,7 +1140,7 @@ class _WindChimePlayerCoverLyricsStageState
   }
 }
 
-/// Frozen snapshot of the outgoing track's exact lyrics & scroll offset so vertical
+/// Frozen snapshot of the outgoing track's exact lyrics & scroll offset so horizontal
 /// Next/Prev track-switch transitions start pixel-identical with zero snap or scrambling.
 class _OutgoingLyricsSnapshot {
   const _OutgoingLyricsSnapshot({
@@ -815,20 +1148,22 @@ class _OutgoingLyricsSnapshot {
     required this.activeIndex,
     required this.scrollOffset,
     required this.seq,
+    required this.startDragDx,
   });
 
   final TrackLyricsDto? lyrics;
   final int activeIndex;
   final double scrollOffset;
   final int seq;
+  final double startDragDx;
 }
 
 /// Isolated 5Hz consumer for scrolling synchronized lyrics:
 ///
-/// - Pure vertical-only `_scrollController` math (never calls `Scrollable.ensureVisible`).
-/// - Constant Element tree shape across idle/transitioning/rolling states (zero completion flash).
-/// - Clean unified vertical slide on Next (old UP out, new UP from bottom) & Prev (old DOWN out,
-///   new DOWN from top).
+/// - 1:1 horizontal finger-following drag + directional staggered Next/Prev track switch
+///   (while top-left & top-right toolbar buttons stay completely fixed).
+/// - GPU-cached `RepaintBoundary` font-size zoom pivoted on the active lyric line so
+///   rapid `A-`/`A+` taps scale silkily with ZERO flicker or 1-frame scroll-jump!
 /// - Displays "...静听松风寒..." cleanly when a track has no embedded or `.lrc` lyrics.
 class _PlayerLyricsScrollViewport extends ConsumerStatefulWidget {
   const _PlayerLyricsScrollViewport({
@@ -839,11 +1174,17 @@ class _PlayerLyricsScrollViewport extends ConsumerStatefulWidget {
     required this.fontSize,
     required this.glass,
     required this.l10n,
+    required this.viewportWidth,
+    required this.lyricsDragDx,
+    required this.optimisticSwipeSeq,
+    required this.optimisticSwipeDir,
+    required this.optimisticSwipeStartDx,
     required this.transitioning,
     required this.transitionProgress,
     required this.transitionDirection,
     required this.isEntering,
     required this.exitStartDragDx,
+    this.onRequestReturnToCover,
   });
 
   final int? trackId;
@@ -853,11 +1194,17 @@ class _PlayerLyricsScrollViewport extends ConsumerStatefulWidget {
   final double fontSize;
   final WindChimeGlassTheme glass;
   final WindChimeL10n l10n;
+  final double viewportWidth;
+  final double lyricsDragDx;
+  final int optimisticSwipeSeq;
+  final int optimisticSwipeDir;
+  final double optimisticSwipeStartDx;
   final bool transitioning;
   final double transitionProgress;
   final int transitionDirection;
   final bool isEntering;
   final double exitStartDragDx;
+  final VoidCallback? onRequestReturnToCover;
 
   @override
   ConsumerState<_PlayerLyricsScrollViewport> createState() =>
@@ -871,14 +1218,22 @@ class _PlayerLyricsScrollViewportState
   final GlobalKey _viewportKey = GlobalKey();
   final Map<int, GlobalKey> _lineKeys = <int, GlobalKey>{};
 
-  late final AnimationController _trackRollCtrl;
+  late final AnimationController _trackSwitchCtrl;
   late final AnimationController _fontZoomCtrl;
-  double _fontZoomFromScale = 1.0;
+
+  // Deferred font-size commit prevents reflow + 1-frame scroll-jump flicker during zoom!
+  late double _committedFontSize;
+  double _zoomStartScale = 1.0;
+  double _zoomTargetScale = 1.0;
+  double _zoomPivotAlignY = -0.12;
+
   _OutgoingLyricsSnapshot? _exitingSnapshot;
   ScrollController? _outgoingScrollCtrl;
   int _snapshotSeq = 0;
-  int _rollDirection = 1;
-  bool _trackRolling = false;
+  int _switchDirection = 1;
+  bool _trackSwitching = false;
+  bool _waitingForSwipedTrack = false;
+  Timer? _swipeFallbackTimer;
 
   int _lastScrolledIndex = -2;
   int? _lastResolvedTrackId;
@@ -888,25 +1243,32 @@ class _PlayerLyricsScrollViewportState
   @override
   void initState() {
     super.initState();
+    _committedFontSize = widget.fontSize;
     _lastResolvedTrackId = widget.lyrics?.trackId ?? widget.trackId;
-    _trackRollCtrl = AnimationController(
+    _trackSwitchCtrl = AnimationController(
       vsync: this,
       duration: const Duration(milliseconds: 380),
     )..addStatusListener((status) {
         if (status == AnimationStatus.completed && mounted) {
+          if (_waitingForSwipedTrack) return;
           _disposeOutgoingController();
           setState(() {
-            _trackRolling = false;
+            _trackSwitching = false;
             _exitingSnapshot = null;
           });
         }
       });
-    _trackRollCtrl.value = 1.0;
+    _trackSwitchCtrl.value = 1.0;
 
     _fontZoomCtrl = AnimationController(
       vsync: this,
-      duration: const Duration(milliseconds: 180),
-    )..value = 1.0;
+      duration: const Duration(milliseconds: 170),
+    )..addStatusListener((status) {
+        if (status == AnimationStatus.completed && mounted) {
+          _commitPendingFontSize();
+        }
+      });
+    _fontZoomCtrl.value = 1.0;
 
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) _scrollToActiveLine(animate: false);
@@ -918,6 +1280,90 @@ class _PlayerLyricsScrollViewportState
     _outgoingScrollCtrl = null;
   }
 
+  double _measureActiveLinePivotAlignY() {
+    final targetIdx = _lastScrolledIndex >= 0 ? _lastScrolledIndex : 0;
+    final itemCtx = _lineKeys[targetIdx]?.currentContext;
+    final viewportCtx = _viewportKey.currentContext;
+    if (itemCtx == null || viewportCtx == null) return -0.12;
+    final itemBox = itemCtx.findRenderObject() as RenderBox?;
+    final viewportBox = viewportCtx.findRenderObject() as RenderBox?;
+    if (itemBox == null ||
+        viewportBox == null ||
+        !itemBox.hasSize ||
+        !viewportBox.hasSize ||
+        viewportBox.size.height <= 1.0) {
+      return -0.12;
+    }
+    final centerY =
+        itemBox.localToGlobal(Offset.zero, ancestor: viewportBox).dy +
+        itemBox.size.height * 0.5;
+    return ((centerY / viewportBox.size.height) * 2.0 - 1.0).clamp(-0.65, 0.65);
+  }
+
+  void _commitPendingFontSize() {
+    if ((_committedFontSize - widget.fontSize).abs() <= 0.05) {
+      if (_zoomStartScale != 1.0 || _zoomTargetScale != 1.0) {
+        setState(() {
+          _zoomStartScale = 1.0;
+          _zoomTargetScale = 1.0;
+        });
+      }
+      return;
+    }
+
+    final oldSize = _committedFontSize;
+    final newSize = widget.fontSize;
+    final ratio = newSize / oldSize;
+
+    // Pre-estimate exact scroll offset before committing layout to prevent 1-frame jump!
+    if (_scrollController.hasClients) {
+      final pos = _scrollController.position;
+      if (pos.pixels > 1.0) {
+        final estimated = (pos.pixels * ratio).clamp(
+          pos.minScrollExtent,
+          pos.maxScrollExtent,
+        );
+        pos.correctPixels(estimated);
+      }
+    }
+
+    setState(() {
+      _committedFontSize = newSize;
+      _zoomStartScale = 1.0;
+      _zoomTargetScale = 1.0;
+    });
+
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && !_userScrolling) {
+        _scrollToActiveLine(animate: false, force: true);
+      }
+    });
+  }
+
+  void _startHorizontalTrackSwitch({
+    required TrackLyricsDto? outgoingLyrics,
+    required int direction,
+    required double startDragDx,
+    required bool waitingForNewTrack,
+  }) {
+    final oldOffset = _scrollController.hasClients
+        ? _scrollController.offset
+        : 0.0;
+    _disposeOutgoingController();
+    _outgoingScrollCtrl = ScrollController(initialScrollOffset: oldOffset);
+    _exitingSnapshot = _OutgoingLyricsSnapshot(
+      lyrics: outgoingLyrics,
+      activeIndex: _lastScrolledIndex,
+      scrollOffset: oldOffset,
+      seq: ++_snapshotSeq,
+      startDragDx: startDragDx,
+    );
+    _switchDirection = direction < 0 ? -1 : 1;
+    _waitingForSwipedTrack = waitingForNewTrack;
+    _trackSwitching = true;
+    _trackSwitchCtrl.forward(from: 0.0);
+  }
+
   @override
   void didUpdateWidget(covariant _PlayerLyricsScrollViewport oldWidget) {
     super.didUpdateWidget(oldWidget);
@@ -925,27 +1371,51 @@ class _PlayerLyricsScrollViewportState
     final newLyrics = widget.lyrics;
     final nextResolvedId = newLyrics?.trackId ?? widget.trackId;
 
-    // 1. Track switched (once new track's lyrics or empty state has resolved):
-    //    Next (+1): old slides UP out, new slides UP from bottom.
-    //    Prev (-1): old slides DOWN out, new slides DOWN from top.
+    // 0. Optimistic horizontal finger swipe just released -> start gliding old lyrics out
+    //    immediately from exact release pixel offset (ZERO backward rebound!)
+    if (widget.optimisticSwipeSeq != oldWidget.optimisticSwipeSeq) {
+      _swipeFallbackTimer?.cancel();
+      _startHorizontalTrackSwitch(
+        outgoingLyrics: oldLyrics,
+        direction: widget.optimisticSwipeDir,
+        startDragDx: widget.optimisticSwipeStartDx,
+        waitingForNewTrack: true,
+      );
+      _swipeFallbackTimer = Timer(const Duration(milliseconds: 520), () {
+        if (!mounted || !_waitingForSwipedTrack) return;
+        _disposeOutgoingController();
+        setState(() {
+          _waitingForSwipedTrack = false;
+          _trackSwitching = false;
+          _exitingSnapshot = null;
+        });
+      });
+      return;
+    }
+
+    // 1. New track's lyrics (or empty placeholder) resolved:
     if (!widget.lyricsLoading &&
         nextResolvedId != null &&
         _lastResolvedTrackId != null &&
         nextResolvedId != _lastResolvedTrackId) {
-      final oldOffset = _scrollController.hasClients
-          ? _scrollController.offset
-          : 0.0;
-      _disposeOutgoingController();
-      _outgoingScrollCtrl = ScrollController(initialScrollOffset: oldOffset);
-      _exitingSnapshot = _OutgoingLyricsSnapshot(
-        lyrics: oldLyrics,
-        activeIndex: _lastScrolledIndex,
-        scrollOffset: oldOffset,
-        seq: ++_snapshotSeq,
-      );
-      _rollDirection = widget.trackSwitchDirection < 0 ? -1 : 1;
-      _trackRolling = true;
-      _trackRollCtrl.forward(from: 0.0);
+      _swipeFallbackTimer?.cancel();
+      if (_waitingForSwipedTrack) {
+        // Outgoing lyrics already departed along finger trajectory; seamlessly run
+        // incoming horizontal tier-by-tier cascade without restarting outgoing!
+        _waitingForSwipedTrack = false;
+        if (_trackSwitchCtrl.value > 0.45) {
+          _trackSwitchCtrl.forward(from: 0.08);
+        } else if (!_trackSwitchCtrl.isAnimating) {
+          _trackSwitchCtrl.forward(from: 0.0);
+        }
+      } else {
+        _startHorizontalTrackSwitch(
+          outgoingLyrics: oldLyrics,
+          direction: widget.trackSwitchDirection,
+          startDragDx: 0.0,
+          waitingForNewTrack: false,
+        );
+      }
 
       _lastResolvedTrackId = nextResolvedId;
       _lineKeys.clear();
@@ -963,7 +1433,7 @@ class _PlayerLyricsScrollViewportState
       return;
     }
 
-    // 2. Same track but lyrics source/list changed (e.g. Embedded <-> LRC priority switch)
+    // 2. Same track but lyrics source/list changed (Embedded <-> LRC priority switch)
     final sourceChanged =
         (!widget.lyricsLoading && nextResolvedId != _lastResolvedTrackId) ||
         oldLyrics?.activeSource != newLyrics?.activeSource ||
@@ -982,7 +1452,7 @@ class _PlayerLyricsScrollViewportState
       return;
     }
 
-    // 3. Re-entering Lyrics from Cover -> snap scroll to active line before horizontal cascade
+    // 3. Re-entering Lyrics from Cover -> snap scroll to active line before entry
     if (!oldWidget.isEntering && widget.isEntering && widget.transitioning) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) _scrollToActiveLine(animate: false);
@@ -990,26 +1460,25 @@ class _PlayerLyricsScrollViewportState
       return;
     }
 
-    // 4. Font size changed (`A-` / `A+`) -> smooth centered visual zoom + instant Y anchor!
-    if ((oldWidget.fontSize - widget.fontSize).abs() > 0.1) {
-      _fontZoomFromScale = (oldWidget.fontSize / widget.fontSize).clamp(
-        0.75,
-        1.35,
-      );
+    // 4. Font size changed (`A-` / `A+`) -> smooth GPU-cached zoom centered on active line,
+    //    committing reflow ONLY after zoom settles (ZERO flicker, ZERO rapid-tap stutter!)
+    if ((oldWidget.fontSize - widget.fontSize).abs() > 0.05) {
+      final liveT = Curves.easeOutCubic.transform(_fontZoomCtrl.value);
+      final liveScale =
+          lerpDouble(_zoomStartScale, _zoomTargetScale, liveT) ?? 1.0;
+      _zoomStartScale = liveScale;
+      _zoomTargetScale = (widget.fontSize / _committedFontSize).clamp(0.42, 2.4);
+      _zoomPivotAlignY = _measureActiveLinePivotAlignY();
       _fontZoomCtrl.forward(from: 0.0);
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted && !_userScrolling) {
-          _scrollToActiveLine(animate: false, force: true);
-        }
-      });
     }
   }
 
   @override
   void dispose() {
+    _swipeFallbackTimer?.cancel();
     _resumeAutoScrollTimer?.cancel();
     _disposeOutgoingController();
-    _trackRollCtrl.dispose();
+    _trackSwitchCtrl.dispose();
     _fontZoomCtrl.dispose();
     _scrollController.dispose();
     super.dispose();
@@ -1028,8 +1497,6 @@ class _PlayerLyricsScrollViewportState
     });
   }
 
-  /// Pure vertical-only centering using our own `_scrollController` — NEVER calls
-  /// `Scrollable.ensureVisible` so outer `PageView` horizontal geometry can NEVER shift!
   void _scrollToIndex(int targetIdx, {required bool animate}) {
     if (!_scrollController.hasClients) return;
     final itemCtx = _lineKeys[targetIdx]?.currentContext;
@@ -1100,7 +1567,7 @@ class _PlayerLyricsScrollViewportState
     if (isSynced && lines.isNotEmpty && !_userScrolling) {
       final target = activeIndex < 0 ? 0 : activeIndex;
       if (target != _lastScrolledIndex) {
-        final shouldAnimate = _lastScrolledIndex >= 0 && !_trackRolling;
+        final shouldAnimate = _lastScrolledIndex >= 0 && !_trackSwitching;
         _lastScrolledIndex = target;
         WidgetsBinding.instance.addPostFrameCallback((_) {
           if (mounted && !_userScrolling) {
@@ -1112,50 +1579,48 @@ class _PlayerLyricsScrollViewportState
 
     final int windowAnchor = activeIndex >= 0 ? activeIndex : 0;
     final int windowStart = math.max(0, windowAnchor - 2);
+    final double dragDx = !_trackSwitching ? widget.lyricsDragDx : 0.0;
+    final double dragOpacity = dragDx.abs() > 0.5
+        ? (1.0 - (dragDx.abs() / math.max(widget.viewportWidth, 1.0)) * 0.35)
+            .clamp(0.55, 1.0)
+        : 1.0;
 
     return LayoutBuilder(
       builder: (context, constraints) {
         final viewportH = constraints.maxHeight;
         final padV = (viewportH * 0.38).clamp(48.0, 160.0);
-        // Full 100% viewport-height lockstep reel: |inDy - outDy| == viewportH at every frame!
-        final rollTravel = viewportH > 0 ? viewportH : 360.0;
+        final staggerBasePx = (widget.viewportWidth * 0.36).clamp(88.0, 180.0);
 
         return ClipRect(
           child: WindChimeFeatherMask(
             preset: WindChimeFeatherPreset.vertical25,
             child: AnimatedBuilder(
-              animation: _trackRollCtrl,
+              animation: _trackSwitchCtrl,
               builder: (context, _) {
-                final rollProgress = _trackRolling ? _trackRollCtrl.value : 1.0;
-                final incomingRoll = _trackRolling
-                    ? computeTrackRollTransform(
-                        progress: rollProgress,
-                        trackDirection: _rollDirection,
-                        isEntering: true,
-                        travelPx: rollTravel,
-                      )
-                    : (dy: 0.0, opacity: 1.0);
+                final switchProgress = _trackSwitching
+                    ? _trackSwitchCtrl.value
+                    : 1.0;
+                final bool hideIncomingUntilLoaded =
+                    _trackSwitching && _waitingForSwipedTrack;
 
                 return Stack(
                   fit: StackFit.expand,
                   children: [
-                    // Outgoing previous-track lyrics sliding cleanly as ONE coherent plane:
-                    // Next (+1): UP out (0 -> -viewportH); Prev (-1): DOWN out (0 -> +viewportH).
-                    if (_trackRolling && _exitingSnapshot != null)
+                    // Outgoing previous-track lyrics cascading smoothly out horizontally
+                    if (_trackSwitching && _exitingSnapshot != null)
                       _buildOutgoingPlane(
                         snapshot: _exitingSnapshot!,
                         padV: padV,
-                        rollProgress: rollProgress,
-                        rollTravel: rollTravel,
+                        switchProgress: switchProgress,
+                        staggerBasePx: staggerBasePx,
                       ),
 
-                    // Active incoming/steady lyrics plane (constant Element shape -> ZERO flash!):
-                    // Next (+1): UP from bottom (+viewportH -> 0); Prev (-1): DOWN from top (-viewportH -> 0).
+                    // Active incoming/steady lyrics plane (constant Element shape -> ZERO flash!)
                     Opacity(
                       key: const ValueKey<String>('lyrics_active_plane'),
-                      opacity: incomingRoll.opacity,
+                      opacity: hideIncomingUntilLoaded ? 0.0 : dragOpacity,
                       child: Transform.translate(
-                        offset: Offset(0, incomingRoll.dy),
+                        offset: Offset(dragDx, 0),
                         child: AnimatedBuilder(
                           animation: _fontZoomCtrl,
                           builder: (context, child) {
@@ -1163,74 +1628,117 @@ class _PlayerLyricsScrollViewportState
                               _fontZoomCtrl.value,
                             );
                             final scale =
-                                lerpDouble(_fontZoomFromScale, 1.0, zoomT) ??
+                                lerpDouble(
+                                  _zoomStartScale,
+                                  _zoomTargetScale,
+                                  zoomT,
+                                ) ??
                                 1.0;
+                            if ((scale - 1.0).abs() < 0.001) {
+                              return child!;
+                            }
                             return Transform.scale(
                               scale: scale,
-                              alignment: const Alignment(0, -0.12),
+                              alignment: Alignment(0, _zoomPivotAlignY),
                               child: child,
                             );
                           },
-                          child: SizedBox.expand(
-                            key: _viewportKey,
-                            child: lines.isEmpty
-                                ? _buildEmptyPlaceholder(
-                                    glass: widget.glass,
-                                    l10n: widget.l10n,
-                                    fontSize: widget.fontSize,
-                                    useHorizontalStagger: widget.transitioning,
-                                  )
-                                : NotificationListener<UserScrollNotification>(
-                                    onNotification: (notification) {
-                                      if (notification.direction !=
-                                          ScrollDirection.idle) {
-                                        _pauseAutoScrollTemporarily();
-                                      }
-                                      return false;
-                                    },
-                                    child: SingleChildScrollView(
-                                      controller: _scrollController,
-                                      physics: const BouncingScrollPhysics(
-                                        parent: AlwaysScrollableScrollPhysics(),
-                                      ),
-                                      padding: EdgeInsets.symmetric(
-                                        vertical: padV,
-                                        horizontal: 8,
-                                      ),
-                                      child: Column(
-                                        crossAxisAlignment:
-                                            CrossAxisAlignment.center,
-                                        children: [
-                                          if (!isSynced)
-                                            Padding(
-                                              padding: const EdgeInsets.only(
-                                                bottom: 12,
-                                              ),
-                                              child: Text(
-                                                widget.l10n.lyricsUnsyncedHint,
-                                                style: TextStyle(
-                                                  fontSize: 11.5,
-                                                  fontWeight: FontWeight.w600,
-                                                  color: widget
-                                                      .glass
-                                                      .foregroundMutedColor,
+                          child: RepaintBoundary(
+                            child: SizedBox.expand(
+                              key: _viewportKey,
+                              child: lines.isEmpty
+                                  ? _buildEmptyPlaceholder(
+                                      glass: widget.glass,
+                                      l10n: widget.l10n,
+                                      fontSize: _committedFontSize,
+                                      useHorizontalStagger:
+                                          widget.transitioning ||
+                                          (_trackSwitching &&
+                                              !hideIncomingUntilLoaded),
+                                      staggerProgress: _trackSwitching
+                                          ? switchProgress
+                                          : widget.transitionProgress,
+                                      staggerDirection: _trackSwitching
+                                          ? _switchDirection
+                                          : widget.transitionDirection,
+                                      isEntering: _trackSwitching
+                                          ? true
+                                          : widget.isEntering,
+                                      baseTravelPx: _trackSwitching
+                                          ? staggerBasePx
+                                          : 74.0,
+                                      startDragDx: _trackSwitching
+                                          ? 0.0
+                                          : widget.exitStartDragDx,
+                                    )
+                                  : NotificationListener<
+                                      UserScrollNotification
+                                    >(
+                                      onNotification: (notification) {
+                                        if (notification.direction !=
+                                            ScrollDirection.idle) {
+                                          _pauseAutoScrollTemporarily();
+                                        }
+                                        return false;
+                                      },
+                                      child: SingleChildScrollView(
+                                        controller: _scrollController,
+                                        physics: const BouncingScrollPhysics(
+                                          parent:
+                                              AlwaysScrollableScrollPhysics(),
+                                        ),
+                                        padding: EdgeInsets.symmetric(
+                                          vertical: padV,
+                                          horizontal: 8,
+                                        ),
+                                        child: Column(
+                                          crossAxisAlignment:
+                                              CrossAxisAlignment.center,
+                                          children: [
+                                            if (!isSynced)
+                                              Padding(
+                                                padding: const EdgeInsets.only(
+                                                  bottom: 12,
+                                                ),
+                                                child: Text(
+                                                  widget
+                                                      .l10n
+                                                      .lyricsUnsyncedHint,
+                                                  style: TextStyle(
+                                                    fontSize: 11.5,
+                                                    fontWeight: FontWeight.w600,
+                                                    color: widget
+                                                        .glass
+                                                        .foregroundMutedColor,
+                                                  ),
                                                 ),
                                               ),
-                                            ),
-                                          for (int i = 0; i < lines.length; i++)
-                                            _buildLyricRow(
-                                              index: i,
-                                              line: lines[i],
-                                              isSynced: isSynced,
-                                              isActive:
-                                                  isSynced && i == activeIndex,
-                                              visualRank: (i - windowStart + 1)
-                                                  .clamp(1, 7),
-                                            ),
-                                        ],
+                                            for (
+                                              int i = 0;
+                                              i < lines.length;
+                                              i++
+                                            )
+                                              _buildLyricRow(
+                                                index: i,
+                                                line: lines[i],
+                                                isSynced: isSynced,
+                                                isActive:
+                                                    isSynced &&
+                                                    i == activeIndex,
+                                                visualRank:
+                                                    (i - windowStart + 1)
+                                                        .clamp(1, 7),
+                                                trackSwitching:
+                                                    _trackSwitching &&
+                                                    !hideIncomingUntilLoaded,
+                                                switchProgress: switchProgress,
+                                                staggerBasePx: staggerBasePx,
+                                              ),
+                                          ],
+                                        ),
                                       ),
                                     ),
-                                  ),
+                            ),
                           ),
                         ),
                       ),
@@ -1248,64 +1756,91 @@ class _PlayerLyricsScrollViewportState
   Widget _buildOutgoingPlane({
     required _OutgoingLyricsSnapshot snapshot,
     required double padV,
-    required double rollProgress,
-    required double rollTravel,
+    required double switchProgress,
+    required double staggerBasePx,
   }) {
-    final t = computeTrackRollTransform(
-      progress: rollProgress,
-      trackDirection: _rollDirection,
-      isEntering: false,
-      travelPx: rollTravel,
-    );
     final oldLines = snapshot.lyrics?.lines ?? const [];
     final oldSynced = snapshot.lyrics?.isSynced ?? false;
+    final int anchor = snapshot.activeIndex >= 0 ? snapshot.activeIndex : 0;
+    final int winStart = math.max(0, anchor - 2);
 
     return IgnorePointer(
       key: ValueKey<String>('lyrics_outgoing_plane_${snapshot.seq}'),
-      child: Opacity(
-        opacity: t.opacity,
-        child: Transform.translate(
-          offset: Offset(0, t.dy),
-          child: RepaintBoundary(
-            child: oldLines.isEmpty
-                ? _buildEmptyPlaceholder(
-                    glass: widget.glass,
-                    l10n: widget.l10n,
-                    fontSize: widget.fontSize,
-                    useHorizontalStagger: false,
-                  )
-                : SingleChildScrollView(
-                    controller: _outgoingScrollCtrl,
-                    physics: const NeverScrollableScrollPhysics(),
-                    padding: EdgeInsets.symmetric(
-                      vertical: padV,
-                      horizontal: 8,
-                    ),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.center,
-                      children: [
-                        if (!oldSynced)
-                          Padding(
-                            padding: const EdgeInsets.only(bottom: 12),
-                            child: Text(
-                              widget.l10n.lyricsUnsyncedHint,
-                              style: TextStyle(
-                                fontSize: 11.5,
-                                fontWeight: FontWeight.w600,
-                                color: widget.glass.foregroundMutedColor,
-                              ),
-                            ),
+      child: RepaintBoundary(
+        child: oldLines.isEmpty
+            ? _buildEmptyPlaceholder(
+                glass: widget.glass,
+                l10n: widget.l10n,
+                fontSize: _committedFontSize,
+                useHorizontalStagger: true,
+                staggerProgress: switchProgress,
+                staggerDirection: _switchDirection,
+                isEntering: false,
+                baseTravelPx: staggerBasePx,
+                startDragDx: snapshot.startDragDx,
+              )
+            : SingleChildScrollView(
+                controller: _outgoingScrollCtrl,
+                physics: const NeverScrollableScrollPhysics(),
+                padding: EdgeInsets.symmetric(vertical: padV, horizontal: 8),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.center,
+                  children: [
+                    if (!oldSynced)
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 12),
+                        child: Text(
+                          widget.l10n.lyricsUnsyncedHint,
+                          style: TextStyle(
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w600,
+                            color: widget.glass.foregroundMutedColor,
                           ),
-                        for (int i = 0; i < oldLines.length; i++)
-                          _buildStaticRowText(
-                            line: oldLines[i],
-                            isSynced: oldSynced,
-                            isActive: oldSynced && i == snapshot.activeIndex,
-                          ),
-                      ],
-                    ),
-                  ),
-          ),
+                        ),
+                      ),
+                    for (int i = 0; i < oldLines.length; i++)
+                      _buildOutgoingRowText(
+                        line: oldLines[i],
+                        isSynced: oldSynced,
+                        isActive: oldSynced && i == snapshot.activeIndex,
+                        visualRank: (i - winStart + 1).clamp(1, 7),
+                        switchProgress: switchProgress,
+                        staggerBasePx: staggerBasePx,
+                        startDragDx: snapshot.startDragDx,
+                      ),
+                  ],
+                ),
+              ),
+      ),
+    );
+  }
+
+  Widget _buildOutgoingRowText({
+    required LyricLineDto line,
+    required bool isSynced,
+    required bool isActive,
+    required int visualRank,
+    required double switchProgress,
+    required double staggerBasePx,
+    required double startDragDx,
+  }) {
+    final hTransform = computeDirectionalStaggerTransform(
+      progress: switchProgress,
+      tierIndex: visualRank,
+      direction: _switchDirection,
+      isEntering: false,
+      baseTravelPx: staggerBasePx,
+      startDragDx: startDragDx,
+    );
+
+    return Opacity(
+      opacity: hTransform.opacity,
+      child: Transform.translate(
+        offset: Offset(hTransform.dx, 0),
+        child: _buildStaticRowText(
+          line: line,
+          isSynced: isSynced,
+          isActive: isActive,
         ),
       ),
     );
@@ -1317,15 +1852,20 @@ class _PlayerLyricsScrollViewportState
     required WindChimeL10n l10n,
     required double fontSize,
     required bool useHorizontalStagger,
+    required double staggerProgress,
+    required int staggerDirection,
+    required bool isEntering,
+    required double baseTravelPx,
+    required double startDragDx,
   }) {
     final hTransform = useHorizontalStagger
         ? computeDirectionalStaggerTransform(
-            progress: widget.transitionProgress,
+            progress: staggerProgress,
             tierIndex: 2,
-            direction: widget.transitionDirection,
-            isEntering: widget.isEntering,
-            baseTravelPx: 74.0,
-            startDragDx: widget.exitStartDragDx,
+            direction: staggerDirection,
+            isEntering: isEntering,
+            baseTravelPx: baseTravelPx,
+            startDragDx: startDragDx,
           )
         : (dx: 0.0, opacity: 1.0);
 
@@ -1333,26 +1873,22 @@ class _PlayerLyricsScrollViewportState
       opacity: hTransform.opacity,
       child: Transform.translate(
         offset: Offset(hTransform.dx, 0),
-        child: Center(
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 20),
-            child: Text(
-              l10n.lyricsEmptyPlaceholder,
-              textAlign: TextAlign.center,
-              style: TextStyle(
-                fontSize: fontSize,
-                height: 1.45,
-                letterSpacing: 1.6,
-                fontWeight: FontWeight.w500,
-                color: glass.foregroundColor.withValues(alpha: 0.72),
-                shadows: [
-                  Shadow(
-                    color: Colors.black.withValues(
-                      alpha: glass.isLightCover ? 0.10 : 0.28,
-                    ),
-                    blurRadius: glass.isLightCover ? 4 : 8,
-                  ),
-                ],
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: widget.onRequestReturnToCover,
+          child: Center(
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 20),
+              child: Text(
+                l10n.lyricsEmptyPlaceholder,
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  fontSize: fontSize,
+                  height: 1.45,
+                  letterSpacing: 1.6,
+                  fontWeight: FontWeight.w500,
+                  color: glass.foregroundColor.withValues(alpha: 0.72),
+                ),
               ),
             ),
           ),
@@ -1367,7 +1903,7 @@ class _PlayerLyricsScrollViewportState
     required bool isActive,
   }) {
     final glass = widget.glass;
-    final fontSize = widget.fontSize;
+    final fontSize = _committedFontSize;
     final Color textColor = !isSynced
         ? glass.foregroundStrongColor.withValues(alpha: 0.90)
         : (isActive
@@ -1376,7 +1912,7 @@ class _PlayerLyricsScrollViewportState
     final Color transColor = !isSynced
         ? glass.foregroundColor.withValues(alpha: 0.72)
         : (isActive
-              ? glass.accentColor.withValues(alpha: 0.85)
+              ? glass.accentColor.withValues(alpha: 0.88)
               : glass.foregroundMutedColor.withValues(alpha: 0.52));
 
     return Container(
@@ -1399,16 +1935,6 @@ class _PlayerLyricsScrollViewportState
                 height: 1.38,
                 fontWeight: isActive ? FontWeight.w700 : FontWeight.w500,
                 color: textColor,
-                shadows: isActive
-                    ? [
-                        Shadow(
-                          color: Colors.black.withValues(
-                            alpha: glass.isLightCover ? 0.14 : 0.30,
-                          ),
-                          blurRadius: glass.isLightCover ? 4 : 8,
-                        ),
-                      ]
-                    : null,
               ),
             ),
             if (line.translation != null && line.translation!.isNotEmpty)
@@ -1437,9 +1963,12 @@ class _PlayerLyricsScrollViewportState
     required bool isSynced,
     required bool isActive,
     required int visualRank,
+    required bool trackSwitching,
+    required double switchProgress,
+    required double staggerBasePx,
   }) {
     final glass = widget.glass;
-    final fontSize = widget.fontSize;
+    final fontSize = _committedFontSize;
 
     final Color textColor = !isSynced
         ? glass.foregroundStrongColor.withValues(alpha: 0.90)
@@ -1449,23 +1978,32 @@ class _PlayerLyricsScrollViewportState
     final Color transColor = !isSynced
         ? glass.foregroundColor.withValues(alpha: 0.72)
         : (isActive
-              ? glass.accentColor.withValues(alpha: 0.85)
+              ? glass.accentColor.withValues(alpha: 0.88)
               : glass.foregroundMutedColor.withValues(alpha: 0.52));
 
-    final hTransform = widget.transitioning
-        ? computeDirectionalStaggerTransform(
-            progress: widget.transitionProgress,
-            tierIndex: visualRank,
-            direction: widget.transitionDirection,
-            isEntering: widget.isEntering,
-            baseTravelPx: 74.0,
-            startDragDx: widget.exitStartDragDx,
-          )
-        : (dx: 0.0, opacity: 1.0);
+    final ({double dx, double opacity}) hTransform;
+    if (trackSwitching) {
+      hTransform = computeDirectionalStaggerTransform(
+        progress: switchProgress,
+        tierIndex: visualRank,
+        direction: _switchDirection,
+        isEntering: true,
+        baseTravelPx: staggerBasePx,
+        startDragDx: 0.0,
+      );
+    } else if (widget.transitioning) {
+      hTransform = computeDirectionalStaggerTransform(
+        progress: widget.transitionProgress,
+        tierIndex: visualRank,
+        direction: widget.transitionDirection,
+        isEntering: widget.isEntering,
+        baseTravelPx: 74.0,
+        startDragDx: widget.exitStartDragDx,
+      );
+    } else {
+      hTransform = (dx: 0.0, opacity: 1.0);
+    }
 
-    // Keep Element tree structure 100% INVARIANT across idle <-> transitioning so Flutter
-    // NEVER unmounts/remounts row children when horizontal transition finishes (ZERO flash!).
-    // `key: _keyForIndex(index)` sits on the outer un-transformed layout container for exact Y.
     return SizedBox(
       key: _keyForIndex(index),
       width: double.infinity,
@@ -1488,8 +2026,6 @@ class _PlayerLyricsScrollViewportState
                         ? lines[index + 1].timeMs?.toInt()
                         : null;
                     final dur = ref.read(playbackPositionProvider).durationMs;
-                    // +120ms bounded nudge clears 4096-sample FLAC frame alignment (~93ms)
-                    // while strictly staying before the next lyric timestamp (zero bounce-back).
                     int maxSafe = dur > 0 ? dur : (rawTarget + 120);
                     if (nextLineMs != null && nextLineMs > rawTarget) {
                       maxSafe = math.min(
@@ -1517,7 +2053,7 @@ class _PlayerLyricsScrollViewportState
                 curve: Curves.easeOutCubic,
                 alignment: Alignment.center,
                 child: TweenAnimationBuilder<Color?>(
-                  tween: ColorTween(begin: textColor, end: textColor),
+                  tween: ColorTween(end: textColor),
                   duration: const Duration(milliseconds: 200),
                   curve: Curves.ease,
                   builder: (_, animColor, _) {
@@ -1535,16 +2071,6 @@ class _PlayerLyricsScrollViewportState
                                 ? FontWeight.w700
                                 : FontWeight.w500,
                             color: resolvedColor,
-                            shadows: isActive
-                                ? [
-                                    Shadow(
-                                      color: Colors.black.withValues(
-                                        alpha: glass.isLightCover ? 0.14 : 0.30,
-                                      ),
-                                      blurRadius: glass.isLightCover ? 4 : 8,
-                                    ),
-                                  ]
-                                : null,
                           ),
                         ),
                         if (line.translation != null &&

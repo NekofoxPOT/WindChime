@@ -116,11 +116,14 @@ class _WindChimeLibrarySearchCardState
     }
   }
 
-  Future<void> _playFromAllSongs(TrackSummaryDto track) async {
+  Future<void> _playFromAllSongs(
+    TrackSummaryDto track, {
+    TrackFilterDto filter = const TrackFilterDto.all(),
+  }) async {
     WindChimeHaptics.tap();
     try {
       await rust_pb.setQueueFromFilter(
-        filter: const TrackFilterDto.all(),
+        filter: filter,
         startTrackId: track.id,
       );
     } catch (_) {
@@ -266,28 +269,7 @@ class _WindChimeLibrarySearchCardState
     }
 
     final slivers = <Widget>[const SliverToBoxAdapter(child: SizedBox(height: 12))];
-
-    if (res.tracks.isNotEmpty) {
-      slivers.add(
-        SliverToBoxAdapter(
-          child: _sectionHeader(
-            title: l10n.searchSectionTracks,
-            sourceBadge: l10n.searchFromAllSongs,
-            glass: glass,
-          ),
-        ),
-      );
-      slivers.add(
-        SliverList.builder(
-          itemCount: res.tracks.length,
-          itemBuilder: (context, index) => _buildTrackRow(
-            res.tracks[index],
-            glass,
-            l10n,
-          ),
-        ),
-      );
-    }
+    final configuredTabs = ref.watch(uiPrefsProvider.select((s) => s.tabs));
 
     void addGroupSection({
       required List<SearchGroupMatchDto> items,
@@ -332,53 +314,163 @@ class _WindChimeLibrarySearchCardState
       );
     }
 
-    addGroupSection(
-      items: res.playlists,
-      title: l10n.libraryTabLabel(LibraryTabId.playlists),
-      sectionSource: l10n.searchFromPlaylist,
-      scopeWord: l10n.libraryTabLabel(LibraryTabId.playlists),
-      tab: LibraryTabId.playlists,
-      icon: Icons.queue_music_rounded,
-      filterBuilder: (m) =>
-          TrackFilterDto.byPlaylist(playlistId: int.tryParse(m.id) ?? 0),
-    );
-    addGroupSection(
-      items: res.albums,
-      title: l10n.libraryTabLabel(LibraryTabId.albums),
-      sectionSource: l10n.searchFromAlbum,
-      scopeWord: l10n.libraryTabLabel(LibraryTabId.albums),
-      tab: LibraryTabId.albums,
-      icon: Icons.album_rounded,
-      filterBuilder: (m) => TrackFilterDto.byAlbum(albumName: m.id),
-    );
-    addGroupSection(
-      items: res.artists,
-      title: l10n.libraryTabLabel(LibraryTabId.artists),
-      sectionSource: l10n.searchFromArtist,
-      scopeWord: l10n.libraryTabLabel(LibraryTabId.artists),
-      tab: LibraryTabId.artists,
-      icon: Icons.person_rounded,
-      filterBuilder: (m) =>
-          TrackFilterDto.byArtist(artistId: int.tryParse(m.id) ?? 0),
-    );
-    addGroupSection(
-      items: res.genres,
-      title: l10n.libraryTabLabel(LibraryTabId.genres),
-      sectionSource: l10n.searchFromGenre,
-      scopeWord: l10n.libraryTabLabel(LibraryTabId.genres),
-      tab: LibraryTabId.genres,
-      icon: Icons.music_note_rounded,
-      filterBuilder: (m) => TrackFilterDto.byGenre(genre: m.id),
-    );
-    addGroupSection(
-      items: res.folders,
-      title: l10n.libraryTabLabel(LibraryTabId.folders),
-      sectionSource: l10n.searchFromFolder,
-      scopeWord: l10n.libraryTabLabel(LibraryTabId.folders),
-      tab: LibraryTabId.folders,
-      icon: Icons.folder_rounded,
-      filterBuilder: (m) => TrackFilterDto.byFolder(dirPath: m.id),
-    );
+    void addTrackSliceSection({
+      required List<TrackSummaryDto> items,
+      required String title,
+      required String sourceBadge,
+      required TrackFilterDto filter,
+    }) {
+      if (items.isEmpty) return;
+      slivers.add(
+        SliverToBoxAdapter(
+          child: _sectionHeader(
+            title: title,
+            sourceBadge: sourceBadge,
+            glass: glass,
+          ),
+        ),
+      );
+      slivers.add(
+        SliverList.builder(
+          itemCount: items.length,
+          itemBuilder: (context, index) => _buildTrackRow(
+            items[index],
+            glass,
+            l10n,
+            filter: filter,
+          ),
+        ),
+      );
+    }
+
+    // W40 #8: Order search sections strictly by the user's `列表选项` tab order!
+    final emitted = <LibraryTabId>{};
+    final orderedTabs = <LibraryTabId>[
+      for (final entry in configuredTabs)
+        if (entry.enabled) entry.id,
+      for (final fallback in LibraryTabId.values)
+        if (fallback != LibraryTabId.externalTracks) fallback,
+    ];
+    for (final tab in orderedTabs) {
+      if (!emitted.add(tab)) continue;
+      switch (tab) {
+        case LibraryTabId.all:
+          addTrackSliceSection(
+            items: res.tracks,
+            title: l10n.searchSectionTracks,
+            sourceBadge: l10n.searchFromAllSongs,
+            filter: const TrackFilterDto.all(),
+          );
+          break;
+        case LibraryTabId.favorites:
+          addTrackSliceSection(
+            items: res.tracks.where((t) => t.isFavorite).toList(growable: false),
+            title: l10n.libraryTabLabel(LibraryTabId.favorites),
+            sourceBadge: l10n.searchFromNamedScope(
+              l10n.libraryTabLabel(LibraryTabId.favorites),
+              effectiveQuery,
+            ),
+            filter: const TrackFilterDto.favorites(),
+          );
+          break;
+        case LibraryTabId.hiRes:
+          addTrackSliceSection(
+            items: res.tracks
+                .where((t) => t.qualityBadge == QualityBadgeDto.hiRes)
+                .toList(growable: false),
+            title: l10n.libraryTabLabel(LibraryTabId.hiRes),
+            sourceBadge: l10n.searchFromNamedScope('Hi-Res', effectiveQuery),
+            filter: const TrackFilterDto.hiRes(),
+          );
+          break;
+        case LibraryTabId.dsd:
+          addTrackSliceSection(
+            items: res.tracks
+                .where((t) => t.qualityBadge == QualityBadgeDto.dsd)
+                .toList(growable: false),
+            title: l10n.libraryTabLabel(LibraryTabId.dsd),
+            sourceBadge: l10n.searchFromNamedScope('DSD', effectiveQuery),
+            filter: const TrackFilterDto.dsd(),
+          );
+          break;
+        case LibraryTabId.playlists:
+          addGroupSection(
+            items: res.playlists,
+            title: l10n.libraryTabLabel(LibraryTabId.playlists),
+            sectionSource: l10n.searchFromPlaylist,
+            scopeWord: l10n.libraryTabLabel(LibraryTabId.playlists),
+            tab: LibraryTabId.playlists,
+            icon: Icons.queue_music_rounded,
+            filterBuilder: (m) => TrackFilterDto.byPlaylist(
+              playlistId: int.tryParse(m.id) ?? 0,
+            ),
+          );
+          break;
+        case LibraryTabId.albums:
+          addGroupSection(
+            items: res.albums,
+            title: l10n.libraryTabLabel(LibraryTabId.albums),
+            sectionSource: l10n.searchFromAlbum,
+            scopeWord: l10n.libraryTabLabel(LibraryTabId.albums),
+            tab: LibraryTabId.albums,
+            icon: Icons.album_rounded,
+            filterBuilder: (m) => TrackFilterDto.byAlbum(albumName: m.id),
+          );
+          break;
+        case LibraryTabId.artists:
+          addGroupSection(
+            items: res.artists,
+            title: l10n.libraryTabLabel(LibraryTabId.artists),
+            sectionSource: l10n.searchFromArtist,
+            scopeWord: l10n.libraryTabLabel(LibraryTabId.artists),
+            tab: LibraryTabId.artists,
+            icon: Icons.person_rounded,
+            filterBuilder: (m) => TrackFilterDto.byArtist(
+              artistId: int.tryParse(m.id) ?? 0,
+            ),
+          );
+          break;
+        case LibraryTabId.albumArtists:
+          addGroupSection(
+            items: res.albumArtists,
+            title: l10n.libraryTabLabel(LibraryTabId.albumArtists),
+            sectionSource: l10n.searchFromNamedScope(
+              l10n.libraryTabLabel(LibraryTabId.albumArtists),
+              effectiveQuery,
+            ),
+            scopeWord: l10n.libraryTabLabel(LibraryTabId.albumArtists),
+            tab: LibraryTabId.albumArtists,
+            icon: Icons.badge_outlined,
+            filterBuilder: (m) =>
+                TrackFilterDto.byAlbumArtist(albumArtist: m.id),
+          );
+          break;
+        case LibraryTabId.genres:
+          addGroupSection(
+            items: res.genres,
+            title: l10n.libraryTabLabel(LibraryTabId.genres),
+            sectionSource: l10n.searchFromGenre,
+            scopeWord: l10n.libraryTabLabel(LibraryTabId.genres),
+            tab: LibraryTabId.genres,
+            icon: Icons.music_note_rounded,
+            filterBuilder: (m) => TrackFilterDto.byGenre(genre: m.id),
+          );
+          break;
+        case LibraryTabId.folders:
+          addGroupSection(
+            items: res.folders,
+            title: l10n.libraryTabLabel(LibraryTabId.folders),
+            sectionSource: l10n.searchFromFolder,
+            scopeWord: l10n.libraryTabLabel(LibraryTabId.folders),
+            tab: LibraryTabId.folders,
+            icon: Icons.folder_rounded,
+            filterBuilder: (m) => TrackFilterDto.byFolder(dirPath: m.id),
+          );
+          break;
+        case LibraryTabId.externalTracks:
+          break;
+      }
+    }
 
     slivers.add(const SliverToBoxAdapter(child: SizedBox(height: 18)));
 
@@ -447,8 +539,9 @@ class _WindChimeLibrarySearchCardState
   Widget _buildTrackRow(
     TrackSummaryDto track,
     WindChimeGlassTheme glass,
-    WindChimeL10n l10n,
-  ) {
+    WindChimeL10n l10n, {
+    TrackFilterDto filter = const TrackFilterDto.all(),
+  }) {
     final specs = formatAudioSpecLines(
       sampleRateHz: track.sampleRateHz,
       bitDepth: track.bitDepth,
@@ -461,7 +554,7 @@ class _WindChimeLibrarySearchCardState
         color: Colors.transparent,
         child: InkWell(
           borderRadius: BorderRadius.circular(14),
-          onTap: () => unawaited(_playFromAllSongs(track)),
+          onTap: () => unawaited(_playFromAllSongs(track, filter: filter)),
           child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: 6),
             child: Row(

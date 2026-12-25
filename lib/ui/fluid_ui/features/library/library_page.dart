@@ -1809,33 +1809,45 @@ class _LibraryTabCardState extends ConsumerState<_LibraryTabCard>
                 ),
         ),
         Padding(
-          padding: EdgeInsets.only(top: 6, bottom: bottomPad.clamp(12.0, 20.0)),
-          child: WindChimeTactileButton(
-            key: const ValueKey<String>('create_playlist_button'),
-            useGlassContainer: true,
-            width: double.infinity,
-            height: 44,
-            minTouchSize: 44,
-            borderRadius: BorderRadius.circular(22),
-            pressedScale: 0.96,
-            onTap: () {
-              WindChimeHaptics.tap();
-              setState(() => _showCreatePlaylistModal = true);
-            },
-            builder: (_, fg, _) => Row(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                WindChimeIcon(WindChimeIconData.plus, size: 15, color: fg),
-                const SizedBox(width: 7),
-                Text(
-                  l10n.createPlaylistBtn,
-                  style: TextStyle(
-                    fontSize: 13.5,
-                    fontWeight: FontWeight.w700,
-                    color: fg,
+          padding: EdgeInsets.only(top: 8, bottom: bottomPad.clamp(12.0, 20.0)),
+          child: Center(
+            child: WindChimeTactileButton(
+              key: const ValueKey<String>('create_playlist_button'),
+              useGlassContainer: true,
+              height: 48,
+              minTouchSize: 48,
+              padding: const EdgeInsets.fromLTRB(7, 0, 20, 0),
+              borderRadius: BorderRadius.circular(24),
+              pressedScale: 0.96,
+              onTap: () {
+                WindChimeHaptics.tap();
+                setState(() => _showCreatePlaylistModal = true);
+              },
+              builder: (_, fg, _) => Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  WindChimeGlassContainer(
+                    width: 34,
+                    height: 34,
+                    borderRadius: BorderRadius.circular(17),
+                    alignment: Alignment.center,
+                    child: WindChimeIcon(
+                      WindChimeIconData.plus,
+                      size: 15,
+                      color: fg,
+                    ),
                   ),
-                ),
-              ],
+                  const SizedBox(width: 12),
+                  Text(
+                    l10n.createPlaylistBtn,
+                    style: TextStyle(
+                      fontSize: 14,
+                      fontWeight: FontWeight.w700,
+                      color: fg,
+                    ),
+                  ),
+                ],
+              ),
             ),
           ),
         ),

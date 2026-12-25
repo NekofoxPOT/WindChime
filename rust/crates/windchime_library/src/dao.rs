@@ -1147,11 +1147,13 @@ pub struct GroupedSearchResult {
     pub playlists: Vec<SearchGroupMatchRow>,
     pub albums: Vec<SearchGroupMatchRow>,
     pub artists: Vec<SearchGroupMatchRow>,
+    pub album_artists: Vec<SearchGroupMatchRow>,
     pub genres: Vec<SearchGroupMatchRow>,
     pub folders: Vec<SearchGroupMatchRow>,
 }
 
-/// Bounded grouped search across tracks, playlists, albums, artists, genres, and folders (W35 #5).
+/// Bounded grouped search across tracks, playlists, albums, artists, album artists,
+/// genres, and folders (W35 #5 / W40 #8: also matches groups containing matching tracks).
 pub fn search_library_grouped(
     conn: &Connection,
     query: &str,
@@ -1165,6 +1167,7 @@ pub fn search_library_grouped(
             playlists: Vec::new(),
             albums: Vec::new(),
             artists: Vec::new(),
+            album_artists: Vec::new(),
             genres: Vec::new(),
             folders: Vec::new(),
         });
@@ -1198,19 +1201,35 @@ pub fn search_library_grouped(
         collect_rows(rows)?
     };
 
-    // 2. Playlists (both internal and external)
+    // 2. Playlists (match playlist name OR containing any matching track)
     let playlists = {
         let mut stmt = conn.prepare(
             "SELECT CAST(p.id AS TEXT), p.name,
                     CASE WHEN p.kind = 'external' AND p.parent_dir <> '' THEN p.parent_dir ELSE NULL END,
-                    COUNT(pt.track_id),
+                    COUNT(DISTINCT pt.track_id),
                     NULL,
-                    (SELECT pt2.track_id FROM playlist_tracks pt2
-                     WHERE pt2.playlist_id = p.id
-                     ORDER BY pt2.position ASC LIMIT 1)
+                    COALESCE(
+                        (SELECT pt2.track_id
+                         FROM playlist_tracks pt2
+                         INNER JOIN tracks t2 ON t2.id = pt2.track_id
+                         WHERE pt2.playlist_id = p.id
+                           AND (t2.title LIKE ?1 ESCAPE '\\'
+                                OR t2.artist_display LIKE ?1 ESCAPE '\\'
+                                OR t2.album_name LIKE ?1 ESCAPE '\\'
+                                OR t2.file_name LIKE ?1 ESCAPE '\\')
+                         ORDER BY pt2.position ASC LIMIT 1),
+                        (SELECT pt3.track_id FROM playlist_tracks pt3
+                         WHERE pt3.playlist_id = p.id
+                         ORDER BY pt3.position ASC LIMIT 1)
+                    )
              FROM playlists p
              LEFT JOIN playlist_tracks pt ON pt.playlist_id = p.id
+             LEFT JOIN tracks t ON t.id = pt.track_id
              WHERE p.name LIKE ?1 ESCAPE '\\'
+                OR t.title LIKE ?1 ESCAPE '\\'
+                OR t.artist_display LIKE ?1 ESCAPE '\\'
+                OR t.album_name LIKE ?1 ESCAPE '\\'
+                OR t.file_name LIKE ?1 ESCAPE '\\'
              GROUP BY p.id
              ORDER BY p.sort_key ASC, p.id ASC
              LIMIT ?2",
@@ -1228,14 +1247,24 @@ pub fn search_library_grouped(
         collect_rows(rows)?
     };
 
-    // 3. Albums
+    // 3. Albums (match album name OR containing any matching track)
     let albums = {
         let mut stmt = conn.prepare(
             "SELECT t.album_name, t.album_name, MIN(t.album_artist), COUNT(*),
-                    MIN(c.thumb_path), MIN(t.id)
+                    MIN(c.thumb_path),
+                    COALESCE(
+                        MIN(CASE WHEN t.title LIKE ?1 ESCAPE '\\'
+                                   OR t.artist_display LIKE ?1 ESCAPE '\\'
+                                   OR t.file_name LIKE ?1 ESCAPE '\\'
+                                 THEN t.id ELSE NULL END),
+                        MIN(t.id)
+                    )
              FROM tracks t
              LEFT JOIN covers c ON c.cover_hash = t.cover_hash
              WHERE t.album_name LIKE ?1 ESCAPE '\\'
+                OR t.title LIKE ?1 ESCAPE '\\'
+                OR t.artist_display LIKE ?1 ESCAPE '\\'
+                OR t.file_name LIKE ?1 ESCAPE '\\'
              GROUP BY t.album_name
              ORDER BY MIN(t.album_sort_key) ASC
              LIMIT ?2",
@@ -1253,15 +1282,27 @@ pub fn search_library_grouped(
         collect_rows(rows)?
     };
 
-    // 4. Artists
+    // 4. Artists (match artist name OR containing any matching track)
     let artists = {
         let mut stmt = conn.prepare(
-            "SELECT CAST(a.id AS TEXT), a.name, NULL, COUNT(ta.track_id),
-                    c.thumb_path, MIN(ta.track_id)
+            "SELECT CAST(a.id AS TEXT), a.name, NULL, COUNT(DISTINCT ta.track_id),
+                    c.thumb_path,
+                    COALESCE(
+                        MIN(CASE WHEN t.title LIKE ?1 ESCAPE '\\'
+                                   OR t.album_name LIKE ?1 ESCAPE '\\'
+                                   OR t.file_name LIKE ?1 ESCAPE '\\'
+                                 THEN t.id ELSE NULL END),
+                        MIN(ta.track_id)
+                    )
              FROM artists a
              INNER JOIN track_artists ta ON ta.artist_id = a.id AND ta.role = 'artist'
+             INNER JOIN tracks t ON t.id = ta.track_id
              LEFT JOIN covers c ON c.cover_hash = a.cover_hash
              WHERE a.name LIKE ?1 ESCAPE '\\'
+                OR t.title LIKE ?1 ESCAPE '\\'
+                OR t.artist_display LIKE ?1 ESCAPE '\\'
+                OR t.album_name LIKE ?1 ESCAPE '\\'
+                OR t.file_name LIKE ?1 ESCAPE '\\'
              GROUP BY a.id
              ORDER BY a.sort_key ASC, a.id ASC
              LIMIT ?2",
@@ -1279,14 +1320,64 @@ pub fn search_library_grouped(
         collect_rows(rows)?
     };
 
-    // 5. Genres
+    // 4b. Album Artists (match album_artist OR containing any matching track)
+    let album_artists = {
+        let mut stmt = conn.prepare(
+            "SELECT t.album_artist, t.album_artist, NULL, COUNT(*),
+                    MIN(c.thumb_path),
+                    COALESCE(
+                        MIN(CASE WHEN t.title LIKE ?1 ESCAPE '\\'
+                                   OR t.artist_display LIKE ?1 ESCAPE '\\'
+                                   OR t.album_name LIKE ?1 ESCAPE '\\'
+                                   OR t.file_name LIKE ?1 ESCAPE '\\'
+                                 THEN t.id ELSE NULL END),
+                        MIN(t.id)
+                    )
+             FROM tracks t
+             LEFT JOIN covers c ON c.cover_hash = t.cover_hash
+             WHERE t.album_artist <> ''
+               AND (t.album_artist LIKE ?1 ESCAPE '\\'
+                    OR t.title LIKE ?1 ESCAPE '\\'
+                    OR t.artist_display LIKE ?1 ESCAPE '\\'
+                    OR t.album_name LIKE ?1 ESCAPE '\\'
+                    OR t.file_name LIKE ?1 ESCAPE '\\')
+             GROUP BY t.album_artist
+             ORDER BY MIN(t.album_artist_sort_key) ASC
+             LIMIT ?2",
+        )?;
+        let rows = stmt.query_map(params![pattern, limit_i64], |r| {
+            Ok(SearchGroupMatchRow {
+                id: r.get(0)?,
+                title: r.get(1)?,
+                subtitle: r.get(2)?,
+                track_count: r.get::<_, i64>(3)?.max(0) as u32,
+                thumb_cover_path: r.get(4)?,
+                first_track_id: r.get(5)?,
+            })
+        })?;
+        collect_rows(rows)?
+    };
+
+    // 5. Genres (match genre OR containing any matching track)
     let genres = {
         let mut stmt = conn.prepare(
             "SELECT t.genre, t.genre, NULL, COUNT(*),
-                    MIN(c.thumb_path), MIN(t.id)
+                    MIN(c.thumb_path),
+                    COALESCE(
+                        MIN(CASE WHEN t.title LIKE ?1 ESCAPE '\\'
+                                   OR t.artist_display LIKE ?1 ESCAPE '\\'
+                                   OR t.album_name LIKE ?1 ESCAPE '\\'
+                                   OR t.file_name LIKE ?1 ESCAPE '\\'
+                                 THEN t.id ELSE NULL END),
+                        MIN(t.id)
+                    )
              FROM tracks t
              LEFT JOIN covers c ON c.cover_hash = t.cover_hash
              WHERE t.genre LIKE ?1 ESCAPE '\\'
+                OR t.title LIKE ?1 ESCAPE '\\'
+                OR t.artist_display LIKE ?1 ESCAPE '\\'
+                OR t.album_name LIKE ?1 ESCAPE '\\'
+                OR t.file_name LIKE ?1 ESCAPE '\\'
              GROUP BY t.genre
              ORDER BY MIN(t.genre_sort_key) ASC
              LIMIT ?2",
@@ -1304,13 +1395,25 @@ pub fn search_library_grouped(
         collect_rows(rows)?
     };
 
-    // 6. Folders
+    // 6. Folders (match folder path OR containing any matching track)
     let folders = {
         let mut stmt = conn.prepare(
-            "SELECT t.parent_dir, COUNT(*), MIN(c.thumb_path), MIN(t.id)
+            "SELECT t.parent_dir, COUNT(*), MIN(c.thumb_path),
+                    COALESCE(
+                        MIN(CASE WHEN t.title LIKE ?1 ESCAPE '\\'
+                                   OR t.artist_display LIKE ?1 ESCAPE '\\'
+                                   OR t.album_name LIKE ?1 ESCAPE '\\'
+                                   OR t.file_name LIKE ?1 ESCAPE '\\'
+                                 THEN t.id ELSE NULL END),
+                        MIN(t.id)
+                    )
              FROM tracks t
              LEFT JOIN covers c ON c.cover_hash = t.cover_hash
              WHERE t.parent_dir LIKE ?1 ESCAPE '\\'
+                OR t.title LIKE ?1 ESCAPE '\\'
+                OR t.artist_display LIKE ?1 ESCAPE '\\'
+                OR t.album_name LIKE ?1 ESCAPE '\\'
+                OR t.file_name LIKE ?1 ESCAPE '\\'
              GROUP BY t.parent_dir
              ORDER BY t.parent_dir ASC
              LIMIT ?2",
@@ -1342,6 +1445,7 @@ pub fn search_library_grouped(
         playlists,
         albums,
         artists,
+        album_artists,
         genres,
         folders,
     })

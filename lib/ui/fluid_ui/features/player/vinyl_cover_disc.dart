@@ -28,6 +28,11 @@ class WindChimeVinylDisc extends StatefulWidget {
     this.active = true,
     this.restingRadiusFraction = 0.05,
     this.showShadow = true,
+    this.initialAngleDeg = 0.0,
+    this.initialCircular = false,
+    this.holdShapeOnPause = false,
+    this.snapOnTrackChange = true,
+    this.angleSpy,
   });
 
   final String? coverPath;
@@ -35,13 +40,31 @@ class WindChimeVinylDisc extends StatefulWidget {
   final bool isPlaying;
 
   /// Identifier of the current track (e.g. `track.id`). Changing this while `isPlaying`
-  /// triggers the signature circular brief upright snap-back (`切歌短暂回正特性`).
+  /// triggers the signature circular brief upright snap-back (`切歌短暂回正特性`) when
+  /// [snapOnTrackChange] is true.
   final Object? trackKey;
 
   /// Set `false` when hidden off-screen so the rotation Ticker stops consuming frames.
   final bool active;
   final double restingRadiusFraction;
   final bool showShadow;
+
+  /// Starting angle in degrees when mounted (used to freeze outgoing vinyl orientation
+  /// seamlessly across horizontal disc-slide track transitions).
+  final double initialAngleDeg;
+
+  /// Whether the disc starts in its 100% circular vinyl state even when [isPlaying] is false.
+  final bool initialCircular;
+
+  /// Keeps the current circular/square shape frozen when [isPlaying] is false (outgoing slide).
+  final bool holdShapeOnPause;
+
+  /// Set `false` when the parent runs a sleeve-slide transition so incoming discs start cleanly
+  /// upright at `0°` without a mid-slide snap-back hitch.
+  final bool snapOnTrackChange;
+
+  /// Optional lightweight spy updated every frame with the live rotation angle in degrees.
+  final ValueNotifier<double>? angleSpy;
 
   @override
   State<WindChimeVinylDisc> createState() => _WindChimeVinylDiscState();
@@ -60,11 +83,16 @@ class _WindChimeVinylDiscState extends State<WindChimeVinylDisc>
   bool _isTrackSwitchSnap = false;
 
   double get _angleDeg => _angleDegNotifier.value;
-  set _angleDeg(double v) => _angleDegNotifier.value = v;
+  set _angleDeg(double v) {
+    _angleDegNotifier.value = v;
+    final spy = widget.angleSpy;
+    if (spy != null) spy.value = v;
+  }
 
   @override
   void initState() {
     super.initState();
+    _angleDeg = widget.initialAngleDeg;
     _spinTicker = createTicker(_onSpinTick);
     _snapController = AnimationController(vsync: this)
       ..addListener(_onSnapTick)
@@ -72,7 +100,7 @@ class _WindChimeVinylDiscState extends State<WindChimeVinylDisc>
     _shapeController = AnimationController(
       vsync: this,
       duration: WindChimeMotion.standard,
-      value: widget.isPlaying ? 1.0 : 0.0,
+      value: (widget.isPlaying || widget.initialCircular) ? 1.0 : 0.0,
     );
 
     if (widget.isPlaying && widget.active) {
@@ -107,12 +135,27 @@ class _WindChimeVinylDiscState extends State<WindChimeVinylDisc>
     if (playingChanged) {
       if (widget.isPlaying) {
         _startSpinning();
-      } else {
+      } else if (!widget.holdShapeOnPause) {
         _beginSnapBack(forTrackSwitch: false);
+      } else {
+        if (_spinTicker.isActive) _spinTicker.stop();
+        _snapController.stop();
       }
     } else if (trackChanged && widget.isPlaying) {
-      // Exact original `glass_ui` track-switch upright snap while staying 100% circular!
-      _beginSnapBack(forTrackSwitch: true);
+      if (widget.snapOnTrackChange) {
+        // Exact original `glass_ui` track-switch upright snap while staying 100% circular!
+        _beginSnapBack(forTrackSwitch: true);
+      } else {
+        // Horizontal sleeve-slide transition: fresh disc enters upright at 0° already spinning!
+        _snapController.stop();
+        _isTrackSwitchSnap = false;
+        _angleDeg = 0.0;
+        _lastTick = Duration.zero;
+        _shapeController.value = 1.0;
+        if (!_spinTicker.isActive) {
+          _spinTicker.start();
+        }
+      }
     }
   }
 

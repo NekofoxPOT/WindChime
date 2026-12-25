@@ -180,8 +180,12 @@ mod tests {
             vec![384_000, 192_000, 96_000, 48_000]
         );
         assert_eq!(
-            resolve_src_target_rate(AudioSrcMode::FollowSource, 88_200),
+            resolve_src_target_rate(AudioSrcMode::Disabled, 88_200),
             88_200
+        );
+        assert_eq!(
+            resolve_src_target_rate(AudioSrcMode::Fixed44k1, 96_000),
+            44_100
         );
         assert_eq!(
             resolve_src_target_rate(AudioSrcMode::Fixed48k, 96_000),
@@ -196,8 +200,8 @@ mod tests {
             192_000
         );
         assert_eq!(
-            resolve_src_target_rate(AudioSrcMode::SystemDefault, 96_000),
-            48_000
+            AudioBufferPreset::Custom.prefill_samples_for(48_000, 100),
+            9_600
         );
     }
 

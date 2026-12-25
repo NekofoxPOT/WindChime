@@ -227,6 +227,11 @@ pub fn search_library_grouped(
                 .into_iter()
                 .map(map_search_group_match)
                 .collect(),
+            album_artists: res
+                .album_artists
+                .into_iter()
+                .map(map_search_group_match)
+                .collect(),
             genres: res.genres.into_iter().map(map_search_group_match).collect(),
             folders: res
                 .folders

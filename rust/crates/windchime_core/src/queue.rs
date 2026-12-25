@@ -147,6 +147,17 @@ impl QueueNavigator {
         }
     }
 
+    /// Fisher-Yates shuffles all `items` uniformly across `0..items.len()` (W40 #1).
+    pub fn shuffle_slice_all<T>(&mut self, items: &mut [T]) {
+        if items.len() <= 1 {
+            return;
+        }
+        for i in (1..items.len()).rev() {
+            let j = self.next_rand() as usize % (i + 1);
+            items.swap(i, j);
+        }
+    }
+
     /// Peeks the next queue index for Gapless preloading without mutating cursor state.
     pub fn peek_auto_next(&self) -> Option<usize> {
         let cur = self.current_index?;
@@ -457,6 +468,23 @@ mod tests {
         assert_eq!(items[0], 15);
         let actual_set: HashSet<i64> = items.iter().copied().collect();
         assert_eq!(actual_set, expected_set);
+    }
+
+    #[test]
+    fn shuffle_slice_all_preserves_elements_and_moves_first() {
+        let mut nav = QueueNavigator::new(987654);
+        let orig: Vec<i64> = (10..30).collect();
+        let expected_set: HashSet<i64> = orig.iter().copied().collect();
+        let mut moved_first = false;
+        for _ in 0..8 {
+            let mut items = orig.clone();
+            nav.shuffle_slice_all(&mut items);
+            assert_eq!(items.iter().copied().collect::<HashSet<_>>(), expected_set);
+            if items[0] != orig[0] {
+                moved_first = true;
+            }
+        }
+        assert!(moved_first, "shuffle_slice_all should move index 0");
     }
 
     #[test]

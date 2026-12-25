@@ -364,6 +364,7 @@ pub struct GroupedSearchResultDto {
     pub playlists: Vec<SearchGroupMatchDto>,
     pub albums: Vec<SearchGroupMatchDto>,
     pub artists: Vec<SearchGroupMatchDto>,
+    pub album_artists: Vec<SearchGroupMatchDto>,
     pub genres: Vec<SearchGroupMatchDto>,
     pub folders: Vec<SearchGroupMatchDto>,
 }
@@ -455,32 +456,35 @@ pub struct WorkspaceDiagnosticsDto {
     pub dsd_sample_badge: QualityBadgeDto,
 }
 
-/// Buffer prefill preset exposed in Audio Advanced Settings (W37).
+/// Buffer prefill preset exposed in Audio Advanced Settings (W37 / W40 #10).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AudioBufferPresetDto {
     LowLatency,
     Balanced,
     Stable,
+    Custom,
 }
 
-/// SRC target sample-rate mode exposed in Audio Advanced Settings (W37).
+/// SRC target sample-rate mode exposed in Audio Advanced Settings (W40 #10).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AudioSrcModeDto {
-    FollowSource,
+    Disabled,
+    Fixed44k1,
     Fixed48k,
     Fixed96k,
     Fixed192k,
-    SystemDefault,
 }
 
-/// Persisted advanced audio DSP & playback transition options (W37).
+/// Persisted advanced audio DSP & playback transition options (W37 / W40 #1 & #10).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct AudioAdvancedOptionsDto {
     pub gapless_enabled: bool,
     pub fade_enabled: bool,
     pub fade_duration_ms: u32,
     pub buffer_preset: AudioBufferPresetDto,
+    pub custom_buffer_ms: u32,
     pub src_mode: AudioSrcModeDto,
+    pub shuffle_keep_current_first: bool,
 }
 
 /// Runtime audio output diagnostics (D8 / D18 honest pipeline reporting).
@@ -495,7 +499,9 @@ pub struct AudioDiagnosticsDto {
     pub fade_enabled: bool,
     pub fade_duration_ms: u32,
     pub buffer_preset: AudioBufferPresetDto,
+    pub custom_buffer_ms: u32,
     pub src_mode: AudioSrcModeDto,
+    pub shuffle_keep_current_first: bool,
     pub xrun_count: u64,
 }
 

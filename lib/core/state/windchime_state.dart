@@ -449,7 +449,9 @@ const AudioAdvancedOptionsDto kDefaultAudioAdvancedOptions =
       fadeEnabled: false,
       fadeDurationMs: 250,
       bufferPreset: AudioBufferPresetDto.balanced,
-      srcMode: AudioSrcModeDto.followSource,
+      customBufferMs: 80,
+      srcMode: AudioSrcModeDto.disabled,
+      shuffleKeepCurrentFirst: false,
     );
 
 /// Persisted UI preferences backed by SQLite `app_kv`.
@@ -497,8 +499,8 @@ class UiPrefsState {
     LibraryTabEntry(id: LibraryTabId.dsd, enabled: true),
   ];
 
-  static const double minLyricsFontSize = 14.0;
-  static const double maxLyricsFontSize = 28.0;
+  static const double minLyricsFontSize = 8.0;
+  static const double maxLyricsFontSize = 32.0;
   static const double defaultLyricsFontSize = 18.0;
 
   final WindChimeUiMode uiMode;
@@ -1808,7 +1810,17 @@ final audioOutputRouteProvider =
 /// Derived O(1) Liquid Glass theme combining persisted UI prefs + active cover luminance
 /// (D17 high-contrast WCAG engine + cover auto-accent with default `CD.png` fallback).
 final windChimeGlassThemeProvider = Provider<WindChimeGlassTheme>((ref) {
-  final prefs = ref.watch(uiPrefsProvider);
+  final themePrefs = ref.watch(
+    uiPrefsProvider.select(
+      (s) => (
+        accentColor: s.accentColor,
+        accentFromCover: s.accentFromCover,
+        fontDisplayMode: s.fontDisplayMode,
+        blurIntensity: s.blurIntensity,
+        buttonHighlightEnabled: s.buttonHighlightEnabled,
+      ),
+    ),
+  );
   final autoIsLight = ref.watch(
     playbackProvider.select((s) => s.isLightCover),
   );
@@ -1817,19 +1829,19 @@ final windChimeGlassThemeProvider = Provider<WindChimeGlassTheme>((ref) {
     playbackProvider.select((s) => s.activeMediumCoverPath),
   );
 
-  final effectiveIsLight = switch (prefs.fontDisplayMode) {
+  final effectiveIsLight = switch (themePrefs.fontDisplayMode) {
     FontDisplayMode.auto => autoIsLight,
     FontDisplayMode.light => false,
     FontDisplayMode.dark => true,
   };
   final isHighContrast =
-      prefs.fontDisplayMode == FontDisplayMode.auto &&
+      themePrefs.fontDisplayMode == FontDisplayMode.auto &&
       (palette?.isHighContrast ?? false);
   final hasCustomCover =
       mediumCoverPath != null && mediumCoverPath.isNotEmpty;
   final effectiveAccent = resolveCoverAutoAccentColor(
-    userAccent: prefs.accentColor,
-    accentFromCover: prefs.accentFromCover,
+    userAccent: themePrefs.accentColor,
+    accentFromCover: themePrefs.accentFromCover,
     hasCustomCover: hasCustomCover,
     palette: palette,
     isLightCover: effectiveIsLight,
@@ -1839,8 +1851,8 @@ final windChimeGlassThemeProvider = Provider<WindChimeGlassTheme>((ref) {
     accentColor: effectiveAccent,
     isLightCover: effectiveIsLight,
     isHighContrastCover: isHighContrast,
-    blurIntensity: prefs.blurIntensity,
-    buttonHighlightEnabled: prefs.buttonHighlightEnabled,
+    blurIntensity: themePrefs.blurIntensity,
+    buttonHighlightEnabled: themePrefs.buttonHighlightEnabled,
   );
 });
 

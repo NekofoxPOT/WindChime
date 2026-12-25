@@ -140,6 +140,7 @@ impl RealtimeConsumer {
     /// (e.g. between closing an old stream and opening a new stream in `recover_stream`).
     pub fn discard_stale_now(&mut self) {
         let sr = self.shared.output_sample_rate_hz();
+        let fade_ms = self.shared.fade_duration_ms();
         let cutoff = self.shared.stale_cutoff_samples.load(Ordering::Acquire);
         if self.consumed_samples < cutoff {
             let need_drop = (cutoff - self.consumed_samples) as usize;
@@ -152,7 +153,9 @@ impl RealtimeConsumer {
                 }
             }
             self.fade = MicroFade::new(sr, 0.0);
+            self.fade.set_duration_ms(sr, fade_ms);
             self.last_sr = sr;
+            self.last_fade_ms = fade_ms;
         }
     }
 
@@ -186,6 +189,9 @@ impl RealtimeConsumer {
                 }
             }
             self.fade = MicroFade::new(sr, 0.0);
+            self.fade.set_duration_ms(sr, fade_ms);
+            self.last_sr = sr;
+            self.last_fade_ms = fade_ms;
         }
 
         let playing = self.shared.playing.load(Ordering::Acquire);

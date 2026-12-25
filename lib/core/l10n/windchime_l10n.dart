@@ -383,26 +383,34 @@ class WindChimeL10n {
     };
   }
   String get audioFadeSubtitle =>
-      isEn ? 'Smooth micro-fade on play, pause & seek' : '播放、暂停与跳转时柔和过渡';
+      isEn ? 'Smooth volume ramp on play, pause, switch & seek' : '播放、暂停、切歌与跳转时平滑音量过渡';
   String get audioGaplessSubtitle => isEn
-      ? 'Preload next track for seamless transitions'
-      : '预加载下一首实现无缝切歌';
+      ? 'Preload next same-rate track with 0ms gap'
+      : '同采样率无缝拼接（关闭时保留 180ms 曲间停顿）';
   String audioBufferLabel(AudioBufferPresetDto preset) {
     return switch (preset) {
       AudioBufferPresetDto.lowLatency => isEn ? 'Low Latency' : '低延迟',
       AudioBufferPresetDto.balanced => isEn ? 'Balanced' : '平衡',
       AudioBufferPresetDto.stable => isEn ? 'Stable' : '稳定',
+      AudioBufferPresetDto.custom => isEn ? 'Custom' : '自定义',
     };
   }
   String audioSrcLabel(AudioSrcModeDto mode) {
     return switch (mode) {
-      AudioSrcModeDto.followSource => isEn ? 'Native' : '跟随歌曲原生',
+      AudioSrcModeDto.disabled => isEn ? 'Disabled' : '禁用',
+      AudioSrcModeDto.fixed44K1 => '44.1kHz',
       AudioSrcModeDto.fixed48K => '48kHz',
       AudioSrcModeDto.fixed96K => '96kHz',
       AudioSrcModeDto.fixed192K => '192kHz',
-      AudioSrcModeDto.systemDefault => isEn ? 'System' : '系统默认',
     };
   }
+  String get shuffleKeepCurrentFirstTitle =>
+      isEn ? 'Keep Current Track First' : '打乱时将当前歌曲置顶';
+  String get shuffleKeepCurrentFirstSubtitle => isEn
+      ? 'When off, the active track is shuffled into the list too'
+      : '关闭时当前播放歌曲也会参与随机打乱';
+  String get audioBufferGroupTitle =>
+      isEn ? 'Buffer & Resampling' : '播放缓冲与重采样';
   String get scanOnLaunchTitle =>
       isEn ? 'Quick Scan on Launch' : '打开软件执行快速扫描';
   String get scanOnLaunchSubtitle => isEn
@@ -415,9 +423,10 @@ class WindChimeL10n {
   }) => isEn
       ? '$tracks tracks · $externalPlaylists ext playlists · $sizeText'
       : '$tracks 首歌曲 · $externalPlaylists 个外部播放列表 · $sizeText';
-  String get softwareSettingsTitle => isEn ? 'Software Settings' : '软件设置';
-  String get softwareSettingsSubtitle =>
-      isEn ? 'Export/import .nwce backup & reset app' : '导出/导入 .nwce 备份与重置软件';
+  String get softwareSettingsTitle => isEn ? 'Advanced Settings' : '高级设置';
+  String get softwareSettingsSubtitle => isEn
+      ? 'Backup (.nwce) import/export & factory reset'
+      : '数据备份导入导出（.nwce）与恢复出厂设置';
   String get exportDataTitle => isEn ? 'Export Data' : '导出数据';
   String get exportDataSubtitle => isEn
       ? 'Save settings, favorites & playlists to .nwce'

@@ -42,28 +42,17 @@ class WindChimeGlassTheme extends ThemeExtension<WindChimeGlassTheme> {
     bool buttonHighlightEnabled = true,
   }) {
     final clampedBlur = blurIntensity.clamp(0.0, 50.0);
-    // Readability decision (AGENTS.md / doc/02 + D17 high-contrast enhancement):
-    // Standard clean covers keep original delicate glass etching alphas (`0.55` light / `0.72` dark);
-    // high-contrast covers automatically boost foreground legibility + subtle opposing micro-halo.
+    // Clean etched liquid-glass foreground tokens (no artificial white/black text halo).
     final fg = isLightCover
-        ? Color.fromRGBO(0, 0, 0, isHighContrastCover ? 0.78 : 0.55)
-        : Color.fromRGBO(255, 255, 255, isHighContrastCover ? 0.86 : 0.72);
+        ? const Color.fromRGBO(0, 0, 0, 0.55)
+        : const Color.fromRGBO(255, 255, 255, 0.72);
     final fgStrong = isLightCover
-        ? Color.fromRGBO(0, 0, 0, isHighContrastCover ? 0.88 : 0.62)
-        : Color.fromRGBO(255, 255, 255, isHighContrastCover ? 0.96 : 0.88);
+        ? const Color.fromRGBO(0, 0, 0, 0.62)
+        : const Color.fromRGBO(255, 255, 255, 0.88);
     final fgMuted = isLightCover
-        ? Color.fromRGBO(0, 0, 0, isHighContrastCover ? 0.56 : 0.38)
-        : Color.fromRGBO(255, 255, 255, isHighContrastCover ? 0.68 : 0.50);
-    final shadows = isHighContrastCover
-        ? <Shadow>[
-            Shadow(
-              color: isLightCover
-                  ? const Color.fromRGBO(255, 255, 255, 0.50)
-                  : const Color.fromRGBO(0, 0, 0, 0.52),
-              blurRadius: 8,
-            ),
-          ]
-        : const <Shadow>[];
+        ? const Color.fromRGBO(0, 0, 0, 0.38)
+        : const Color.fromRGBO(255, 255, 255, 0.50);
+    const shadows = <Shadow>[];
 
     return WindChimeGlassTheme(
       accentColor: accentColor,
@@ -231,6 +220,41 @@ class WindChimeGlassTheme extends ThemeExtension<WindChimeGlassTheme> {
           Color.lerp(warningColor, other.warningColor, t) ?? warningColor,
     );
   }
+
+  @override
+  bool operator ==(Object other) {
+    if (identical(this, other)) return true;
+    return other is WindChimeGlassTheme &&
+        other.accentColor == accentColor &&
+        other.isLightCover == isLightCover &&
+        other.isHighContrastCover == isHighContrastCover &&
+        other.blurIntensity == blurIntensity &&
+        other.buttonHighlightEnabled == buttonHighlightEnabled &&
+        other.foregroundColor == foregroundColor &&
+        other.foregroundStrongColor == foregroundStrongColor &&
+        other.foregroundMutedColor == foregroundMutedColor &&
+        other.glassBorderColor == glassBorderColor &&
+        other.lensBorderColor == lensBorderColor &&
+        other.dividerColor == dividerColor &&
+        other.activeChipSurfaceColor == activeChipSurfaceColor &&
+        other.recessedTrackColor == recessedTrackColor &&
+        other.warningColor == warningColor &&
+        other.adaptiveTextShadows.length == adaptiveTextShadows.length;
+  }
+
+  @override
+  int get hashCode => Object.hash(
+    accentColor,
+    isLightCover,
+    isHighContrastCover,
+    blurIntensity,
+    buttonHighlightEnabled,
+    foregroundColor,
+    foregroundStrongColor,
+    foregroundMutedColor,
+    warningColor,
+    adaptiveTextShadows.length,
+  );
 }
 
 /// Resolves the effective global accent color when "Auto-accent from cover" is enabled.
@@ -261,7 +285,7 @@ Color resolveCoverAutoAccentColor({
     }
   }
   if (bestSat < 0.12) {
-    best = Color(palette.primaryColorArgb);
+    return userAccent;
   }
   final hsl = HSLColor.fromColor(best);
   final clampedLightness = isLightCover

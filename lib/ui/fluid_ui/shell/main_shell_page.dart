@@ -276,6 +276,7 @@ class _AnimatedModalHostState extends State<_AnimatedModalHost>
   ActiveModalKind _renderedModal = ActiveModalKind.none;
   ConfirmDialogPayload? _cachedConfirmPayload;
   AvatarSourceImage? _cachedAvatarCropSource;
+  Rect? _cachedModalOriginRect;
 
   @override
   void initState() {
@@ -313,6 +314,7 @@ class _AnimatedModalHostState extends State<_AnimatedModalHost>
       _renderedModal = nav.activeModal;
       _cachedConfirmPayload = nav.confirmDialog;
       _cachedAvatarCropSource = nav.avatarCropSource;
+      _cachedModalOriginRect = nav.modalOriginRect;
       if (animate) {
         _controller.forward();
       } else {
@@ -349,8 +351,14 @@ class _AnimatedModalHostState extends State<_AnimatedModalHost>
     }
 
     final Widget? modalChild = switch (_renderedModal) {
-      ActiveModalKind.sleepTimer => const WindChimeSleepTimerModal(),
-      ActiveModalKind.audioPipeline => const WindChimeAudioPipelineModal(),
+      ActiveModalKind.sleepTimer => WindChimeSleepTimerModal(
+        animation: _controller,
+        originRect: _cachedModalOriginRect,
+      ),
+      ActiveModalKind.audioPipeline => WindChimeAudioPipelineModal(
+        animation: _controller,
+        originRect: _cachedModalOriginRect,
+      ),
       ActiveModalKind.colorPicker => const WindChimeColorPickerModal(),
       ActiveModalKind.confirmDialog when _cachedConfirmPayload != null =>
         WindChimeConfirmDialogModal(payload: _cachedConfirmPayload!),
@@ -368,18 +376,23 @@ class _AnimatedModalHostState extends State<_AnimatedModalHost>
     if (modalChild == null) return const SizedBox.shrink();
 
     final isInteractive = _isRootModal(widget.nav.activeModal);
+    final bool usesOneShotMorph =
+        _renderedModal == ActiveModalKind.sleepTimer ||
+        _renderedModal == ActiveModalKind.audioPipeline;
 
     return Positioned.fill(
       child: IgnorePointer(
         ignoring: !isInteractive,
-        child: AnimatedBuilder(
-          animation: _controller,
-          builder: (context, child) {
-            final t = Curves.ease.transform(_controller.value);
-            return Opacity(opacity: t.clamp(0.0, 1.0), child: child);
-          },
-          child: Stack(fit: StackFit.expand, children: [modalChild]),
-        ),
+        child: usesOneShotMorph
+            ? Stack(fit: StackFit.expand, children: [modalChild])
+            : AnimatedBuilder(
+                animation: _controller,
+                builder: (context, child) {
+                  final t = Curves.ease.transform(_controller.value);
+                  return Opacity(opacity: t.clamp(0.0, 1.0), child: child);
+                },
+                child: Stack(fit: StackFit.expand, children: [modalChild]),
+              ),
       ),
     );
   }

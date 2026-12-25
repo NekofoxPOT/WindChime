@@ -14,13 +14,21 @@ import 'package:windchime/ui/fluid_ui/widgets/feather_mask.dart';
 import 'package:windchime/ui/fluid_ui/widgets/glass_container.dart';
 import 'package:windchime/ui/fluid_ui/widgets/glass_toggle.dart';
 import 'package:windchime/ui/fluid_ui/widgets/tactile_glass_button.dart';
+import 'package:windchime/ui/fluid_ui/widgets/windchime_icons.dart';
 import 'package:windchime/src/rust/api/commands/playback.dart' as rust_pb;
 
-/// 3D Cylindrical Infinite-Loop Sleep Timer Overlay reproducing `sleep_timer.css` (`ref_sleep.png`):
-/// Fullscreen `blur(20px)` glass veil + crystal `.box_color` panel scaling `0.85 -> 1.0`
-/// with `300ms` jelly elastic overshoot.
+/// 3D Cylindrical Infinite-Loop Sleep Timer Overlay reproducing `sleep_timer.css` (`ref_sleep.png`)
+/// with continuous one-shot morph ("一镜到底", W40 #7) expanding seamlessly from the exact
+/// circular Sleep Timer button (`originRect`) into the centered glass panel and back.
 class WindChimeSleepTimerModal extends ConsumerStatefulWidget {
-  const WindChimeSleepTimerModal({super.key});
+  const WindChimeSleepTimerModal({
+    super.key,
+    this.animation,
+    this.originRect,
+  });
+
+  final Animation<double>? animation;
+  final Rect? originRect;
 
   @override
   ConsumerState<WindChimeSleepTimerModal> createState() =>
@@ -152,276 +160,352 @@ class _WindChimeSleepTimerModalState
         timerState.remainingSec == 0 &&
         timerState.stopAfterCurrent;
 
-    return Positioned.fill(
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTap: () => ref.read(shellNavigationProvider.notifier).closeModal(),
-        child: TweenAnimationBuilder<double>(
-          tween: Tween<double>(begin: 0.0, end: 20.0),
-          duration: WindChimeMotion.standard,
-          curve: Curves.ease,
-          builder: (_, sigma, child) {
-            if (sigma <= 0.05) return child!;
-            return BackdropFilter(
-              filter: ImageFilter.blur(sigmaX: sigma, sigmaY: sigma),
-              child: child,
-            );
-          },
-          child: Container(
-            color: Colors.transparent,
-            alignment: Alignment.center,
-            padding: const EdgeInsets.symmetric(horizontal: 24),
-            child: GestureDetector(
-              onTap: () {},
-              child: TweenAnimationBuilder<double>(
-                tween: Tween<double>(begin: 0.85, end: 1.0),
-                duration: WindChimeMotion.standard,
-                curve: WindChimeMotion.jelly,
-                builder: (context, scale, child) =>
-                    Transform.scale(scale: scale, child: child),
-                child: WindChimeGlassContainer(
-                  width: 312,
-                  borderRadius: BorderRadius.circular(25),
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 22,
-                    vertical: 24,
+    final cardContent = Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        if (timerState.active) ...[
+          Text(
+            isWaitingTrackEnd
+                ? l10n.sleepWaitingTrackEnd
+                : l10n.remainingTime(
+                    formatDurationMs(timerState.remainingSec * 1000),
                   ),
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      if (timerState.active) ...[
-                        Text(
-                          isWaitingTrackEnd
-                              ? l10n.sleepWaitingTrackEnd
-                              : l10n.remainingTime(
-                                  formatDurationMs(
-                                    timerState.remainingSec * 1000,
-                                  ),
-                                ),
-                          textAlign: TextAlign.center,
-                          style: TextStyle(
-                            fontSize: 13,
-                            fontWeight: FontWeight.w700,
-                            color: glass.accentColor,
-                            fontFeatures: const [FontFeature.tabularFigures()],
-                          ),
-                        ),
-                        const SizedBox(height: 8),
-                      ],
-                      // Dual infinite-loop cylindrical perspective wheels (`00 : 30`)
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        crossAxisAlignment: CrossAxisAlignment.center,
-                        children: [
-                          Column(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              SizedBox(
-                                width: 84,
-                                height: 168,
-                                child: WindChimeFeatherMask(
-                                  preset: WindChimeFeatherPreset.wheelCylinder20,
-                                  child: _buildLoopWheel(
-                                    controller: _hourController,
-                                    itemCount: 24,
-                                    selectedValue: _selectedHour,
-                                    glass: glass,
-                                    onChanged: (v) {
-                                      if (_animatingPreset) return;
-                                      WindChimeHaptics.tick();
-                                      setState(() => _selectedHour = v);
-                                    },
-                                  ),
-                                ),
-                              ),
-                              const SizedBox(height: 4),
-                              Text(
-                                l10n.hours,
-                                style: TextStyle(
-                                  fontSize: 12,
-                                  fontWeight: FontWeight.w600,
-                                  color: glass.foregroundMutedColor,
-                                ),
-                              ),
-                            ],
-                          ),
-                          Padding(
-                            padding: const EdgeInsets.only(
-                              left: 8,
-                              right: 8,
-                              bottom: 20,
-                            ),
-                            child: Text(
-                              ':',
-                              style: TextStyle(
-                                fontSize: 34,
-                                fontWeight: FontWeight.w700,
-                                color: glass.foregroundColor,
-                              ),
-                            ),
-                          ),
-                          Column(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              SizedBox(
-                                width: 84,
-                                height: 168,
-                                child: WindChimeFeatherMask(
-                                  preset: WindChimeFeatherPreset.wheelCylinder20,
-                                  child: _buildLoopWheel(
-                                    controller: _minuteController,
-                                    itemCount: 60,
-                                    selectedValue: _selectedMinute,
-                                    glass: glass,
-                                    onChanged: (v) {
-                                      if (_animatingPreset) return;
-                                      WindChimeHaptics.tick();
-                                      setState(() => _selectedMinute = v);
-                                    },
-                                  ),
-                                ),
-                              ),
-                              const SizedBox(height: 4),
-                              Text(
-                                l10n.minutes,
-                                style: TextStyle(
-                                  fontSize: 12,
-                                  fontWeight: FontWeight.w600,
-                                  color: glass.foregroundMutedColor,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 14),
-                      // Quick duration presets (3×2 grid above the action buttons)
-                      Column(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          _buildPresetRow(
-                            presets: _quickPresetMinutes.sublist(0, 3),
-                            selectedTotalMinutes: selectedTotalMinutes,
-                          ),
-                          const SizedBox(height: 8),
-                          _buildPresetRow(
-                            presets: _quickPresetMinutes.sublist(3, 6),
-                            selectedTotalMinutes: selectedTotalMinutes,
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 14),
-                      // Swapped balanced glass buttons: Left = `取消` / `取消定时`, Right = `开始计时`
-                      Row(
-                        children: [
-                          Expanded(
-                            child: WindChimeTactileButton(
-                              useGlassContainer: true,
-                              width: double.infinity,
-                              height: 44,
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 14,
-                              ),
-                              borderRadius: BorderRadius.circular(22),
-                              onTap: timerState.active
-                                  ? () => unawaited(_cancelTimer())
-                                  : () => ref
-                                        .read(shellNavigationProvider.notifier)
-                                        .closeModal(),
-                              builder: (_, fg, _) => Text(
-                                timerState.active
-                                    ? l10n.cancelTimer
-                                    : l10n.cancel,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
-                                  fontSize: 14,
-                                  fontWeight: FontWeight.w600,
-                                  color: timerState.active
-                                      ? glass.warningColor
-                                      : fg,
-                                ),
-                              ),
-                            ),
-                          ),
-                          const SizedBox(width: 12),
-                          Expanded(
-                            child: RepaintBoundary(
-                              child: AnimatedBuilder(
-                                animation: _startGlowCtrl,
-                                builder: (context, child) => CustomPaint(
-                                  key: const ValueKey<String>(
-                                    'sleep_timer_start_accent_ring',
-                                  ),
-                                  foregroundPainter: _AccentFlowBorderPainter(
-                                    progress: _startGlowCtrl.value,
-                                    accentColor: glass.accentColor,
-                                    radius: 22,
-                                  ),
-                                  child: child,
-                                ),
-                                child: WindChimeTactileButton(
-                                  useGlassContainer: true,
-                                  width: double.infinity,
-                                  height: 44,
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 14,
-                                  ),
-                                  borderRadius: BorderRadius.circular(22),
-                                  onTap: () => unawaited(_confirmTimer(l10n)),
-                                  builder: (_, _, _) => Text(
-                                    l10n.startTimer,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: TextStyle(
-                                      fontSize: 14,
-                                      fontWeight: FontWeight.w700,
-                                      color: glass.accentColor,
-                                    ),
-                                  ),
-                                ),
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 16),
-                      // Persisted recessed toggle + label (`sleep_timer_checkbox`)
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: [
-                          WindChimeGlassToggle(
-                            value: stopAfterCurrent,
-                            onChanged: (v) {
-                              WindChimeHaptics.tap();
-                              unawaited(
-                                ref
-                                    .read(uiPrefsProvider.notifier)
-                                    .setSleepStopAfterCurrent(v),
-                              );
-                            },
-                          ),
-                          const SizedBox(width: 10),
-                          Flexible(
-                            child: Text(
-                              l10n.stopAfterCurrentTrack,
-                              maxLines: 2,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                fontSize: 12,
-                                fontWeight: FontWeight.w500,
-                                color: glass.foregroundColor,
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ],
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              fontSize: 13,
+              fontWeight: FontWeight.w700,
+              color: glass.accentColor,
+              fontFeatures: const [FontFeature.tabularFigures()],
+            ),
+          ),
+          const SizedBox(height: 8),
+        ],
+        // Dual infinite-loop cylindrical perspective wheels (`00 : 30`)
+        Row(
+          mainAxisAlignment: MainAxisAlignment.center,
+          crossAxisAlignment: CrossAxisAlignment.center,
+          children: [
+            Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                SizedBox(
+                  width: 84,
+                  height: 168,
+                  child: WindChimeFeatherMask(
+                    preset: WindChimeFeatherPreset.wheelCylinder20,
+                    child: _buildLoopWheel(
+                      controller: _hourController,
+                      itemCount: 24,
+                      selectedValue: _selectedHour,
+                      glass: glass,
+                      onChanged: (v) {
+                        if (_animatingPreset) return;
+                        WindChimeHaptics.tick();
+                        setState(() => _selectedHour = v);
+                      },
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  l10n.hours,
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                    color: glass.foregroundMutedColor,
+                  ),
+                ),
+              ],
+            ),
+            Padding(
+              padding: const EdgeInsets.only(left: 8, right: 8, bottom: 20),
+              child: Text(
+                ':',
+                style: TextStyle(
+                  fontSize: 34,
+                  fontWeight: FontWeight.w700,
+                  color: glass.foregroundColor,
+                ),
+              ),
+            ),
+            Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                SizedBox(
+                  width: 84,
+                  height: 168,
+                  child: WindChimeFeatherMask(
+                    preset: WindChimeFeatherPreset.wheelCylinder20,
+                    child: _buildLoopWheel(
+                      controller: _minuteController,
+                      itemCount: 60,
+                      selectedValue: _selectedMinute,
+                      glass: glass,
+                      onChanged: (v) {
+                        if (_animatingPreset) return;
+                        WindChimeHaptics.tick();
+                        setState(() => _selectedMinute = v);
+                      },
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  l10n.minutes,
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                    color: glass.foregroundMutedColor,
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ),
+        const SizedBox(height: 14),
+        // Quick duration presets (3×2 grid above the action buttons)
+        Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            _buildPresetRow(
+              presets: _quickPresetMinutes.sublist(0, 3),
+              selectedTotalMinutes: selectedTotalMinutes,
+            ),
+            const SizedBox(height: 8),
+            _buildPresetRow(
+              presets: _quickPresetMinutes.sublist(3, 6),
+              selectedTotalMinutes: selectedTotalMinutes,
+            ),
+          ],
+        ),
+        const SizedBox(height: 14),
+        // Swapped balanced glass buttons: Left = `取消` / `取消定时`, Right = `开始计时`
+        Row(
+          children: [
+            Expanded(
+              child: WindChimeTactileButton(
+                useGlassContainer: true,
+                width: double.infinity,
+                height: 44,
+                padding: const EdgeInsets.symmetric(horizontal: 14),
+                borderRadius: BorderRadius.circular(22),
+                onTap: timerState.active
+                    ? () => unawaited(_cancelTimer())
+                    : () =>
+                          ref.read(shellNavigationProvider.notifier).closeModal(),
+                builder: (_, fg, _) => Text(
+                  timerState.active ? l10n.cancelTimer : l10n.cancel,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w600,
+                    color: timerState.active ? glass.warningColor : fg,
                   ),
                 ),
               ),
             ),
-          ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: RepaintBoundary(
+                child: AnimatedBuilder(
+                  animation: _startGlowCtrl,
+                  builder: (context, child) => CustomPaint(
+                    key: const ValueKey<String>(
+                      'sleep_timer_start_accent_ring',
+                    ),
+                    foregroundPainter: _AccentFlowBorderPainter(
+                      progress: _startGlowCtrl.value,
+                      accentColor: glass.accentColor,
+                      radius: 22,
+                    ),
+                    child: child,
+                  ),
+                  child: WindChimeTactileButton(
+                    useGlassContainer: true,
+                    width: double.infinity,
+                    height: 44,
+                    padding: const EdgeInsets.symmetric(horizontal: 14),
+                    borderRadius: BorderRadius.circular(22),
+                    onTap: () => unawaited(_confirmTimer(l10n)),
+                    builder: (_, _, _) => Text(
+                      l10n.startTimer,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w700,
+                        color: glass.accentColor,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 16),
+        // Persisted recessed toggle + label (`sleep_timer_checkbox`)
+        Row(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            WindChimeGlassToggle(
+              value: stopAfterCurrent,
+              onChanged: (v) {
+                WindChimeHaptics.tap();
+                unawaited(
+                  ref
+                      .read(uiPrefsProvider.notifier)
+                      .setSleepStopAfterCurrent(v),
+                );
+              },
+            ),
+            const SizedBox(width: 10),
+            Flexible(
+              child: Text(
+                l10n.stopAfterCurrentTrack,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w500,
+                  color: glass.foregroundColor,
+                ),
+              ),
+            ),
+          ],
+        ),
+      ],
+    );
+
+    final anim = widget.animation;
+    final origin = widget.originRect;
+
+    return Positioned.fill(
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: () => ref.read(shellNavigationProvider.notifier).closeModal(),
+        child: LayoutBuilder(
+          builder: (context, constraints) {
+            if (anim == null || origin == null || origin.isEmpty) {
+              return TweenAnimationBuilder<double>(
+                tween: Tween<double>(begin: 0.0, end: 20.0),
+                duration: WindChimeMotion.standard,
+                curve: Curves.ease,
+                builder: (_, sigma, child) {
+                  if (sigma <= 0.05) return child!;
+                  return BackdropFilter(
+                    filter: ImageFilter.blur(sigmaX: sigma, sigmaY: sigma),
+                    child: child,
+                  );
+                },
+                child: Container(
+                  color: Colors.transparent,
+                  alignment: Alignment.center,
+                  padding: const EdgeInsets.symmetric(horizontal: 24),
+                  child: GestureDetector(
+                    onTap: () {},
+                    child: TweenAnimationBuilder<double>(
+                      tween: Tween<double>(begin: 0.85, end: 1.0),
+                      duration: WindChimeMotion.standard,
+                      curve: WindChimeMotion.jelly,
+                      builder: (context, scale, child) =>
+                          Transform.scale(scale: scale, child: child),
+                      child: WindChimeGlassContainer(
+                        width: 312,
+                        borderRadius: BorderRadius.circular(25),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 22,
+                          vertical: 24,
+                        ),
+                        child: cardContent,
+                      ),
+                    ),
+                  ),
+                ),
+              );
+            }
+
+            final screenW = constraints.maxWidth;
+            final screenH = constraints.maxHeight;
+            final targetW = math.min(312.0, screenW - 36.0);
+            final targetH = math.min(timerState.active ? 462.0 : 434.0, screenH - 48.0);
+            final targetRect = Rect.fromCenter(
+              center: Offset(screenW * 0.5, screenH * 0.5),
+              width: targetW,
+              height: targetH,
+            );
+
+            return AnimatedBuilder(
+              animation: anim,
+              builder: (context, _) {
+                final rawT = anim.value.clamp(0.0, 1.0);
+                final posT = const Cubic(0.22, 1.0, 0.36, 1.0).transform(rawT);
+                final sigma = 20.0 * Curves.easeOut.transform(rawT);
+                final curRect = Rect.lerp(origin, targetRect, posT) ?? targetRect;
+                final curRadius = lerpDouble(origin.height * 0.5, 25.0, posT) ?? 25.0;
+                final bodyAlpha = ((rawT - 0.18) / 0.52).clamp(0.0, 1.0);
+                final iconAlpha = (1.0 - (rawT / 0.25)).clamp(0.0, 1.0);
+
+                Widget layer = Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    Positioned.fromRect(
+                      rect: curRect,
+                      child: GestureDetector(
+                        onTap: () {},
+                        child: WindChimeGlassContainer(
+                          borderRadius: BorderRadius.circular(curRadius),
+                          child: ClipRRect(
+                            borderRadius: BorderRadius.circular(curRadius),
+                            child: Stack(
+                              fit: StackFit.expand,
+                              children: [
+                                if (iconAlpha > 0.01)
+                                  Opacity(
+                                    opacity: iconAlpha,
+                                    child: Center(
+                                      child: WindChimeIcon(
+                                        WindChimeIconData.sleepTimer,
+                                        size: 20,
+                                        color: timerState.active
+                                            ? glass.accentColor
+                                            : glass.foregroundStrongColor,
+                                      ),
+                                    ),
+                                  ),
+                                if (bodyAlpha > 0.01)
+                                  Opacity(
+                                    opacity: bodyAlpha,
+                                    child: SingleChildScrollView(
+                                      physics:
+                                          const NeverScrollableScrollPhysics(),
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 22,
+                                        vertical: 24,
+                                      ),
+                                      child: cardContent,
+                                    ),
+                                  ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                );
+
+                if (sigma > 0.05) {
+                  layer = BackdropFilter(
+                    filter: ImageFilter.blur(sigmaX: sigma, sigmaY: sigma),
+                    child: Container(color: Colors.transparent, child: layer),
+                  );
+                }
+                return layer;
+              },
+            );
+          },
         ),
       ),
     );

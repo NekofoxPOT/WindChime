@@ -177,6 +177,14 @@ fn linear_y_to_srgb_luma_u8(y: f64) -> u8 {
     approx.round().clamp(0.0, 255.0) as u8
 }
 
+/// Analyzes an existing cached cover image file on disk (used to lazily backfill pre-W36 covers).
+pub fn analyze_cover_file(path: &Path) -> Result<CoverPalette, VisualError> {
+    let img = image::open(path)?;
+    let rgba = img.to_rgba8();
+    let (w, h) = rgba.dimensions();
+    analyze_rgba_image(rgba.as_raw(), w, h)
+}
+
 /// Runs the WindChime WCAG 2.1 + regional luminance + dominant color analysis (doc/05 §3.2 + D17).
 pub fn analyze_rgba_pixels(rgba: &[u8]) -> Result<CoverPalette, VisualError> {
     let pixel_count = (rgba.len() / 4) as u32;

@@ -29,12 +29,13 @@ use crate::sink::{
 /// Remaining-duration threshold triggering Gapless next-track pre-open (< 3s, doc/04 §2.3).
 pub const GAPLESS_PRELOAD_THRESHOLD_MS: u64 = 3_000;
 
-/// User-selectable buffer prefill preset controlling latency vs dropout safety (W37).
+/// User-selectable buffer prefill preset controlling latency vs dropout safety (W37 / W40 #10).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AudioBufferPreset {
     LowLatency,
     Balanced,
     Stable,
+    Custom,
 }
 
 impl AudioBufferPreset {
@@ -43,25 +44,44 @@ impl AudioBufferPreset {
             Self::LowLatency => 1_024,
             Self::Balanced => 2_048,
             Self::Stable => 6_144,
+            Self::Custom => 4_096,
+        }
+    }
+
+    /// Computes interleaved stereo sample prefill threshold honoring `custom_buffer_ms` (`20..=500ms`).
+    pub fn prefill_samples_for(&self, sample_rate_hz: u32, custom_buffer_ms: u32) -> usize {
+        let max_safe = DEFAULT_RING_SAMPLES / 2;
+        match self {
+            Self::LowLatency => 1_024,
+            Self::Balanced => 2_048,
+            Self::Stable => 6_144,
+            Self::Custom => {
+                let sr = sample_rate_hz.max(8_000) as u64;
+                let ms = u64::from(custom_buffer_ms.clamp(20, 500));
+                let frames = sr.saturating_mul(ms) / 1_000;
+                let interleaved = (frames as usize).saturating_mul(2);
+                interleaved.clamp(512, max_safe) & !1
+            }
         }
     }
 }
 
-/// User-selectable SRC target sample-rate mode (W37).
+/// User-selectable SRC target sample-rate mode (W40 #10).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AudioSrcMode {
-    FollowSource,
+    Disabled,
+    Fixed44k1,
     Fixed48k,
     Fixed96k,
     Fixed192k,
-    SystemDefault,
 }
 
 /// Resolves target output sample rate honoring `AudioSrcMode`.
 pub fn resolve_src_target_rate(mode: AudioSrcMode, decoder_sr: u32) -> u32 {
     match mode {
-        AudioSrcMode::FollowSource => normalize_target_sample_rate(decoder_sr),
-        AudioSrcMode::Fixed48k | AudioSrcMode::SystemDefault => 48_000,
+        AudioSrcMode::Disabled => normalize_target_sample_rate(decoder_sr),
+        AudioSrcMode::Fixed44k1 => 44_100,
+        AudioSrcMode::Fixed48k => 48_000,
         AudioSrcMode::Fixed96k => 96_000,
         AudioSrcMode::Fixed192k => 192_000,
     }
@@ -120,6 +140,7 @@ enum EngineCommand {
         fade_enabled: bool,
         fade_duration_ms: u32,
         buffer_preset: AudioBufferPreset,
+        custom_buffer_ms: u32,
         src_mode: AudioSrcMode,
     },
     SwitchBackend(AudioBackendKind),
@@ -349,6 +370,7 @@ impl AudioEngine {
         fade_enabled: bool,
         fade_duration_ms: u32,
         buffer_preset: AudioBufferPreset,
+        custom_buffer_ms: u32,
         src_mode: AudioSrcMode,
     ) {
         let effective_fade = if fade_enabled {
@@ -356,11 +378,13 @@ impl AudioEngine {
         } else {
             5
         };
+        let clamped_buf_ms = custom_buffer_ms.clamp(20, 500);
         self.shared.set_fade_duration_ms(effective_fade);
         self.send_cmd(EngineCommand::SetAudioOptions {
             fade_enabled,
             fade_duration_ms: effective_fade,
             buffer_preset,
+            custom_buffer_ms: clamped_buf_ms,
             src_mode,
         });
     }
@@ -444,7 +468,8 @@ fn run_decode_loop<F>(
     let mut desired_output_sr: u32 = out_sr;
     let mut dsd_enabled = true;
     let mut buffer_preset = AudioBufferPreset::Balanced;
-    let mut src_mode = AudioSrcMode::FollowSource;
+    let mut custom_buffer_ms: u32 = 80;
+    let mut src_mode = AudioSrcMode::Disabled;
     let mut eq = TenBandEqChain::new_flat(out_sr);
     let mut decoder: Option<Box<dyn AudioDecoder>> = None;
     let mut decoder_eof = false;
@@ -581,6 +606,7 @@ fn run_decode_loop<F>(
                         fade_enabled,
                         fade_duration_ms,
                         buffer_preset: next_buf,
+                        custom_buffer_ms: next_custom_buf_ms,
                         src_mode: next_src,
                     } => {
                         shared.set_fade_duration_ms(if fade_enabled {
@@ -589,6 +615,7 @@ fn run_decode_loop<F>(
                             5
                         });
                         buffer_preset = next_buf;
+                        custom_buffer_ms = next_custom_buf_ms.clamp(20, 500);
                         let src_changed = src_mode != next_src;
                         src_mode = next_src;
                         if src_changed {
@@ -1023,7 +1050,7 @@ fn run_decode_loop<F>(
 
         if producer.slots()
             < buffer_preset
-                .prefill_samples()
+                .prefill_samples_for(shared.output_sample_rate_hz(), custom_buffer_ms)
                 .min(producer.buffer().capacity())
         {
             thread::sleep(Duration::from_millis(2));

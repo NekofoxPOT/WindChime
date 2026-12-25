@@ -1164,6 +1164,14 @@ void main() {
                       ),
                     ],
                     artists: const [],
+                    albumArtists: const [
+                      SearchGroupMatchDto(
+                        id: 'Sakura AA',
+                        title: 'Sakura AA',
+                        trackCount: 2,
+                        firstTrackId: 1,
+                      ),
+                    ],
                     genres: const [],
                     folders: const [],
                   ),
@@ -1176,30 +1184,34 @@ void main() {
         expect(find.text('来自 所有歌曲'), findsOneWidget);
         expect(find.text('来自 播放列表'), findsOneWidget);
         expect(find.text('来自 专辑'), findsOneWidget);
-        expect(find.text('Sakura Song'), findsOneWidget);
+        expect(find.text('Sakura Song'), findsNWidgets(2));
+        expect(find.text('Hi-Res'), findsOneWidget);
         expect(find.text('Sakura List'), findsOneWidget);
         expect(find.text('Sakura LP'), findsOneWidget);
+        expect(find.text('Sakura AA'), findsOneWidget);
       },
     );
 
     test(
-      'High-contrast theme boosts legibility, auto-accent falls back on default CD, and fontDisplayMode overrides polarity (W36)',
+      'Clean etched theme omits white text halos, auto-accent falls back on default CD & monochrome covers, and fontDisplayMode overrides polarity (W36/W40)',
       () async {
         final stdLight = WindChimeGlassTheme.fromState(isLightCover: true);
         final hcLight = WindChimeGlassTheme.fromState(
           isLightCover: true,
           isHighContrastCover: true,
         );
-        expect(hcLight.foregroundColor.a, greaterThan(stdLight.foregroundColor.a));
-        expect(hcLight.adaptiveTextShadows, isNotEmpty);
+        expect(hcLight.adaptiveTextShadows, isEmpty);
         expect(stdLight.adaptiveTextShadows, isEmpty);
+        expect(
+          WindChimeGlassTheme.fromState(isLightCover: true),
+          equals(stdLight),
+        );
 
         final hcDark = WindChimeGlassTheme.fromState(
           isLightCover: false,
           isHighContrastCover: true,
         );
-        expect(hcDark.foregroundColor.a, greaterThan(0.80));
-        expect(hcDark.adaptiveTextShadows, isNotEmpty);
+        expect(hcDark.adaptiveTextShadows, isEmpty);
 
         const userAccent = kWindChimeSakuraPink;
         const vibrantTeal = 0xFF14B8A6;
@@ -1221,7 +1233,34 @@ void main() {
           ]),
         );
 
-        // Fallback to userAccent when disabled or on default CD artwork
+        // Fallback to userAccent when disabled, on default CD artwork, or on monochrome B&W covers
+        final monoPalette = CoverPaletteDto(
+          coverHash: 'mono',
+          thumbPath: '/cache/thumb/mono.webp',
+          mediumPath: '/cache/medium/mono.webp',
+          avgLuma: 170,
+          isLight: true,
+          isHighContrast: true,
+          lumaStd: 82.0,
+          topLuma: 230,
+          bottomLuma: 35,
+          primaryColorArgb: 0xFFA8A8A8,
+          dominantColorsArgb: Uint32List.fromList(const [
+            0xFFA8A8A8,
+            0xFF202020,
+            0xFFE5E5E5,
+          ]),
+        );
+        expect(
+          resolveCoverAutoAccentColor(
+            userAccent: userAccent,
+            accentFromCover: true,
+            hasCustomCover: true,
+            palette: monoPalette,
+            isLightCover: true,
+          ),
+          userAccent,
+        );
         expect(
           resolveCoverAutoAccentColor(
             userAccent: userAccent,
@@ -1310,7 +1349,9 @@ void main() {
             fadeEnabled: false,
             fadeDurationMs: 250,
             bufferPreset: AudioBufferPresetDto.balanced,
-            srcMode: AudioSrcModeDto.followSource,
+            customBufferMs: 80,
+            srcMode: AudioSrcModeDto.disabled,
+            shuffleKeepCurrentFirst: false,
             xrunCount: BigInt.zero,
           ),
           route: const AudioOutputRouteInfo(
@@ -1319,7 +1360,7 @@ void main() {
           ),
           l10n: l10n,
         );
-        expect(brief, '44.1kHz s32bit >>> MoondropMI…');
+        expect(brief, '44.1kHz 32bit >>> MoondropMI…');
       },
     );
 
@@ -1344,7 +1385,7 @@ void main() {
                     positionMs: posMs,
                     durationMs: 100000,
                     dragMode: mode,
-                    centerLabel: '44.1kHz s32bit >>> Speaker',
+                    centerLabel: '44.1kHz 32bit >>> Speaker',
                     onLongPress: () => longPressCount++,
                     onSeekCommit: (ms) => committed = ms,
                   ),
@@ -1404,7 +1445,9 @@ void main() {
                     fadeEnabled: true,
                     fadeDurationMs: 250,
                     bufferPreset: AudioBufferPresetDto.balanced,
-                    srcMode: AudioSrcModeDto.followSource,
+                    customBufferMs: 80,
+                    srcMode: AudioSrcModeDto.disabled,
+                    shuffleKeepCurrentFirst: false,
                     xrunCount: BigInt.zero,
                   ),
                   overrideRouteForTest: const AudioOutputRouteInfo(
@@ -1427,7 +1470,7 @@ void main() {
     );
 
     testWidgets(
-      'Settings 5-section overhaul, themeColor->blur back stack, folder stats without TextField, and software backup menu (W38)',
+      'Settings 5-section overhaul, flattened UI Settings->blur back stack, folder stats without TextField, audio options, and advanced backup menu (W38/W40)',
       (tester) async {
         tester.view.physicalSize = const Size(412, 915);
         tester.view.devicePixelRatio = 1.0;
@@ -1455,22 +1498,18 @@ void main() {
         expect(find.text('音频设置'), findsOneWidget);
         expect(find.text('语言 / Language'), findsOneWidget);
         expect(find.text('曲库文件夹管理'), findsOneWidget);
-        expect(find.text('软件设置'), findsOneWidget);
+        expect(find.text('高级设置'), findsOneWidget);
         expect(find.text('关于铃音'), findsOneWidget);
 
-        // 2. UI 设置 -> 主题色设置 -> 调节背景模糊 -> Back unwind
+        // 2. Flattened UI 设置 -> 调节背景模糊 -> Back unwind (W40 #9)
         await tester.tap(find.text('UI 设置'));
         await tester.pumpAndSettle();
         expect(find.text('切换主题'), findsOneWidget);
-        expect(find.text('主题色设置'), findsOneWidget);
-        expect(find.text('触感震动'), findsOneWidget);
-
-        await tester.tap(find.text('主题色设置'));
-        await tester.pumpAndSettle();
         expect(find.text('修改主题色'), findsOneWidget);
         expect(find.text('根据歌曲封面自动配置'), findsOneWidget);
         expect(find.text('调节背景模糊'), findsOneWidget);
         expect(find.text('字体显示'), findsOneWidget);
+        expect(find.text('触感震动'), findsOneWidget);
 
         await tester.tap(find.text('调节背景模糊'));
         await tester.pumpAndSettle();
@@ -1478,19 +1517,7 @@ void main() {
           container.read(shellNavigationProvider).settingsSubPage,
           SettingsSubPage.blurSlider,
         );
-        expect(
-          container.read(shellNavigationProvider).blurSliderParent,
-          SettingsSubPage.themeColor,
-        );
 
-        expect(
-          container.read(shellNavigationProvider.notifier).consumeBack(),
-          isTrue,
-        );
-        expect(
-          container.read(shellNavigationProvider).settingsSubPage,
-          SettingsSubPage.themeColor,
-        );
         expect(
           container.read(shellNavigationProvider.notifier).consumeBack(),
           isTrue,
@@ -1509,15 +1536,22 @@ void main() {
         );
         await tester.pumpAndSettle();
 
-        // 3. 音频设置 controls
+        // 3. 音频设置 controls (W40 #1 & #10)
         container
             .read(shellNavigationProvider.notifier)
             .openSettingsSubPage(SettingsSubPage.audioDiagnostics);
         await tester.pumpAndSettle();
         expect(find.text('淡出淡入设置'), findsOneWidget);
         expect(find.text('切换歌曲无间隙设置'), findsOneWidget);
+        expect(find.text('打乱时将当前歌曲置顶'), findsOneWidget);
         expect(find.text('缓冲区设置'), findsOneWidget);
+        expect(find.text('自定义'), findsOneWidget);
         expect(find.text('SRC 采样设置'), findsOneWidget);
+        expect(find.text('禁用'), findsOneWidget);
+        expect(find.text('44.1kHz'), findsOneWidget);
+        expect(find.text('48kHz'), findsOneWidget);
+        expect(find.text('96kHz'), findsOneWidget);
+        expect(find.text('192kHz'), findsOneWidget);
 
         // 4. 曲库文件夹管理: launch scan toggle + NO manual TextField
         container
@@ -1528,7 +1562,7 @@ void main() {
         expect(find.text('选择本地文件夹'), findsOneWidget);
         expect(find.byType(TextField), findsNothing);
 
-        // 5. 软件设置: Export / Import .nwce + exact Reset subtitle
+        // 5. 高级设置: Export / Import .nwce + exact Reset subtitle
         container
             .read(shellNavigationProvider.notifier)
             .openSettingsSubPage(SettingsSubPage.softwareSettings);
@@ -1543,14 +1577,15 @@ void main() {
     );
 
     testWidgets(
-      'PlayerCoverLyricsStage supports tap-cover-to-lyrics with edge return and swipe-to-switch-track (W38)',
+      'PlayerCoverLyricsStage supports swipe-up & tap-cover-to-lyrics, edge return, disc-slide track swipe, and 8..32 font range (W38/W40)',
       (tester) async {
+        expect(UiPrefsState.minLyricsFontSize, 8.0);
+        expect(UiPrefsState.maxLyricsFontSize, 32.0);
         bool showLyrics = false;
         int? switchedDir;
 
         Widget buildStage({
           required bool tapToggle,
-          required CoverSwipeAction swipeAction,
           required bool lyricsVisible,
         }) {
           return ProviderScope(
@@ -1570,7 +1605,6 @@ void main() {
                     showLyrics: lyricsVisible,
                     transitionDirection: 1,
                     tapCoverToggleLyrics: tapToggle,
-                    coverSwipeAction: swipeAction,
                     onRequestSwitchTrack: (dir) => switchedDir = dir,
                     onRequestToggleLyrics: (next, _) => showLyrics = next,
                   ),
@@ -1582,18 +1616,27 @@ void main() {
 
         // 1. Tap cover toggles lyrics ON when enabled
         await tester.pumpWidget(
-          buildStage(
-            tapToggle: true,
-            swipeAction: CoverSwipeAction.track,
-            lyricsVisible: false,
-          ),
+          buildStage(tapToggle: true, lyricsVisible: false),
         );
         await tester.tap(find.byKey(const ValueKey<String>('player_cover_layer')));
         await tester.pump();
         expect(showLyrics, isTrue);
 
-        // 2. Swipe left on cover calls onRequestSwitchTrack(+1) instead of toggling lyrics
+        // 2. Swipe UP on cover toggles lyrics ON even when tapToggle is disabled
         showLyrics = false;
+        await tester.pumpWidget(
+          buildStage(tapToggle: false, lyricsVisible: false),
+        );
+        await tester.drag(
+          find.byKey(const ValueKey<String>('player_cover_lyrics_gesture_zone')),
+          const Offset(0, -100),
+        );
+        await tester.pumpAndSettle();
+        expect(showLyrics, isTrue);
+
+        // 3. Horizontal swipe left on cover switches track (+1)
+        showLyrics = false;
+        switchedDir = null;
         await tester.drag(
           find.byKey(const ValueKey<String>('player_cover_lyrics_gesture_zone')),
           const Offset(-120, 0),
@@ -1602,16 +1645,20 @@ void main() {
         expect(switchedDir, 1);
         expect(showLyrics, isFalse);
 
-        // 3. Tapping outer left edge margin inside Lyrics returns cleanly to Cover
+        // 4. Inside Lyrics: horizontal swipe right switches track (-1), left edge tap returns to cover
         showLyrics = true;
+        switchedDir = null;
         await tester.pumpWidget(
-          buildStage(
-            tapToggle: true,
-            swipeAction: CoverSwipeAction.track,
-            lyricsVisible: true,
-          ),
+          buildStage(tapToggle: false, lyricsVisible: true),
         );
         await tester.pumpAndSettle();
+        await tester.drag(
+          find.byKey(const ValueKey<String>('player_cover_lyrics_gesture_zone')),
+          const Offset(120, 0),
+        );
+        await tester.pumpAndSettle();
+        expect(switchedDir, -1);
+
         await tester.tap(
           find.byKey(const ValueKey<String>('lyrics_edge_back_left')),
         );

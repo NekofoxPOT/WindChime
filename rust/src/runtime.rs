@@ -179,6 +179,7 @@ impl EngineRuntime {
                     opts.fade_enabled,
                     opts.fade_duration_ms,
                     map_buffer_preset_to_domain(opts.buffer_preset),
+                    opts.custom_buffer_ms,
                     map_src_mode_to_domain(opts.src_mode),
                 );
             }
@@ -239,6 +240,14 @@ impl EngineRuntime {
                     // Decoder already switched to next track; sync queue cursor & NowPlaying
                     let _ = self.advance_cursor_after_gapless();
                 } else {
+                    let gapless_on = self
+                        .audio_options
+                        .lock()
+                        .map(|o| o.gapless_enabled)
+                        .unwrap_or(true);
+                    if !gapless_on {
+                        std::thread::sleep(Duration::from_millis(180));
+                    }
                     let _ = self.navigate_next(false);
                 }
             }
@@ -555,6 +564,7 @@ impl EngineRuntime {
                 defaults.fade_enabled,
                 defaults.fade_duration_ms,
                 map_buffer_preset_to_domain(defaults.buffer_preset),
+                defaults.custom_buffer_ms,
                 map_src_mode_to_domain(defaults.src_mode),
             );
         }
@@ -658,17 +668,28 @@ impl EngineRuntime {
             .as_deref()
             .map(parse_buffer_preset)
             .unwrap_or(AudioBufferPresetDto::Balanced);
+        let custom_buffer_ms = library::get_kv(conn, "audio.custom_buffer_ms")
+            .map_err(|e| ApiError::storage(e.to_string()))?
+            .and_then(|v| v.parse::<u32>().ok())
+            .unwrap_or(80)
+            .clamp(20, 500);
         let src_mode = library::get_kv(conn, "audio.src_mode")
             .map_err(|e| ApiError::storage(e.to_string()))?
             .as_deref()
             .map(parse_src_mode)
-            .unwrap_or(AudioSrcModeDto::FollowSource);
+            .unwrap_or(AudioSrcModeDto::Disabled);
+        let shuffle_keep_current_first = library::get_kv(conn, "audio.shuffle_keep_current_first")
+            .map_err(|e| ApiError::storage(e.to_string()))?
+            .as_deref()
+            .is_some_and(|v| v == "true" || v == "1");
         let loaded_opts = AudioAdvancedOptionsDto {
             gapless_enabled,
             fade_enabled,
             fade_duration_ms,
             buffer_preset,
+            custom_buffer_ms,
             src_mode,
+            shuffle_keep_current_first,
         };
         if let Ok(mut opts) = self.audio_options.lock() {
             *opts = loaded_opts;
@@ -678,6 +699,7 @@ impl EngineRuntime {
                 loaded_opts.fade_enabled,
                 loaded_opts.fade_duration_ms,
                 map_buffer_preset_to_domain(loaded_opts.buffer_preset),
+                loaded_opts.custom_buffer_ms,
                 map_src_mode_to_domain(loaded_opts.src_mode),
             );
         }
@@ -1262,7 +1284,12 @@ impl EngineRuntime {
         }
 
         let gen_id = self.bump_generation();
-        {
+        let keep_first = self
+            .audio_options
+            .lock()
+            .map(|o| o.shuffle_keep_current_first)
+            .unwrap_or(false);
+        let new_cur_index: usize = {
             let mut q = self
                 .queue
                 .lock()
@@ -1271,21 +1298,36 @@ impl EngineRuntime {
             let len = q.track_ids.len();
             if len > 1 {
                 let anchor = q.navigator.current_index().unwrap_or(0).min(len - 1);
-                let before = (anchor == 0 && len >= 3).then(|| q.track_ids.clone());
+                let playing_tid = q.track_ids[anchor];
+                let before = (len >= 2).then(|| q.track_ids.clone());
                 let QueueState {
                     track_ids,
                     navigator,
                     ..
                 } = &mut *q;
-                navigator.shuffle_slice_anchoring_first(track_ids, anchor);
-                if before.as_deref() == Some(track_ids.as_slice()) && len >= 3 {
-                    track_ids.swap(1, 2);
-                }
-                navigator.set_queue(len, Some(0));
+                let target_cur = if keep_first {
+                    navigator.shuffle_slice_anchoring_first(track_ids, anchor);
+                    if anchor == 0 && before.as_deref() == Some(track_ids.as_slice()) && len >= 3 {
+                        track_ids.swap(1, 2);
+                    }
+                    0
+                } else {
+                    navigator.shuffle_slice_all(track_ids);
+                    if before.as_deref() == Some(track_ids.as_slice()) {
+                        track_ids.swap(0, 1);
+                    }
+                    track_ids
+                        .iter()
+                        .position(|&id| id == playing_tid)
+                        .unwrap_or(0)
+                };
+                navigator.set_queue(len, Some(target_cur));
+                target_cur
             } else {
                 q.navigator.set_queue(1, Some(0));
+                0
             }
-        }
+        };
 
         self.queue_dirty.store(true, Ordering::Release);
         let snapshot_event = self.build_queue_snapshot_event(gen_id)?;
@@ -1296,7 +1338,7 @@ impl EngineRuntime {
         let updated_np = if let Ok(mut np) = self.now_playing.lock() {
             np.generation_id = gen_id;
             if np.track.is_some() {
-                np.queue_index = Some(0);
+                np.queue_index = Some(new_cur_index as u32);
             }
             np.prev_track = prev_track;
             np.next_track = next_track;
@@ -1423,9 +1465,23 @@ impl EngineRuntime {
                 .map_err(|_| ApiError::internal("queue mutex poisoned"))?;
             q.play_next_insert_offset = 0;
             if !track_ids.is_empty() && self.shuffle_lock.load(Ordering::Acquire) {
-                q.navigator
-                    .shuffle_slice_anchoring_first(&mut track_ids, start_index as usize);
-                selected_idx = Some(0);
+                let keep_first = self
+                    .audio_options
+                    .lock()
+                    .map(|o| o.shuffle_keep_current_first)
+                    .unwrap_or(false);
+                if keep_first {
+                    q.navigator
+                        .shuffle_slice_anchoring_first(&mut track_ids, start_index as usize);
+                    selected_idx = Some(0);
+                } else {
+                    let chosen_tid = track_ids[start_index as usize];
+                    q.navigator.shuffle_slice_all(&mut track_ids);
+                    selected_idx = track_ids
+                        .iter()
+                        .position(|&id| id == chosen_tid)
+                        .or(Some(0));
+                }
             }
             q.navigator.set_queue(track_ids.len(), selected_idx);
             q.track_ids = track_ids;
@@ -1719,9 +1775,33 @@ impl EngineRuntime {
                     .map_err(|e| ApiError::storage(e.to_string()))?;
                 let pal = if let Some(hash) = detail.as_ref().and_then(|d| d.cover_hash.as_deref())
                 {
-                    library::get_cover(conn, hash)
+                    if let Some(mut rec) = library::get_cover(conn, hash)
                         .map_err(|e| ApiError::storage(e.to_string()))?
-                        .map(map_cover_palette)
+                    {
+                        // W40 #14: Lazily backfill pre-W36 cached covers with WCAG regional contrast stats
+                        if rec.luma_std <= 0.0 && std::path::Path::new(&rec.medium_path).is_file() {
+                            if let Ok(fresh) = windchime_bridge::visual::analyze_cover_file(
+                                std::path::Path::new(&rec.medium_path),
+                            ) {
+                                rec.avg_light = fresh.avg_luma;
+                                rec.is_light = fresh.is_light;
+                                rec.is_high_contrast = fresh.is_high_contrast;
+                                rec.luma_std = fresh.luma_std;
+                                rec.top_luma = fresh.top_luma;
+                                rec.bottom_luma = fresh.bottom_luma;
+                                rec.primary_color_argb = fresh.primary_color.to_argb_u32(0xFF);
+                                rec.dominant_colors_argb = [
+                                    fresh.dominant_colors[0].to_argb_u32(0xFF),
+                                    fresh.dominant_colors[1].to_argb_u32(0xFF),
+                                    fresh.dominant_colors[2].to_argb_u32(0xFF),
+                                ];
+                                let _ = library::upsert_cover(conn, &rec);
+                            }
+                        }
+                        Some(map_cover_palette(rec))
+                    } else {
+                        None
+                    }
                 } else {
                     None
                 };
@@ -2068,6 +2148,7 @@ impl EngineRuntime {
         mut options: AudioAdvancedOptionsDto,
     ) -> Result<(), ApiError> {
         options.fade_duration_ms = options.fade_duration_ms.clamp(5, 1_000);
+        options.custom_buffer_ms = options.custom_buffer_ms.clamp(20, 500);
         *self
             .audio_options
             .lock()
@@ -2113,8 +2194,26 @@ impl EngineRuntime {
             .map_err(|e| ApiError::storage(e.to_string()))?;
             library::set_kv(
                 conn,
+                "audio.custom_buffer_ms",
+                &options.custom_buffer_ms.to_string(),
+                ts,
+            )
+            .map_err(|e| ApiError::storage(e.to_string()))?;
+            library::set_kv(
+                conn,
                 "audio.src_mode",
                 src_mode_to_str(options.src_mode),
+                ts,
+            )
+            .map_err(|e| ApiError::storage(e.to_string()))?;
+            library::set_kv(
+                conn,
+                "audio.shuffle_keep_current_first",
+                if options.shuffle_keep_current_first {
+                    "true"
+                } else {
+                    "false"
+                },
                 ts,
             )
             .map_err(|e| ApiError::storage(e.to_string()))?;
@@ -2126,6 +2225,7 @@ impl EngineRuntime {
                 options.fade_enabled,
                 options.fade_duration_ms,
                 map_buffer_preset_to_domain(options.buffer_preset),
+                options.custom_buffer_ms,
                 map_src_mode_to_domain(options.src_mode),
             );
         }
@@ -2158,7 +2258,9 @@ impl EngineRuntime {
                 fade_enabled: opts.fade_enabled,
                 fade_duration_ms: opts.fade_duration_ms,
                 buffer_preset: opts.buffer_preset,
+                custom_buffer_ms: opts.custom_buffer_ms,
                 src_mode: opts.src_mode,
+                shuffle_keep_current_first: opts.shuffle_keep_current_first,
                 xrun_count: snap.xrun_count,
             });
         }
@@ -2188,7 +2290,9 @@ impl EngineRuntime {
             fade_enabled: opts.fade_enabled,
             fade_duration_ms: opts.fade_duration_ms,
             buffer_preset: opts.buffer_preset,
+            custom_buffer_ms: opts.custom_buffer_ms,
             src_mode: opts.src_mode,
+            shuffle_keep_current_first: opts.shuffle_keep_current_first,
             xrun_count: 0,
         })
     }
@@ -2200,7 +2304,9 @@ fn default_audio_options() -> AudioAdvancedOptionsDto {
         fade_enabled: false,
         fade_duration_ms: 250,
         buffer_preset: AudioBufferPresetDto::Balanced,
-        src_mode: AudioSrcModeDto::FollowSource,
+        custom_buffer_ms: 80,
+        src_mode: AudioSrcModeDto::Disabled,
+        shuffle_keep_current_first: false,
     }
 }
 
@@ -2209,6 +2315,7 @@ fn buffer_preset_to_str(preset: AudioBufferPresetDto) -> &'static str {
         AudioBufferPresetDto::LowLatency => "low_latency",
         AudioBufferPresetDto::Balanced => "balanced",
         AudioBufferPresetDto::Stable => "stable",
+        AudioBufferPresetDto::Custom => "custom",
     }
 }
 
@@ -2216,6 +2323,7 @@ fn parse_buffer_preset(raw: &str) -> AudioBufferPresetDto {
     match raw.trim().to_ascii_lowercase().as_str() {
         "low_latency" => AudioBufferPresetDto::LowLatency,
         "stable" => AudioBufferPresetDto::Stable,
+        "custom" => AudioBufferPresetDto::Custom,
         _ => AudioBufferPresetDto::Balanced,
     }
 }
@@ -2225,36 +2333,37 @@ fn map_buffer_preset_to_domain(preset: AudioBufferPresetDto) -> AudioBufferPrese
         AudioBufferPresetDto::LowLatency => AudioBufferPreset::LowLatency,
         AudioBufferPresetDto::Balanced => AudioBufferPreset::Balanced,
         AudioBufferPresetDto::Stable => AudioBufferPreset::Stable,
+        AudioBufferPresetDto::Custom => AudioBufferPreset::Custom,
     }
 }
 
 fn src_mode_to_str(mode: AudioSrcModeDto) -> &'static str {
     match mode {
-        AudioSrcModeDto::FollowSource => "follow_source",
+        AudioSrcModeDto::Disabled => "disabled",
+        AudioSrcModeDto::Fixed44k1 => "fixed_44k1",
         AudioSrcModeDto::Fixed48k => "fixed_48k",
         AudioSrcModeDto::Fixed96k => "fixed_96k",
         AudioSrcModeDto::Fixed192k => "fixed_192k",
-        AudioSrcModeDto::SystemDefault => "system_default",
     }
 }
 
 fn parse_src_mode(raw: &str) -> AudioSrcModeDto {
     match raw.trim().to_ascii_lowercase().as_str() {
+        "fixed_44k1" => AudioSrcModeDto::Fixed44k1,
         "fixed_48k" => AudioSrcModeDto::Fixed48k,
         "fixed_96k" => AudioSrcModeDto::Fixed96k,
         "fixed_192k" => AudioSrcModeDto::Fixed192k,
-        "system_default" => AudioSrcModeDto::SystemDefault,
-        _ => AudioSrcModeDto::FollowSource,
+        _ => AudioSrcModeDto::Disabled,
     }
 }
 
 fn map_src_mode_to_domain(mode: AudioSrcModeDto) -> AudioSrcMode {
     match mode {
-        AudioSrcModeDto::FollowSource => AudioSrcMode::FollowSource,
+        AudioSrcModeDto::Disabled => AudioSrcMode::Disabled,
+        AudioSrcModeDto::Fixed44k1 => AudioSrcMode::Fixed44k1,
         AudioSrcModeDto::Fixed48k => AudioSrcMode::Fixed48k,
         AudioSrcModeDto::Fixed96k => AudioSrcMode::Fixed96k,
         AudioSrcModeDto::Fixed192k => AudioSrcMode::Fixed192k,
-        AudioSrcModeDto::SystemDefault => AudioSrcMode::SystemDefault,
     }
 }
 
@@ -2917,7 +3026,8 @@ mod tests {
         assert_eq!(runtime().current_generation(), higher);
         assert_eq!(runtime().position.lock().unwrap().generation_id, higher);
 
-        // W33: Verify shuffle_queue anchors current track at 0, preserves multiset & keeps Playing
+        // W40 #1: By default (`shuffle_keep_current_first == false`), shuffle_queue shuffles ALL
+        // tracks including the active song, preserves multiset, updates cursor & keeps Playing
         let sample_ids: Vec<i64> = (1..=12).collect();
         playback::set_queue_and_play(sample_ids.clone(), 4).expect("set 12-track queue");
         assert_eq!(
@@ -2927,8 +3037,8 @@ mod tests {
         playback::shuffle_queue().expect("shuffle_queue");
         {
             let q = runtime().queue.lock().unwrap();
-            assert_eq!(q.navigator.current_index(), Some(0));
-            assert_eq!(q.track_ids[0], 5);
+            let cur = q.navigator.current_index().expect("current index set");
+            assert_eq!(q.track_ids[cur], 5);
             let mut sorted = q.track_ids.clone();
             sorted.sort();
             assert_eq!(sorted, sample_ids);
@@ -2938,7 +3048,10 @@ mod tests {
             PlaybackStatusDto::Playing
         );
 
-        // W33: Verify shuffle_lock persistence across cold restart & auto-shuffle on load
+        // W33 / W40 #1: Verify shuffle_keep_current_first == true anchors active track at index 0
+        let mut keep_opts = default_audio_options();
+        keep_opts.shuffle_keep_current_first = true;
+        settings::set_audio_dsp_options(keep_opts).expect("enable keep_current_first");
         playback::set_shuffle_lock(true).expect("enable shuffle_lock");
         assert!(playback::get_shuffle_lock().expect("get shuffle_lock"));
         app::init_engine(
@@ -3064,13 +3177,15 @@ mod tests {
         lib_cmd::delete_playlist(pl.id).expect("delete playlist");
         lib_cmd::delete_playlist(imported.playlist_id).expect("delete imported playlist");
 
-        // W37: Verify advanced audio DSP options persist across cold restart & appear in diagnostics
+        // W37 / W40: Verify advanced audio DSP options persist across cold restart & appear in diagnostics
         let custom_opts = AudioAdvancedOptionsDto {
             gapless_enabled: false,
             fade_enabled: true,
             fade_duration_ms: 350,
-            buffer_preset: AudioBufferPresetDto::Stable,
+            buffer_preset: AudioBufferPresetDto::Custom,
+            custom_buffer_ms: 140,
             src_mode: AudioSrcModeDto::Fixed96k,
+            shuffle_keep_current_first: true,
         };
         settings::set_audio_dsp_options(custom_opts).expect("set audio dsp options");
         app::init_engine(
@@ -3086,8 +3201,10 @@ mod tests {
         assert!(!d_after.gapless_enabled);
         assert!(d_after.fade_enabled);
         assert_eq!(d_after.fade_duration_ms, 350);
-        assert_eq!(d_after.buffer_preset, AudioBufferPresetDto::Stable);
+        assert_eq!(d_after.buffer_preset, AudioBufferPresetDto::Custom);
+        assert_eq!(d_after.custom_buffer_ms, 140);
         assert_eq!(d_after.src_mode, AudioSrcModeDto::Fixed96k);
+        assert!(d_after.shuffle_keep_current_first);
 
         // Verify reset_app_data wipes roots, settings, tracks, queue & cover cache cleanly
         playback::set_shuffle_lock(true).expect("enable shuffle_lock before reset");

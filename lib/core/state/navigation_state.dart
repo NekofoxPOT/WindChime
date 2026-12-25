@@ -107,6 +107,7 @@ class ShellNavigationState {
     this.detailTrackId,
     this.confirmDialog,
     this.avatarCropSource,
+    this.modalOriginRect,
     this.aboutEasterEggTriggered = false,
     this.queueScrollRequestSeq = 0,
   });
@@ -126,6 +127,7 @@ class ShellNavigationState {
   final int? detailTrackId;
   final ConfirmDialogPayload? confirmDialog;
   final AvatarSourceImage? avatarCropSource;
+  final Rect? modalOriginRect;
   final bool aboutEasterEggTriggered;
   final int queueScrollRequestSeq;
 
@@ -183,6 +185,8 @@ class ShellNavigationState {
     bool clearConfirmDialog = false,
     AvatarSourceImage? avatarCropSource,
     bool clearAvatarCropSource = false,
+    Rect? modalOriginRect,
+    bool clearModalOriginRect = false,
     bool? aboutEasterEggTriggered,
     int? queueScrollRequestSeq,
   }) {
@@ -213,6 +217,9 @@ class ShellNavigationState {
       avatarCropSource: clearAvatarCropSource
           ? null
           : (avatarCropSource ?? this.avatarCropSource),
+      modalOriginRect: clearModalOriginRect
+          ? null
+          : (modalOriginRect ?? this.modalOriginRect),
       aboutEasterEggTriggered:
           aboutEasterEggTriggered ?? this.aboutEasterEggTriggered,
       queueScrollRequestSeq:
@@ -245,6 +252,7 @@ class ShellNavigationNotifier extends Notifier<ShellNavigationState> {
           clamped == ShellPageIndex.library ? state.librarySearchQuery : '',
       clearConfirmDialog: true,
       clearAvatarCropSource: true,
+      clearModalOriginRect: true,
       // Reset About kaomoji easter egg once user leaves Settings (doc/01 §3.2)
       aboutEasterEggTriggered: leavingSettings
           ? false
@@ -376,10 +384,12 @@ class ShellNavigationNotifier extends Notifier<ShellNavigationState> {
     state = state.copyWith(fullscreenScrubActive: active);
   }
 
-  void openModal(ActiveModalKind modal) {
+  void openModal(ActiveModalKind modal, {Rect? originRect}) {
     state = state.copyWith(
       activeModal: modal,
       volumeCapsuleExpanded: false,
+      modalOriginRect: originRect,
+      clearModalOriginRect: originRect == null,
     );
   }
 
@@ -410,6 +420,7 @@ class ShellNavigationNotifier extends Notifier<ShellNavigationState> {
       clearDetailTrackId: true,
       clearConfirmDialog: true,
       clearAvatarCropSource: true,
+      clearModalOriginRect: true,
     );
   }
 

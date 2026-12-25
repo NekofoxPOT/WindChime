@@ -47,20 +47,24 @@ enum ApiErrorCode {
   internal,
 }
 
-/// Persisted advanced audio DSP & playback transition options (W37).
+/// Persisted advanced audio DSP & playback transition options (W37 / W40 #1 & #10).
 class AudioAdvancedOptionsDto {
   final bool gaplessEnabled;
   final bool fadeEnabled;
   final int fadeDurationMs;
   final AudioBufferPresetDto bufferPreset;
+  final int customBufferMs;
   final AudioSrcModeDto srcMode;
+  final bool shuffleKeepCurrentFirst;
 
   const AudioAdvancedOptionsDto({
     required this.gaplessEnabled,
     required this.fadeEnabled,
     required this.fadeDurationMs,
     required this.bufferPreset,
+    required this.customBufferMs,
     required this.srcMode,
+    required this.shuffleKeepCurrentFirst,
   });
 
   @override
@@ -69,7 +73,9 @@ class AudioAdvancedOptionsDto {
       fadeEnabled.hashCode ^
       fadeDurationMs.hashCode ^
       bufferPreset.hashCode ^
-      srcMode.hashCode;
+      customBufferMs.hashCode ^
+      srcMode.hashCode ^
+      shuffleKeepCurrentFirst.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -80,7 +86,9 @@ class AudioAdvancedOptionsDto {
           fadeEnabled == other.fadeEnabled &&
           fadeDurationMs == other.fadeDurationMs &&
           bufferPreset == other.bufferPreset &&
-          srcMode == other.srcMode;
+          customBufferMs == other.customBufferMs &&
+          srcMode == other.srcMode &&
+          shuffleKeepCurrentFirst == other.shuffleKeepCurrentFirst;
 }
 
 /// Audio output backend kind reported for diagnostics / advanced fallback (D3 / D11).
@@ -89,8 +97,8 @@ enum AudioBackendKindDto { aAudio, openSlEs, audioTrack, cpalDesktop, null_ }
 /// User preference for advanced audio output fallback (D3 / D11).
 enum AudioBackendPreferenceDto { auto, aAudio, openSlEs, audioTrack }
 
-/// Buffer prefill preset exposed in Audio Advanced Settings (W37).
-enum AudioBufferPresetDto { lowLatency, balanced, stable }
+/// Buffer prefill preset exposed in Audio Advanced Settings (W37 / W40 #10).
+enum AudioBufferPresetDto { lowLatency, balanced, stable, custom }
 
 /// Runtime audio output diagnostics (D8 / D18 honest pipeline reporting).
 class AudioDiagnosticsDto {
@@ -103,7 +111,9 @@ class AudioDiagnosticsDto {
   final bool fadeEnabled;
   final int fadeDurationMs;
   final AudioBufferPresetDto bufferPreset;
+  final int customBufferMs;
   final AudioSrcModeDto srcMode;
+  final bool shuffleKeepCurrentFirst;
   final BigInt xrunCount;
 
   const AudioDiagnosticsDto({
@@ -116,7 +126,9 @@ class AudioDiagnosticsDto {
     required this.fadeEnabled,
     required this.fadeDurationMs,
     required this.bufferPreset,
+    required this.customBufferMs,
     required this.srcMode,
+    required this.shuffleKeepCurrentFirst,
     required this.xrunCount,
   });
 
@@ -131,7 +143,9 @@ class AudioDiagnosticsDto {
       fadeEnabled.hashCode ^
       fadeDurationMs.hashCode ^
       bufferPreset.hashCode ^
+      customBufferMs.hashCode ^
       srcMode.hashCode ^
+      shuffleKeepCurrentFirst.hashCode ^
       xrunCount.hashCode;
 
   @override
@@ -148,7 +162,9 @@ class AudioDiagnosticsDto {
           fadeEnabled == other.fadeEnabled &&
           fadeDurationMs == other.fadeDurationMs &&
           bufferPreset == other.bufferPreset &&
+          customBufferMs == other.customBufferMs &&
           srcMode == other.srcMode &&
+          shuffleKeepCurrentFirst == other.shuffleKeepCurrentFirst &&
           xrunCount == other.xrunCount;
 }
 
@@ -166,14 +182,8 @@ enum AudioFormatDto {
   unknown,
 }
 
-/// SRC target sample-rate mode exposed in Audio Advanced Settings (W37).
-enum AudioSrcModeDto {
-  followSource,
-  fixed48K,
-  fixed96K,
-  fixed192K,
-  systemDefault,
-}
+/// SRC target sample-rate mode exposed in Audio Advanced Settings (W40 #10).
+enum AudioSrcModeDto { disabled, fixed44K1, fixed48K, fixed96K, fixed192K }
 
 /// Extracted ambient visual palette for an album cover (zero Base64 across FFI).
 class CoverPaletteDto {
@@ -457,6 +467,7 @@ class GroupedSearchResultDto {
   final List<SearchGroupMatchDto> playlists;
   final List<SearchGroupMatchDto> albums;
   final List<SearchGroupMatchDto> artists;
+  final List<SearchGroupMatchDto> albumArtists;
   final List<SearchGroupMatchDto> genres;
   final List<SearchGroupMatchDto> folders;
 
@@ -466,6 +477,7 @@ class GroupedSearchResultDto {
     required this.playlists,
     required this.albums,
     required this.artists,
+    required this.albumArtists,
     required this.genres,
     required this.folders,
   });
@@ -477,6 +489,7 @@ class GroupedSearchResultDto {
       playlists.hashCode ^
       albums.hashCode ^
       artists.hashCode ^
+      albumArtists.hashCode ^
       genres.hashCode ^
       folders.hashCode;
 
@@ -490,6 +503,7 @@ class GroupedSearchResultDto {
           playlists == other.playlists &&
           albums == other.albums &&
           artists == other.artists &&
+          albumArtists == other.albumArtists &&
           genres == other.genres &&
           folders == other.folders;
 }

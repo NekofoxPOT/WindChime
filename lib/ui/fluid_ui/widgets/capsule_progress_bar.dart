@@ -8,9 +8,10 @@ import 'package:windchime/src/rust/api/dto.dart';
 import 'package:windchime/ui/fluid_ui/theme/windchime_glass_theme.dart';
 import 'package:windchime/ui/fluid_ui/theme/windchime_motion.dart';
 import 'package:windchime/ui/fluid_ui/widgets/glass_container.dart';
+import 'package:windchime/ui/fluid_ui/widgets/racing_chevrons.dart';
 
-/// Formats the compact center audio brief displayed on the Player progress bar (W37 #9):
-/// e.g. `44.1kHz s32bit >>> Speaker` (device name strictly truncated to 10 characters + `…`).
+/// Formats the compact center audio brief displayed on the Player progress bar (W37 #9 / W40 #4):
+/// e.g. `44.1kHz 32bit >>> Speaker` (device name strictly truncated to 10 characters + `…`).
 String formatProgressAudioBrief({
   required TrackDetailDto? track,
   required AudioDiagnosticsDto? diagnostics,
@@ -31,7 +32,7 @@ String formatProgressAudioBrief({
   final runes = rawDevice.runes.toList(growable: false);
   final deviceText =
       runes.length > 10 ? '${String.fromCharCodes(runes.take(10))}…' : rawDevice;
-  return '$srText s${bits}bit >>> $deviceText';
+  return '$srText ${bits}bit >>> $deviceText';
 }
 
 /// 1:1 original `glass_ui` Symmetric Double-Capsule Liquid Progress Bar with W37 upgrades:
@@ -56,6 +57,7 @@ class WindChimeCapsuleProgressBar extends StatefulWidget {
     this.onLongPress,
     this.dragMode = ProgressDragMode.hybrid,
     this.centerLabel,
+    this.animateChevrons = true,
     this.height = 25.0,
     this.showTimeLabels = true,
     this.interactive = true,
@@ -70,6 +72,7 @@ class WindChimeCapsuleProgressBar extends StatefulWidget {
   final VoidCallback? onLongPress;
   final ProgressDragMode dragMode;
   final String? centerLabel;
+  final bool animateChevrons;
   final double height;
   final bool showTimeLabels;
   final bool interactive;
@@ -154,6 +157,65 @@ class _WindChimeCapsuleProgressBarState
     }
   }
 
+  Widget _buildCenterAudioLabel(String centerText, WindChimeGlassTheme glass) {
+    final textStyle = TextStyle(
+      fontSize: 9.5,
+      fontWeight: FontWeight.w600,
+      color: glass.foregroundColor,
+      shadows: glass.adaptiveTextShadows,
+      fontFeatures: const [FontFeature.tabularFigures()],
+    );
+    const sep = ' >>> ';
+    final idx = centerText.indexOf(sep);
+    if (idx <= 0) {
+      return Text(
+        centerText,
+        textAlign: TextAlign.center,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: textStyle,
+      );
+    }
+    final left = centerText.substring(0, idx);
+    final right = centerText.substring(idx + sep.length);
+    return Semantics(
+      label: centerText,
+      excludeSemantics: true,
+      child: Center(
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Flexible(
+              child: Text(
+                left,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: textStyle,
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 5),
+              child: WindChimeRacingChevrons(
+                direction: AxisDirection.right,
+                color: glass.foregroundColor,
+                size: 8.5,
+                animate: widget.animateChevrons,
+              ),
+            ),
+            Flexible(
+              child: Text(
+                right,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: textStyle,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   void _resetPointerState() {
     _longPressTimer?.cancel();
     _longPressTimer = null;
@@ -230,19 +292,9 @@ class _WindChimeCapsuleProgressBarState
                                 padding: const EdgeInsets.symmetric(
                                   horizontal: 6,
                                 ),
-                                child: Text(
+                                child: _buildCenterAudioLabel(
                                   centerText,
-                                  textAlign: TextAlign.center,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: TextStyle(
-                                    fontSize: 9.5,
-                                    fontWeight: FontWeight.w600,
-                                    color: glass.foregroundColor,
-                                    fontFeatures: const [
-                                      FontFeature.tabularFigures(),
-                                    ],
-                                  ),
+                                  glass,
                                 ),
                               ),
                             )

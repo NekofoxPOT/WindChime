@@ -136,27 +136,8 @@ class WindChimeAmbientBackdrop extends StatelessWidget {
     }
 
     // RepaintBoundary caches the static blurred backdrop as a GPU texture across 120fps animations!
-    // On high-contrast artwork (D17), layer an ultra-subtle adaptive scrim without any Transform.
     return Positioned.fill(
-      child: RepaintBoundary(
-        child: isHighContrastCover
-            ? Stack(
-                fit: StackFit.expand,
-                children: [
-                  layer,
-                  IgnorePointer(
-                    child: AnimatedContainer(
-                      duration: WindChimeMotion.standard,
-                      curve: Curves.ease,
-                      color: isLightCover
-                          ? const Color.fromRGBO(255, 255, 255, 0.14)
-                          : const Color.fromRGBO(0, 0, 0, 0.20),
-                    ),
-                  ),
-                ],
-              )
-            : layer,
-      ),
+      child: RepaintBoundary(child: layer),
     );
   }
 }
