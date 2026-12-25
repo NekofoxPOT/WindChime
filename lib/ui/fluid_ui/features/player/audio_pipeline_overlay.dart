@@ -42,6 +42,7 @@ class WindChimeAudioPipelineModal extends ConsumerWidget {
     final glass = WindChimeGlassTheme.of(context);
     final l10n = ref.watch(windChimeL10nProvider);
     final track = ref.watch(playbackProvider.select((s) => s.track));
+    final isPlaying = ref.watch(playbackProvider.select((s) => s.isPlaying));
     final fallbackDur = ref.watch(playbackProvider.select((s) => s.durationMs));
     final pos = ref.watch(playbackPositionProvider);
     final dragMode = ref.watch(
@@ -234,44 +235,74 @@ class WindChimeAudioPipelineModal extends ConsumerWidget {
             height: targetH,
           );
 
-          // Exact target slot inside the expanded backing plate where the progress bar lands:
+          // Exact target slot geometry inside the expanded backing plate:
           // top padding (18) + title height (22) + gap (12) = 52px; horizontal padding = 18px.
           const double cardPadH = 18.0;
           const double cardPadTop = 18.0;
           const double titleBoxH = 22.0;
           const double titleGap = 12.0;
           const double targetBarH = 28.0;
-          final progressTargetRect = Rect.fromLTWH(
-            cardRect.left + cardPadH,
-            cardRect.top + cardPadTop + titleBoxH + titleGap,
-            cardRect.width - cardPadH * 2.0,
-            targetBarH,
-          );
+          const double barTopInsetTarget = cardPadTop + titleBoxH + titleGap;
 
           return AnimatedBuilder(
             animation: anim,
             builder: (context, _) {
               final rawT = anim.value.clamp(0.0, 1.0);
               final isReversing = anim.status == AnimationStatus.reverse;
-              final plateT = isReversing
-                  ? const Cubic(0.22, 1.0, 0.36, 1.0).transform(rawT)
-                  : WindChimeMotion.jelly.transform(rawT);
-              final barT = isReversing
-                  ? const Cubic(0.22, 1.0, 0.36, 1.0).transform(rawT)
-                  : const Cubic(0.18, 1.0, 0.32, 1.0).transform(rawT);
-              final sigma = 12.0 * Curves.easeOut.transform(rawT);
+
+              // UNIFIED single motion curve shared by BOTH the backing plate and the progress bar
+              // so their speed & trajectory match 100% on every frame (zero decoupling!).
+              // Reverse applies graceful ease-in-out-decel to `rev = 1 - rawT` for a pillow-soft landing!
+              final double posT;
+              final double sigma;
+              final double plateActivationAlpha;
+              final double titleAlpha;
+              final double bodyAlpha;
+
+              if (isReversing) {
+                final rev = 1.0 - rawT;
+                final revEase =
+                    const Cubic(0.28, 0.05, 0.16, 1.0).transform(rev);
+                posT = 1.0 - revEase;
+                sigma = 12.0 * (1.0 - Curves.easeOutCubic.transform(rev));
+                // Fade stages & title out smoothly first, then keep backing plate solid until landing
+                bodyAlpha = (1.0 -
+                        Curves.easeOut.transform((rev / 0.38).clamp(0.0, 1.0)))
+                    .clamp(0.0, 1.0);
+                titleAlpha = (1.0 -
+                        Curves.easeOut.transform((rev / 0.34).clamp(0.0, 1.0)))
+                    .clamp(0.0, 1.0);
+                plateActivationAlpha = (1.0 -
+                        Curves.easeIn.transform(
+                          ((rev - 0.80) / 0.20).clamp(0.0, 1.0),
+                        ))
+                    .clamp(0.0, 1.0);
+              } else {
+                posT =
+                    const Cubic(0.20, 0.96, 0.28, 1.03).transform(rawT);
+                sigma = 12.0 * Curves.easeOutCubic.transform(rawT);
+                plateActivationAlpha = Curves.easeOut.transform(
+                  (rawT / 0.14).clamp(0.0, 1.0),
+                );
+                titleAlpha = Curves.easeOut.transform(
+                  ((rawT - 0.22) / 0.42).clamp(0.0, 1.0),
+                );
+                bodyAlpha = Curves.easeOut.transform(
+                  ((rawT - 0.28) / 0.48).clamp(0.0, 1.0),
+                );
+              }
 
               // Layer A: Backing plate starts identically sized behind the progress bar at `origin`,
-              // activates and expands symmetrically into `cardRect`!
+              // activates and expands smoothly into `cardRect`.
               final plateCenter =
-                  Offset.lerp(origin.center, cardRect.center, plateT) ??
+                  Offset.lerp(origin.center, cardRect.center, posT) ??
                   cardRect.center;
               final plateW =
-                  (lerpDouble(origin.width, cardRect.width, plateT) ??
+                  (lerpDouble(origin.width, cardRect.width, posT) ??
                           cardRect.width)
                       .clamp(origin.width, screenW);
               final plateH =
-                  (lerpDouble(origin.height, cardRect.height, plateT) ??
+                  (lerpDouble(origin.height, cardRect.height, posT) ??
                           cardRect.height)
                       .clamp(origin.height, screenH);
               final plateRect = Rect.fromCenter(
@@ -279,24 +310,28 @@ class WindChimeAudioPipelineModal extends ConsumerWidget {
                 width: plateW,
                 height: plateH,
               );
+              final k = posT.clamp(0.0, 1.0);
               final plateRadius =
-                  (lerpDouble(
-                            origin.height * 0.5,
-                            24.0,
-                            plateT.clamp(0.0, 1.0),
-                          ) ??
-                          24.0)
+                  (lerpDouble(origin.height * 0.5, 24.0, k) ?? 24.0)
                       .clamp(12.5, plateH * 0.5);
-              final plateActivationAlpha =
-                  Curves.easeOut.transform((rawT / 0.16).clamp(0.0, 1.0));
-              final titleAlpha = ((rawT - 0.22) / 0.42).clamp(0.0, 1.0);
-              final bodyAlpha = ((rawT - 0.28) / 0.50).clamp(0.0, 1.0);
 
-              // Layer B: The actual Progress Bar morphs & translates independently from `origin`
-              // straight into `progressTargetRect` on top of the expanded backing plate!
-              final barRect =
-                  Rect.lerp(origin, progressTargetRect, barT) ??
-                  progressTargetRect;
+              // Layer B: Progress Bar rides strictly LOCKED inside the live `plateRect` trajectory:
+              // - At k = 0: exact `origin` rect (inset 0, height 25).
+              // - Throughout 0..1: exact same velocity & arc as `plateRect`, smoothly insetting
+              //   into the top slot (`left + 18k`, `top + 52k`, `width - 36k`, `height 25 -> 28`).
+              // - At k = 1: pixel-exact slot inside `cardRect`!
+              final barLeft = plateRect.left + cardPadH * k;
+              final barTop = plateRect.top + barTopInsetTarget * k;
+              final barWidth =
+                  (plateRect.width - cardPadH * 2.0 * k).clamp(80.0, screenW);
+              final barHeight =
+                  lerpDouble(origin.height, targetBarH, k) ?? targetBarH;
+              final barRect = Rect.fromLTWH(
+                barLeft,
+                barTop,
+                barWidth,
+                barHeight,
+              );
               final barTouchRect = Rect.fromCenter(
                 center: barRect.center,
                 width: barRect.width,
@@ -405,6 +440,7 @@ class WindChimeAudioPipelineModal extends ConsumerWidget {
                         height: barRect.height,
                         dragMode: dragMode,
                         centerLabel: brief,
+                        animateChevrons: isPlaying,
                         onScrubStart: () => ref
                             .read(playbackPositionProvider.notifier)
                             .setScrubbing(true),

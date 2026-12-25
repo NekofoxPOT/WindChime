@@ -283,8 +283,8 @@ class _AnimatedModalHostState extends ConsumerState<_AnimatedModalHost>
     super.initState();
     _controller = AnimationController(
       vsync: this,
-      duration: const Duration(milliseconds: 360),
-      reverseDuration: const Duration(milliseconds: 260),
+      duration: const Duration(milliseconds: 420),
+      reverseDuration: const Duration(milliseconds: 380),
     )..addStatusListener(_onAnimStatus);
     _syncFromNav(widget.nav, animate: false);
   }
