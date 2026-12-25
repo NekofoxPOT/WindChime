@@ -1666,5 +1666,75 @@ void main() {
         expect(showLyrics, isFalse);
       },
     );
+
+    test(
+      'Lyrics motion prefs hydrate/clamp cleanly, staggerStep toggles sync vs cascade, and renderedModal guards morph lifecycle (W41)',
+      () {
+        final container = ProviderContainer();
+        addTearDown(container.dispose);
+
+        container.read(uiPrefsProvider.notifier).hydrateFromSettings(const [
+          SettingEntryDto(key: 'ui.lyrics_anim_speed', value: '1.6'),
+          SettingEntryDto(key: 'ui.lyrics_line_stagger_ms', value: '60'),
+        ]);
+        expect(container.read(uiPrefsProvider).lyricsAnimSpeed, closeTo(1.6, 0.001));
+        expect(container.read(uiPrefsProvider).lyricsLineStaggerMs, 60);
+
+        // Out-of-range values clamp strictly to [0.5..2.0] and [0..80]
+        container.read(uiPrefsProvider.notifier).hydrateFromSettings(const [
+          SettingEntryDto(key: 'ui.lyrics_anim_speed', value: '9.9'),
+          SettingEntryDto(key: 'ui.lyrics_line_stagger_ms', value: '-20'),
+        ]);
+        expect(container.read(uiPrefsProvider).lyricsAnimSpeed, 2.0);
+        expect(container.read(uiPrefsProvider).lyricsLineStaggerMs, 0);
+
+        // staggerStep == 0.0 moves rows synchronously; staggerStep > 0 cascades tiers
+        final syncRow0 = computeDirectionalStaggerTransform(
+          progress: 0.25,
+          tierIndex: 0,
+          direction: 1,
+          isEntering: true,
+          staggerStep: 0.0,
+        );
+        final syncRow4 = computeDirectionalStaggerTransform(
+          progress: 0.25,
+          tierIndex: 4,
+          direction: 1,
+          isEntering: true,
+          staggerStep: 0.0,
+        );
+        expect(syncRow0.dx, closeTo(syncRow4.dx, 0.001));
+
+        final flowRow0 = computeDirectionalStaggerTransform(
+          progress: 0.25,
+          tierIndex: 0,
+          direction: 1,
+          isEntering: true,
+          staggerStep: 0.07,
+        );
+        final flowRow4 = computeDirectionalStaggerTransform(
+          progress: 0.25,
+          tierIndex: 4,
+          direction: 1,
+          isEntering: true,
+          staggerStep: 0.07,
+        );
+        expect(flowRow4.dx, greaterThan(flowRow0.dx));
+
+        // renderedModal stays active across closeModal() until reverse morph completes
+        final nav = container.read(shellNavigationProvider.notifier);
+        nav.openModal(
+          ActiveModalKind.audioPipeline,
+          originRect: const Rect.fromLTWH(20, 680, 320, 25),
+        );
+        expect(container.read(shellNavigationProvider).activeModal, ActiveModalKind.audioPipeline);
+        expect(container.read(shellNavigationProvider).renderedModal, ActiveModalKind.audioPipeline);
+        nav.closeModal();
+        expect(container.read(shellNavigationProvider).activeModal, ActiveModalKind.none);
+        expect(container.read(shellNavigationProvider).renderedModal, ActiveModalKind.audioPipeline);
+        nav.setRenderedModal(ActiveModalKind.none);
+        expect(container.read(shellNavigationProvider).renderedModal, ActiveModalKind.none);
+      },
+    );
   });
 }

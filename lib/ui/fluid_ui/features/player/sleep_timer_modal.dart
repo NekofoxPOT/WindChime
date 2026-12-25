@@ -429,7 +429,10 @@ class _WindChimeSleepTimerModalState
             final screenW = constraints.maxWidth;
             final screenH = constraints.maxHeight;
             final targetW = math.min(312.0, screenW - 36.0);
-            final targetH = math.min(timerState.active ? 462.0 : 434.0, screenH - 48.0);
+            final targetH = math.min(
+              timerState.active ? 462.0 : 434.0,
+              screenH - 48.0,
+            );
             final targetRect = Rect.fromCenter(
               center: Offset(screenW * 0.5, screenH * 0.5),
               width: targetW,
@@ -440,16 +443,62 @@ class _WindChimeSleepTimerModalState
               animation: anim,
               builder: (context, _) {
                 final rawT = anim.value.clamp(0.0, 1.0);
-                final posT = const Cubic(0.22, 1.0, 0.36, 1.0).transform(rawT);
-                final sigma = 20.0 * Curves.easeOut.transform(rawT);
-                final curRect = Rect.lerp(origin, targetRect, posT) ?? targetRect;
-                final curRadius = lerpDouble(origin.height * 0.5, 25.0, posT) ?? 25.0;
-                final bodyAlpha = ((rawT - 0.18) / 0.52).clamp(0.0, 1.0);
-                final iconAlpha = (1.0 - (rawT / 0.25)).clamp(0.0, 1.0);
+                final isReversing = anim.status == AnimationStatus.reverse;
+                // True button-to-plate morph (like Volume Capsule & Library 4-dot menu):
+                // Jelly elastic expand on open, clean fluid ease back to exact 40×40 circle on close.
+                final posT = isReversing
+                    ? const Cubic(0.22, 1.0, 0.36, 1.0).transform(rawT)
+                    : WindChimeMotion.jelly.transform(rawT);
+                final sigma = 14.0 * Curves.easeOut.transform(rawT);
 
-                Widget layer = Stack(
+                final curCenter =
+                    Offset.lerp(origin.center, targetRect.center, posT) ??
+                    targetRect.center;
+                final curW = (lerpDouble(origin.width, targetRect.width, posT) ??
+                        targetRect.width)
+                    .clamp(origin.width, screenW);
+                final curH =
+                    (lerpDouble(origin.height, targetRect.height, posT) ??
+                            targetRect.height)
+                        .clamp(origin.height, screenH);
+                final curRect = Rect.fromCenter(
+                  center: curCenter,
+                  width: curW,
+                  height: curH,
+                );
+
+                final curRadius =
+                    (lerpDouble(origin.height * 0.5, 25.0, posT.clamp(0.0, 1.0)) ??
+                            25.0)
+                        .clamp(16.0, curH * 0.5);
+
+                // Stopwatch icon slides right off-edge & fades out first (just like Volume / 4-dot!)
+                final iconExitT = (rawT / 0.28).clamp(0.0, 1.0);
+                final iconAlpha = (1.0 - Curves.easeIn.transform(iconExitT))
+                    .clamp(0.0, 1.0);
+                final iconSlideDx =
+                    34.0 * Curves.easeInCubic.transform(iconExitT);
+
+                // Panel content stays fixed at (targetW, targetH) inside OverflowBox so wheels &
+                // presets NEVER squash or wrap while the glass button expands around them!
+                final bodyAlpha = ((rawT - 0.24) / 0.48).clamp(0.0, 1.0);
+
+                return Stack(
                   fit: StackFit.expand,
                   children: [
+                    // Layer 1: Progressive transparent Gaussian blur strictly BEHIND the morphing plate
+                    if (sigma > 0.05)
+                      Positioned.fill(
+                        child: BackdropFilter(
+                          filter: ImageFilter.blur(
+                            sigmaX: sigma,
+                            sigmaY: sigma,
+                          ),
+                          child: const ColoredBox(color: Colors.transparent),
+                        ),
+                      ),
+
+                    // Layer 2: The single circular Sleep Timer button morphing directly into the panel
                     Positioned.fromRect(
                       rect: curRect,
                       child: GestureDetector(
@@ -462,29 +511,48 @@ class _WindChimeSleepTimerModalState
                               fit: StackFit.expand,
                               children: [
                                 if (iconAlpha > 0.01)
-                                  Opacity(
-                                    opacity: iconAlpha,
-                                    child: Center(
-                                      child: WindChimeIcon(
-                                        WindChimeIconData.sleepTimer,
-                                        size: 20,
-                                        color: timerState.active
-                                            ? glass.accentColor
-                                            : glass.foregroundStrongColor,
+                                  Positioned(
+                                    right: -iconSlideDx,
+                                    top: 0,
+                                    width: origin.width,
+                                    height: origin.height,
+                                    child: Opacity(
+                                      opacity: iconAlpha,
+                                      child: Center(
+                                        child: WindChimeIcon(
+                                          WindChimeIconData.sleepTimer,
+                                          size: 20,
+                                          color: timerState.active
+                                              ? glass.accentColor
+                                              : glass.foregroundStrongColor,
+                                        ),
                                       ),
                                     ),
                                   ),
                                 if (bodyAlpha > 0.01)
                                   Opacity(
                                     opacity: bodyAlpha,
-                                    child: SingleChildScrollView(
-                                      physics:
-                                          const NeverScrollableScrollPhysics(),
-                                      padding: const EdgeInsets.symmetric(
-                                        horizontal: 22,
-                                        vertical: 24,
+                                    child: OverflowBox(
+                                      alignment: Alignment.center,
+                                      minWidth: targetW,
+                                      maxWidth: targetW,
+                                      minHeight: targetH,
+                                      maxHeight: targetH,
+                                      child: SizedBox(
+                                        width: targetW,
+                                        height: targetH,
+                                        child: Center(
+                                          child: SingleChildScrollView(
+                                            physics:
+                                                const NeverScrollableScrollPhysics(),
+                                            padding: const EdgeInsets.symmetric(
+                                              horizontal: 22,
+                                              vertical: 24,
+                                            ),
+                                            child: cardContent,
+                                          ),
+                                        ),
                                       ),
-                                      child: cardContent,
                                     ),
                                   ),
                               ],
@@ -495,14 +563,6 @@ class _WindChimeSleepTimerModalState
                     ),
                   ],
                 );
-
-                if (sigma > 0.05) {
-                  layer = BackdropFilter(
-                    filter: ImageFilter.blur(sigmaX: sigma, sigmaY: sigma),
-                    child: Container(color: Colors.transparent, child: layer),
-                  );
-                }
-                return layer;
               },
             );
           },

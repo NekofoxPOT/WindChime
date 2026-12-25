@@ -450,37 +450,51 @@ class _WindChimePlayerPageState extends ConsumerState<WindChimePlayerPage> {
           ),
         ),
 
-        // Far-right (`top: 40, right: 0`): Circular Sleep Timer Button (original stopwatch SVG)
+        // Far-right (`top: 40, right: 0`): Circular Sleep Timer Button (original stopwatch SVG).
+        // Hidden throughout the one-shot button-to-panel morph so ONLY the morphing glass shell renders.
         Positioned(
           top: 40,
           right: 0,
-          child: WindChimeTactileButton(
-            key: _sleepBtnKey,
-            useGlassContainer: true,
-            width: 40,
-            height: 40,
-            minTouchSize: 40,
-            circularHitTest: true,
-            borderRadius: BorderRadius.circular(20),
-            isActive: sleepActive,
-            pressedScale: WindChimeMotion.scaleButtonPress,
-            semanticLabel: l10n.sleepTimer,
-            onTap: () {
-              WindChimeHaptics.tap();
-              Rect? originRect;
-              final box =
-                  _sleepBtnKey.currentContext?.findRenderObject() as RenderBox?;
-              if (box != null && box.hasSize) {
-                originRect = box.localToGlobal(Offset.zero) & box.size;
-              }
-              ref
-                  .read(shellNavigationProvider.notifier)
-                  .openModal(ActiveModalKind.sleepTimer, originRect: originRect);
+          child: Consumer(
+            builder: (context, ref, child) {
+              final morphedOut = ref.watch(
+                shellNavigationProvider.select(
+                  (s) => s.renderedModal == ActiveModalKind.sleepTimer,
+                ),
+              );
+              return IgnorePointer(
+                ignoring: morphedOut,
+                child: Opacity(opacity: morphedOut ? 0.0 : 1.0, child: child),
+              );
             },
-            builder: (_, fg, _) => WindChimeIcon(
-              WindChimeIconData.sleepTimer,
-              size: 20,
-              color: sleepActive ? glass.accentColor : fg,
+            child: WindChimeTactileButton(
+              key: _sleepBtnKey,
+              useGlassContainer: true,
+              width: 40,
+              height: 40,
+              minTouchSize: 40,
+              circularHitTest: true,
+              borderRadius: BorderRadius.circular(20),
+              isActive: sleepActive,
+              pressedScale: WindChimeMotion.scaleButtonPress,
+              semanticLabel: l10n.sleepTimer,
+              onTap: () {
+                WindChimeHaptics.tap();
+                Rect? originRect;
+                final box =
+                    _sleepBtnKey.currentContext?.findRenderObject() as RenderBox?;
+                if (box != null && box.hasSize) {
+                  originRect = box.localToGlobal(Offset.zero) & box.size;
+                }
+                ref
+                    .read(shellNavigationProvider.notifier)
+                    .openModal(ActiveModalKind.sleepTimer, originRect: originRect);
+              },
+              builder: (_, fg, _) => WindChimeIcon(
+                WindChimeIconData.sleepTimer,
+                size: 20,
+                color: sleepActive ? glass.accentColor : fg,
+              ),
             ),
           ),
         ),
@@ -888,39 +902,51 @@ class _PlayerProgressBarSlotState
           )
         : null;
 
-    return WindChimeCapsuleProgressBar(
-      key: _barKey,
-      positionMs: pos.positionMs,
-      durationMs: dur,
-      height: 25.0,
-      dragMode: dragMode,
-      centerLabel: brief,
-      animateChevrons: isPlaying,
-      onLongPress: () {
-        WindChimeHaptics.heavy();
-        Rect? originRect;
-        final box = _barKey.currentContext?.findRenderObject() as RenderBox?;
-        if (box != null && box.hasSize) {
-          final raw = box.localToGlobal(Offset.zero) & box.size;
-          originRect = Rect.fromCenter(
-            center: raw.center,
-            width: raw.width,
-            height: 25.0,
-          );
-        }
-        ref
-            .read(shellNavigationProvider.notifier)
-            .openModal(ActiveModalKind.audioPipeline, originRect: originRect);
-      },
-      onScrubStart: () =>
-          ref.read(playbackPositionProvider.notifier).setScrubbing(true),
-      onScrubUpdate: (ms) => ref
-          .read(playbackPositionProvider.notifier)
-          .setScrubbing(true, previewPositionMs: ms),
-      onScrubCancel: () =>
-          ref.read(playbackPositionProvider.notifier).setScrubbing(false),
-      onSeekCommit: (ms) =>
-          unawaited(ref.read(engineControllerProvider).seekAndSync(ms)),
+    final morphedOut = ref.watch(
+      shellNavigationProvider.select(
+        (s) => s.renderedModal == ActiveModalKind.audioPipeline,
+      ),
+    );
+
+    return IgnorePointer(
+      ignoring: morphedOut,
+      child: Opacity(
+        opacity: morphedOut ? 0.0 : 1.0,
+        child: WindChimeCapsuleProgressBar(
+          key: _barKey,
+          positionMs: pos.positionMs,
+          durationMs: dur,
+          height: 25.0,
+          dragMode: dragMode,
+          centerLabel: brief,
+          animateChevrons: isPlaying && !morphedOut,
+          onLongPress: () {
+            WindChimeHaptics.heavy();
+            Rect? originRect;
+            final box = _barKey.currentContext?.findRenderObject() as RenderBox?;
+            if (box != null && box.hasSize) {
+              final raw = box.localToGlobal(Offset.zero) & box.size;
+              originRect = Rect.fromCenter(
+                center: raw.center,
+                width: raw.width,
+                height: 25.0,
+              );
+            }
+            ref
+                .read(shellNavigationProvider.notifier)
+                .openModal(ActiveModalKind.audioPipeline, originRect: originRect);
+          },
+          onScrubStart: () =>
+              ref.read(playbackPositionProvider.notifier).setScrubbing(true),
+          onScrubUpdate: (ms) => ref
+              .read(playbackPositionProvider.notifier)
+              .setScrubbing(true, previewPositionMs: ms),
+          onScrubCancel: () =>
+              ref.read(playbackPositionProvider.notifier).setScrubbing(false),
+          onSeekCommit: (ms) =>
+              unawaited(ref.read(engineControllerProvider).seekAndSync(ms)),
+        ),
+      ),
     );
   }
 }

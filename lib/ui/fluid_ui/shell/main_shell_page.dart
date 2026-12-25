@@ -261,16 +261,16 @@ class _ShellToastLayer extends ConsumerWidget {
 /// Retains the outgoing modal widget during its 240ms fade/scale-down exit animation so
 /// closing Sleep Timer, Color Picker, Track Detail, Tab Editor, or Confirm Dialog never
 /// flashes or snaps out abruptly.
-class _AnimatedModalHost extends StatefulWidget {
+class _AnimatedModalHost extends ConsumerStatefulWidget {
   const _AnimatedModalHost({required this.nav});
 
   final ShellNavigationState nav;
 
   @override
-  State<_AnimatedModalHost> createState() => _AnimatedModalHostState();
+  ConsumerState<_AnimatedModalHost> createState() => _AnimatedModalHostState();
 }
 
-class _AnimatedModalHostState extends State<_AnimatedModalHost>
+class _AnimatedModalHostState extends ConsumerState<_AnimatedModalHost>
     with SingleTickerProviderStateMixin {
   late final AnimationController _controller;
   ActiveModalKind _renderedModal = ActiveModalKind.none;
@@ -283,8 +283,8 @@ class _AnimatedModalHostState extends State<_AnimatedModalHost>
     super.initState();
     _controller = AnimationController(
       vsync: this,
-      duration: WindChimeMotion.standard,
-      reverseDuration: const Duration(milliseconds: 220),
+      duration: const Duration(milliseconds: 360),
+      reverseDuration: const Duration(milliseconds: 260),
     )..addStatusListener(_onAnimStatus);
     _syncFromNav(widget.nav, animate: false);
   }
@@ -326,6 +326,13 @@ class _AnimatedModalHostState extends State<_AnimatedModalHost>
       } else {
         _controller.value = 0.0;
         _renderedModal = ActiveModalKind.none;
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) {
+            ref
+                .read(shellNavigationProvider.notifier)
+                .setRenderedModal(ActiveModalKind.none);
+          }
+        });
       }
     }
   }
@@ -335,6 +342,9 @@ class _AnimatedModalHostState extends State<_AnimatedModalHost>
         !_isRootModal(widget.nav.activeModal) &&
         mounted) {
       setState(() => _renderedModal = ActiveModalKind.none);
+      ref
+          .read(shellNavigationProvider.notifier)
+          .setRenderedModal(ActiveModalKind.none);
     }
   }
 

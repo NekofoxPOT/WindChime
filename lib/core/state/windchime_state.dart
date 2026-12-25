@@ -474,6 +474,8 @@ class UiPrefsState {
     this.hapticStrength = WindChimeHaptics.defaultStrength,
     this.lyricsPriority = LyricsSourcePriorityDto.embeddedFirst,
     this.lyricsFontSize = 18.0,
+    this.lyricsAnimSpeed = 1.0,
+    this.lyricsLineStaggerMs = 35,
     this.tabs = defaultTabs,
     this.audioBackendPref = AudioBackendPreferenceDto.aAudio,
     this.onboardingDone = true,
@@ -502,6 +504,12 @@ class UiPrefsState {
   static const double minLyricsFontSize = 8.0;
   static const double maxLyricsFontSize = 32.0;
   static const double defaultLyricsFontSize = 18.0;
+  static const double minLyricsAnimSpeed = 0.5;
+  static const double maxLyricsAnimSpeed = 2.0;
+  static const double defaultLyricsAnimSpeed = 1.0;
+  static const int minLyricsLineStaggerMs = 0;
+  static const int maxLyricsLineStaggerMs = 80;
+  static const int defaultLyricsLineStaggerMs = 35;
 
   final WindChimeUiMode uiMode;
   final Color accentColor;
@@ -519,6 +527,8 @@ class UiPrefsState {
   final double hapticStrength;
   final LyricsSourcePriorityDto lyricsPriority;
   final double lyricsFontSize;
+  final double lyricsAnimSpeed;
+  final int lyricsLineStaggerMs;
   final List<LibraryTabEntry> tabs;
   final AudioBackendPreferenceDto audioBackendPref;
   final bool onboardingDone;
@@ -550,6 +560,8 @@ class UiPrefsState {
     double? hapticStrength,
     LyricsSourcePriorityDto? lyricsPriority,
     double? lyricsFontSize,
+    double? lyricsAnimSpeed,
+    int? lyricsLineStaggerMs,
     List<LibraryTabEntry>? tabs,
     AudioBackendPreferenceDto? audioBackendPref,
     bool? onboardingDone,
@@ -581,6 +593,8 @@ class UiPrefsState {
       hapticStrength: hapticStrength ?? this.hapticStrength,
       lyricsPriority: lyricsPriority ?? this.lyricsPriority,
       lyricsFontSize: lyricsFontSize ?? this.lyricsFontSize,
+      lyricsAnimSpeed: lyricsAnimSpeed ?? this.lyricsAnimSpeed,
+      lyricsLineStaggerMs: lyricsLineStaggerMs ?? this.lyricsLineStaggerMs,
       tabs: tabs ?? this.tabs,
       audioBackendPref: audioBackendPref ?? this.audioBackendPref,
       onboardingDone: onboardingDone ?? this.onboardingDone,
@@ -1232,6 +1246,8 @@ class UiPrefsNotifier extends Notifier<UiPrefsState> {
     double hapticStrength = state.hapticStrength;
     LyricsSourcePriorityDto lyricsPriority = state.lyricsPriority;
     double lyricsFontSize = state.lyricsFontSize;
+    double lyricsAnimSpeed = state.lyricsAnimSpeed;
+    int lyricsLineStaggerMs = state.lyricsLineStaggerMs;
     List<LibraryTabEntry> tabs = state.tabs;
     AudioBackendPreferenceDto backend = state.audioBackendPref;
     bool onboardingDone = false;
@@ -1307,6 +1323,24 @@ class UiPrefsNotifier extends Notifier<UiPrefsState> {
             );
           }
           break;
+        case 'ui.lyrics_anim_speed':
+          final parsed = double.tryParse(entry.value);
+          if (parsed != null) {
+            lyricsAnimSpeed = parsed.clamp(
+              UiPrefsState.minLyricsAnimSpeed,
+              UiPrefsState.maxLyricsAnimSpeed,
+            );
+          }
+          break;
+        case 'ui.lyrics_line_stagger_ms':
+          final parsed = int.tryParse(entry.value);
+          if (parsed != null) {
+            lyricsLineStaggerMs = parsed.clamp(
+              UiPrefsState.minLyricsLineStaggerMs,
+              UiPrefsState.maxLyricsLineStaggerMs,
+            );
+          }
+          break;
         case 'ui.library_tabs':
           final parsed = _parseTabsConfig(entry.value);
           if (parsed != null) tabs = parsed;
@@ -1359,6 +1393,8 @@ class UiPrefsNotifier extends Notifier<UiPrefsState> {
       hapticStrength: hapticStrength,
       lyricsPriority: lyricsPriority,
       lyricsFontSize: lyricsFontSize,
+      lyricsAnimSpeed: lyricsAnimSpeed,
+      lyricsLineStaggerMs: lyricsLineStaggerMs,
       tabs: tabs,
       audioBackendPref: backend,
       onboardingDone: onboardingDone,
@@ -1477,6 +1513,26 @@ class UiPrefsNotifier extends Notifier<UiPrefsState> {
     if ((state.lyricsFontSize - clamped).abs() < 0.01) return;
     state = state.copyWith(lyricsFontSize: clamped);
     await _persistSetting('ui.lyrics_font_size', clamped.toStringAsFixed(0));
+  }
+
+  Future<void> setLyricsAnimSpeed(double speed) async {
+    final clamped = (speed.clamp(
+      UiPrefsState.minLyricsAnimSpeed,
+      UiPrefsState.maxLyricsAnimSpeed,
+    ) * 10.0).round() / 10.0;
+    if ((state.lyricsAnimSpeed - clamped).abs() < 0.01) return;
+    state = state.copyWith(lyricsAnimSpeed: clamped);
+    await _persistSetting('ui.lyrics_anim_speed', clamped.toStringAsFixed(1));
+  }
+
+  Future<void> setLyricsLineStaggerMs(int ms) async {
+    final clamped = ms.clamp(
+      UiPrefsState.minLyricsLineStaggerMs,
+      UiPrefsState.maxLyricsLineStaggerMs,
+    );
+    if (state.lyricsLineStaggerMs == clamped) return;
+    state = state.copyWith(lyricsLineStaggerMs: clamped);
+    await _persistSetting('ui.lyrics_line_stagger_ms', '$clamped');
   }
 
   Future<void> markOnboardingDone() async {

@@ -1212,6 +1212,10 @@ class _WindChimeSettingsPageState extends ConsumerState<WindChimeSettingsPage> {
               ),
               const SizedBox(height: 12),
 
+              // 4b. Lyrics Switch Motion (`切换动画速度` 0.5x~2.0x + `逐行错落间隔` 0ms~80ms)
+              _buildLyricsMotionCard(glass, l10n, prefs),
+              const SizedBox(height: 12),
+
               // 5. Progress Bar Drag Mode (`绝对模式` / `相对模式` / `混合模式（默认）`)
               WindChimeGlassContainer(
                 borderRadius: BorderRadius.circular(22),
@@ -1328,6 +1332,215 @@ class _WindChimeSettingsPageState extends ConsumerState<WindChimeSettingsPage> {
           ),
         ),
       ],
+    );
+  }
+
+  Widget _buildLyricsMotionCard(
+    WindChimeGlassTheme glass,
+    WindChimeL10n l10n,
+    UiPrefsState prefs,
+  ) {
+    final speedRatio =
+        ((prefs.lyricsAnimSpeed - UiPrefsState.minLyricsAnimSpeed) /
+                (UiPrefsState.maxLyricsAnimSpeed -
+                    UiPrefsState.minLyricsAnimSpeed))
+            .clamp(0.0, 1.0);
+    final staggerRatio =
+        ((prefs.lyricsLineStaggerMs - UiPrefsState.minLyricsLineStaggerMs) /
+                (UiPrefsState.maxLyricsLineStaggerMs -
+                    UiPrefsState.minLyricsLineStaggerMs))
+            .clamp(0.0, 1.0);
+
+    Widget buildCapsuleSlider({
+      required double ratio,
+      required String leftLabel,
+      required String centerLabel,
+      required String rightLabel,
+      required void Function(double frac) onFraction,
+    }) {
+      return LayoutBuilder(
+        builder: (context, constraints) {
+          final w = constraints.maxWidth.clamp(1.0, 2000.0);
+          return GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTapDown: (d) {
+              WindChimeHaptics.tick();
+              onFraction((d.localPosition.dx / w).clamp(0.0, 1.0));
+            },
+            onHorizontalDragStart: (d) =>
+                onFraction((d.localPosition.dx / w).clamp(0.0, 1.0)),
+            onHorizontalDragUpdate: (d) =>
+                onFraction((d.localPosition.dx / w).clamp(0.0, 1.0)),
+            child: WindChimeGlassContainer(
+              height: 36,
+              borderRadius: BorderRadius.circular(18),
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: FractionallySizedBox(
+                      widthFactor: ratio.clamp(0.06, 1.0),
+                      heightFactor: 1.0,
+                      child: DecoratedBox(
+                        decoration: BoxDecoration(
+                          color: glass.accentColor.withValues(alpha: 0.72),
+                          borderRadius: BorderRadius.circular(18),
+                        ),
+                      ),
+                    ),
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 14),
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Text(
+                          leftLabel,
+                          style: TextStyle(
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w600,
+                            color: glass.foregroundColor,
+                          ),
+                        ),
+                        Text(
+                          centerLabel,
+                          style: TextStyle(
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w700,
+                            color: glass.foregroundStrongColor,
+                            fontFeatures: const [FontFeature.tabularFigures()],
+                          ),
+                        ),
+                        Text(
+                          rightLabel,
+                          style: TextStyle(
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w600,
+                            color: glass.foregroundColor,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          );
+        },
+      );
+    }
+
+    return WindChimeGlassContainer(
+      key: const ValueKey<String>('settings_lyrics_motion_card'),
+      borderRadius: BorderRadius.circular(22),
+      padding: const EdgeInsets.fromLTRB(16, 13, 16, 14),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(
+                Icons.subtitles_outlined,
+                size: 20,
+                color: glass.foregroundColor,
+              ),
+              const SizedBox(width: 10),
+              Text(
+                l10n.lyricsAnimSectionTitle,
+                style: TextStyle(
+                  fontSize: 14.5,
+                  fontWeight: FontWeight.w700,
+                  color: glass.foregroundStrongColor,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          Text(
+            l10n.lyricsAnimSpeedTitle,
+            style: TextStyle(
+              fontSize: 13,
+              fontWeight: FontWeight.w700,
+              color: glass.foregroundStrongColor,
+            ),
+          ),
+          const SizedBox(height: 2),
+          Text(
+            l10n.lyricsAnimSpeedSubtitle,
+            style: TextStyle(
+              fontSize: 11.2,
+              color: glass.foregroundMutedColor,
+            ),
+          ),
+          const SizedBox(height: 8),
+          buildCapsuleSlider(
+            ratio: speedRatio,
+            leftLabel: l10n.lyricsSpeedSlow,
+            centerLabel: '${prefs.lyricsAnimSpeed.toStringAsFixed(1)}x',
+            rightLabel: l10n.lyricsSpeedFast,
+            onFraction: (frac) {
+              final raw =
+                  UiPrefsState.minLyricsAnimSpeed +
+                  frac *
+                      (UiPrefsState.maxLyricsAnimSpeed -
+                          UiPrefsState.minLyricsAnimSpeed);
+              final snapped = (raw * 10.0).round() / 10.0;
+              if ((snapped - prefs.lyricsAnimSpeed).abs() >= 0.05) {
+                WindChimeHaptics.tickThrottled();
+                unawaited(
+                  ref
+                      .read(uiPrefsProvider.notifier)
+                      .setLyricsAnimSpeed(snapped),
+                );
+              }
+            },
+          ),
+          const SizedBox(height: 12),
+          Text(
+            l10n.lyricsLineStaggerTitle,
+            style: TextStyle(
+              fontSize: 13,
+              fontWeight: FontWeight.w700,
+              color: glass.foregroundStrongColor,
+            ),
+          ),
+          const SizedBox(height: 2),
+          Text(
+            l10n.lyricsLineStaggerSubtitle,
+            style: TextStyle(
+              fontSize: 11.2,
+              color: glass.foregroundMutedColor,
+            ),
+          ),
+          const SizedBox(height: 8),
+          buildCapsuleSlider(
+            ratio: staggerRatio,
+            leftLabel: l10n.lyricsStaggerSync,
+            centerLabel: '${prefs.lyricsLineStaggerMs}ms',
+            rightLabel: l10n.lyricsStaggerFlow,
+            onFraction: (frac) {
+              final raw =
+                  UiPrefsState.minLyricsLineStaggerMs +
+                  frac *
+                      (UiPrefsState.maxLyricsLineStaggerMs -
+                          UiPrefsState.minLyricsLineStaggerMs);
+              final snapped = ((raw / 5.0).round() * 5).clamp(
+                UiPrefsState.minLyricsLineStaggerMs,
+                UiPrefsState.maxLyricsLineStaggerMs,
+              );
+              if (snapped != prefs.lyricsLineStaggerMs) {
+                WindChimeHaptics.tickThrottled();
+                unawaited(
+                  ref
+                      .read(uiPrefsProvider.notifier)
+                      .setLyricsLineStaggerMs(snapped),
+                );
+              }
+            },
+          ),
+        ],
+      ),
     );
   }
 

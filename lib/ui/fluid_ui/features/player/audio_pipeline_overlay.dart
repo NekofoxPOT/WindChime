@@ -227,90 +227,201 @@ class WindChimeAudioPipelineModal extends ConsumerWidget {
           final screenW = constraints.maxWidth;
           final screenH = constraints.maxHeight;
           final targetW = math.min(screenW - 40.0, 420.0);
-          const targetH = 500.0;
-          final targetRect = Rect.fromCenter(
+          final targetH = math.min(504.0, screenH - 48.0);
+          final cardRect = Rect.fromCenter(
             center: Offset(screenW * 0.5, screenH * 0.5),
             width: targetW,
-            height: math.min(targetH, screenH - 48.0),
+            height: targetH,
+          );
+
+          // Exact target slot inside the expanded backing plate where the progress bar lands:
+          // top padding (18) + title height (22) + gap (12) = 52px; horizontal padding = 18px.
+          const double cardPadH = 18.0;
+          const double cardPadTop = 18.0;
+          const double titleBoxH = 22.0;
+          const double titleGap = 12.0;
+          const double targetBarH = 28.0;
+          final progressTargetRect = Rect.fromLTWH(
+            cardRect.left + cardPadH,
+            cardRect.top + cardPadTop + titleBoxH + titleGap,
+            cardRect.width - cardPadH * 2.0,
+            targetBarH,
           );
 
           return AnimatedBuilder(
             animation: anim,
             builder: (context, _) {
               final rawT = anim.value.clamp(0.0, 1.0);
-              final posT = const Cubic(0.22, 1.0, 0.36, 1.0).transform(rawT);
+              final isReversing = anim.status == AnimationStatus.reverse;
+              final plateT = isReversing
+                  ? const Cubic(0.22, 1.0, 0.36, 1.0).transform(rawT)
+                  : WindChimeMotion.jelly.transform(rawT);
+              final barT = isReversing
+                  ? const Cubic(0.22, 1.0, 0.36, 1.0).transform(rawT)
+                  : const Cubic(0.18, 1.0, 0.32, 1.0).transform(rawT);
               final sigma = 12.0 * Curves.easeOut.transform(rawT);
-              final curRect = Rect.lerp(origin, targetRect, posT) ?? targetRect;
-              final curRadius = lerpDouble(12.5, 24.0, posT) ?? 24.0;
-              final bodyAlpha = ((rawT - 0.22) / 0.55).clamp(0.0, 1.0);
-              final titleAlpha = ((rawT - 0.18) / 0.45).clamp(0.0, 1.0);
 
-              Widget morphLayer = Stack(
+              // Layer A: Backing plate starts identically sized behind the progress bar at `origin`,
+              // activates and expands symmetrically into `cardRect`!
+              final plateCenter =
+                  Offset.lerp(origin.center, cardRect.center, plateT) ??
+                  cardRect.center;
+              final plateW =
+                  (lerpDouble(origin.width, cardRect.width, plateT) ??
+                          cardRect.width)
+                      .clamp(origin.width, screenW);
+              final plateH =
+                  (lerpDouble(origin.height, cardRect.height, plateT) ??
+                          cardRect.height)
+                      .clamp(origin.height, screenH);
+              final plateRect = Rect.fromCenter(
+                center: plateCenter,
+                width: plateW,
+                height: plateH,
+              );
+              final plateRadius =
+                  (lerpDouble(
+                            origin.height * 0.5,
+                            24.0,
+                            plateT.clamp(0.0, 1.0),
+                          ) ??
+                          24.0)
+                      .clamp(12.5, plateH * 0.5);
+              final plateActivationAlpha =
+                  Curves.easeOut.transform((rawT / 0.16).clamp(0.0, 1.0));
+              final titleAlpha = ((rawT - 0.22) / 0.42).clamp(0.0, 1.0);
+              final bodyAlpha = ((rawT - 0.28) / 0.50).clamp(0.0, 1.0);
+
+              // Layer B: The actual Progress Bar morphs & translates independently from `origin`
+              // straight into `progressTargetRect` on top of the expanded backing plate!
+              final barRect =
+                  Rect.lerp(origin, progressTargetRect, barT) ??
+                  progressTargetRect;
+              final barTouchRect = Rect.fromCenter(
+                center: barRect.center,
+                width: barRect.width,
+                height: math.max(barRect.height, 48.0),
+              );
+
+              return Stack(
                 fit: StackFit.expand,
                 children: [
+                  // 1. Progressive transparent blur strictly BEHIND backing plate & bar
+                  if (sigma > 0.05)
+                    Positioned.fill(
+                      child: BackdropFilter(
+                        filter: ImageFilter.blur(
+                          sigmaX: sigma,
+                          sigmaY: sigma,
+                        ),
+                        child: const ColoredBox(color: Colors.transparent),
+                      ),
+                    ),
+
+                  // 2. Backing Plate (底板): awakens behind progress bar and expands into 4-stage card
                   Positioned.fromRect(
-                    rect: curRect,
+                    rect: plateRect,
+                    child: Opacity(
+                      opacity: plateActivationAlpha,
+                      child: GestureDetector(
+                        onTap: () {},
+                        child: WindChimeGlassContainer(
+                          borderRadius: BorderRadius.circular(plateRadius),
+                          child: ClipRRect(
+                            borderRadius: BorderRadius.circular(plateRadius),
+                            child: OverflowBox(
+                              alignment: Alignment.topCenter,
+                              minWidth: targetW,
+                              maxWidth: targetW,
+                              minHeight: targetH,
+                              maxHeight: targetH,
+                              child: SizedBox(
+                                width: targetW,
+                                height: targetH,
+                                child: Padding(
+                                  padding: const EdgeInsets.fromLTRB(
+                                    cardPadH,
+                                    cardPadTop,
+                                    cardPadH,
+                                    18,
+                                  ),
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.stretch,
+                                    children: [
+                                      SizedBox(
+                                        height: titleBoxH,
+                                        child: Opacity(
+                                          opacity: titleAlpha,
+                                          child: Center(
+                                            child: Text(
+                                              l10n.pipelineTitle,
+                                              textAlign: TextAlign.center,
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                              style: TextStyle(
+                                                fontSize: 15.5,
+                                                fontWeight: FontWeight.w700,
+                                                color:
+                                                    glass.foregroundStrongColor,
+                                              ),
+                                            ),
+                                          ),
+                                        ),
+                                      ),
+                                      // Exact reserved landing slot for Layer 3 (morphing progress bar)
+                                      const SizedBox(
+                                        height: titleGap + targetBarH + 14.0,
+                                      ),
+                                      Expanded(
+                                        child: Opacity(
+                                          opacity: bodyAlpha,
+                                          child: SingleChildScrollView(
+                                            physics:
+                                                const BouncingScrollPhysics(),
+                                            child: stagesBody,
+                                          ),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+
+                  // 3. Progress Bar itself morphing & translating seamlessly into the backing plate slot
+                  Positioned.fromRect(
+                    rect: barTouchRect,
                     child: GestureDetector(
                       onTap: () {},
-                      child: WindChimeGlassContainer(
-                        borderRadius: BorderRadius.circular(curRadius),
-                        padding: EdgeInsets.symmetric(
-                          horizontal: lerpDouble(0, 18, posT) ?? 18,
-                          vertical: lerpDouble(0, 18, posT) ?? 18,
-                        ),
-                        child: ClipRect(
-                          child: Column(
-                            mainAxisSize: MainAxisSize.max,
-                            crossAxisAlignment: CrossAxisAlignment.stretch,
-                            children: [
-                              if (posT > 0.15)
-                                Opacity(
-                                  opacity: titleAlpha,
-                                  child: Padding(
-                                    padding: const EdgeInsets.only(bottom: 10),
-                                    child: Text(
-                                      l10n.pipelineTitle,
-                                      textAlign: TextAlign.center,
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: TextStyle(
-                                        fontSize: 15.5,
-                                        fontWeight: FontWeight.w700,
-                                        color: glass.foregroundStrongColor,
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                              progressBar,
-                              if (posT > 0.22)
-                                Expanded(
-                                  child: Opacity(
-                                    opacity: bodyAlpha,
-                                    child: Padding(
-                                      padding: const EdgeInsets.only(top: 12),
-                                      child: SingleChildScrollView(
-                                        physics: const BouncingScrollPhysics(),
-                                        child: stagesBody,
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                            ],
-                          ),
+                      child: WindChimeCapsuleProgressBar(
+                        positionMs: pos.positionMs,
+                        durationMs: dur,
+                        height: barRect.height,
+                        dragMode: dragMode,
+                        centerLabel: brief,
+                        onScrubStart: () => ref
+                            .read(playbackPositionProvider.notifier)
+                            .setScrubbing(true),
+                        onScrubUpdate: (ms) => ref
+                            .read(playbackPositionProvider.notifier)
+                            .setScrubbing(true, previewPositionMs: ms),
+                        onScrubCancel: () => ref
+                            .read(playbackPositionProvider.notifier)
+                            .setScrubbing(false),
+                        onSeekCommit: (ms) => unawaited(
+                          ref.read(engineControllerProvider).seekAndSync(ms),
                         ),
                       ),
                     ),
                   ),
                 ],
               );
-
-              if (sigma > 0.05) {
-                morphLayer = BackdropFilter(
-                  filter: ImageFilter.blur(sigmaX: sigma, sigmaY: sigma),
-                  child: Container(color: Colors.transparent, child: morphLayer),
-                );
-              }
-              return morphLayer;
             },
           );
         },

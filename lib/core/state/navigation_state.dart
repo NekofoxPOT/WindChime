@@ -100,6 +100,7 @@ class ShellNavigationState {
     this.settingsSubPage = SettingsSubPage.root,
     this.blurSliderParent = SettingsSubPage.uiAppearance,
     this.activeModal = ActiveModalKind.none,
+    this.renderedModal = ActiveModalKind.none,
     this.volumeCapsuleExpanded = false,
     this.playerLyricsVisible = false,
     this.playerLyricsDirection = 1,
@@ -120,6 +121,11 @@ class ShellNavigationState {
   final SettingsSubPage settingsSubPage;
   final SettingsSubPage blurSliderParent;
   final ActiveModalKind activeModal;
+
+  /// Stays equal to the currently rendered modal across both entry and reverse-morph
+  /// exit animations so source widgets (Sleep Timer button / Progress Bar) stay hidden
+  /// until the morph lands seamlessly back in place.
+  final ActiveModalKind renderedModal;
   final bool volumeCapsuleExpanded;
   final bool playerLyricsVisible;
   final int playerLyricsDirection;
@@ -175,6 +181,7 @@ class ShellNavigationState {
     SettingsSubPage? settingsSubPage,
     SettingsSubPage? blurSliderParent,
     ActiveModalKind? activeModal,
+    ActiveModalKind? renderedModal,
     bool? volumeCapsuleExpanded,
     bool? playerLyricsVisible,
     int? playerLyricsDirection,
@@ -201,6 +208,7 @@ class ShellNavigationState {
       settingsSubPage: settingsSubPage ?? this.settingsSubPage,
       blurSliderParent: blurSliderParent ?? this.blurSliderParent,
       activeModal: activeModal ?? this.activeModal,
+      renderedModal: renderedModal ?? this.renderedModal,
       volumeCapsuleExpanded:
           volumeCapsuleExpanded ?? this.volumeCapsuleExpanded,
       playerLyricsVisible: playerLyricsVisible ?? this.playerLyricsVisible,
@@ -387,10 +395,16 @@ class ShellNavigationNotifier extends Notifier<ShellNavigationState> {
   void openModal(ActiveModalKind modal, {Rect? originRect}) {
     state = state.copyWith(
       activeModal: modal,
+      renderedModal: modal,
       volumeCapsuleExpanded: false,
       modalOriginRect: originRect,
       clearModalOriginRect: originRect == null,
     );
+  }
+
+  void setRenderedModal(ActiveModalKind modal) {
+    if (state.renderedModal == modal) return;
+    state = state.copyWith(renderedModal: modal);
   }
 
   void openTrackDetail(int trackId) {

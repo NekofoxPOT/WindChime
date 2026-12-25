@@ -653,6 +653,24 @@ class WindChimeL10n {
     return err.toString();
   }
 
+  // Lyrics transition speed & stagger settings
+  String get lyricsAnimSectionTitle =>
+      isEn ? 'Lyrics Switch Motion' : '歌词切歌动效';
+  String get lyricsAnimSpeedTitle =>
+      isEn ? 'Transition Speed' : '切换动画速度';
+  String get lyricsAnimSpeedSubtitle => isEn
+      ? 'Adjust overall speed of lyrics slide-out & slide-in'
+      : '调节切歌时歌词滑出与滑入的整体快慢';
+  String get lyricsLineStaggerTitle =>
+      isEn ? 'Line-by-Line Stagger' : '逐行错落间隔';
+  String get lyricsLineStaggerSubtitle => isEn
+      ? 'Cascade delay between rows (0ms moves together)'
+      : '调节相邻歌词行的逐级延迟（0ms 为整体同步滑动）';
+  String get lyricsSpeedSlow => isEn ? 'Slow' : '柔和';
+  String get lyricsSpeedFast => isEn ? 'Fast' : '疾速';
+  String get lyricsStaggerSync => isEn ? 'Sync' : '同步';
+  String get lyricsStaggerFlow => isEn ? 'Flow' : '流瀑';
+
   // Localizes Rust placeholder metadata strings when UI is in English
   String localizeArtist(String? raw) {
     final s = raw?.trim() ?? '';
