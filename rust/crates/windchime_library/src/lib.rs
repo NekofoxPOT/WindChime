@@ -442,16 +442,26 @@ mod tests {
         assert_eq!(grouped.folders.len(), 1);
         assert_eq!(grouped.folders[0].title, "SakuraFolder");
 
-        // W40 #8: Searching strictly by track title returns containing playlist/album/artist/genre/folder!
+        // W40 #8 / W42: Searching strictly by track title returns containing scopes WITH matched_tracks!
         let by_title = search_library_grouped(&conn, "Sakura Breeze", 20).unwrap();
         assert_eq!(by_title.tracks.len(), 1);
         assert_eq!(by_title.playlists.len(), 1);
         assert_eq!(by_title.playlists[0].first_track_id, Some(tid));
+        assert_eq!(by_title.playlists[0].matched_tracks.len(), 1);
+        assert_eq!(
+            by_title.playlists[0].matched_tracks[0].title,
+            "Sakura Breeze"
+        );
         assert_eq!(by_title.albums.len(), 1);
+        assert_eq!(by_title.albums[0].matched_tracks.len(), 1);
         assert_eq!(by_title.artists.len(), 1);
+        assert_eq!(by_title.artists[0].matched_tracks.len(), 1);
         assert_eq!(by_title.album_artists.len(), 1);
+        assert_eq!(by_title.album_artists[0].matched_tracks.len(), 1);
         assert_eq!(by_title.genres.len(), 1);
+        assert_eq!(by_title.genres[0].matched_tracks.len(), 1);
         assert_eq!(by_title.folders.len(), 1);
+        assert_eq!(by_title.folders[0].matched_tracks.len(), 1);
 
         // Performance check across 5,000 tracks
         {

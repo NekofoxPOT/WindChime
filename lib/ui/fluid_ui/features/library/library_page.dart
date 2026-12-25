@@ -870,7 +870,11 @@ class _LibraryTabCardState extends ConsumerState<_LibraryTabCard>
 
   List<GroupSummaryDto> _groups = const [];
   List<PlaylistSummaryDto> _playlists = const [];
+  final GlobalKey _cardStackKey = GlobalKey();
+  final GlobalKey _createPlaylistBtnKey = GlobalKey();
   bool _showCreatePlaylistModal = false;
+  bool _createPlaylistOverlayRendered = false;
+  Rect? _createPlaylistOriginRect;
   PlaylistSummaryDto? _selectedInternalPlaylist;
   FolderListingDto? _folderListing;
 
@@ -1150,6 +1154,7 @@ class _LibraryTabCardState extends ConsumerState<_LibraryTabCard>
       child: WindChimeGlassContainer(
         borderRadius: BorderRadius.circular(25),
         child: Stack(
+          key: _cardStackKey,
           fit: StackFit.expand,
           children: [
             Column(
@@ -1184,10 +1189,16 @@ class _LibraryTabCardState extends ConsumerState<_LibraryTabCard>
               onClose: () =>
                   ref.read(shellNavigationProvider.notifier).closeModal(),
             ),
-            // W34 #7: Create / Import Playlist overlay (scoped to Playlists card)
+            // W34 #7 / W42: Create / Import Playlist pill-to-card morph overlay
             if (widget.tab == LibraryTabId.playlists)
               WindChimeCreatePlaylistOverlay(
                 visible: _showCreatePlaylistModal,
+                originRect: _createPlaylistOriginRect,
+                onRenderedChanged: (rendered) {
+                  if (mounted && _createPlaylistOverlayRendered != rendered) {
+                    setState(() => _createPlaylistOverlayRendered = rendered);
+                  }
+                },
                 onClose: () => setState(() => _showCreatePlaylistModal = false),
                 onCreatedOrImported: () => unawaited(_loadView(drill: drill)),
               ),
@@ -1755,98 +1766,139 @@ class _LibraryTabCardState extends ConsumerState<_LibraryTabCard>
         .where((p) => p.kind == PlaylistKindDto.external_)
         .toList(growable: false);
 
-    return Column(
+    // W42: Floating frosted glass button layered OVER the full-height scrolling list
+    // (matches reference screenshot so playlist rows glide & blur beneath the pill!).
+    return Stack(
+      fit: StackFit.expand,
       children: [
-        Expanded(
-          child: (internal.isEmpty && external.isEmpty)
-              ? _buildEmptyLibraryPrompt(LibraryTabId.playlists, null, glass, l10n)
-              : WindChimeFeatherMask(
-                  preset: WindChimeFeatherPreset.vertical25,
-                  child: CustomScrollView(
-                    controller: _scrollController,
-                    physics: const BouncingScrollPhysics(
-                      parent: AlwaysScrollableScrollPhysics(),
-                    ),
-                    slivers: [
-                      const SliverToBoxAdapter(child: SizedBox(height: 10)),
-                      if (internal.isNotEmpty) ...[
-                        SliverToBoxAdapter(
-                          child: _playlistSectionHeader(
-                            l10n.internalPlaylistsSection,
-                            glass,
-                          ),
+        (internal.isEmpty && external.isEmpty)
+            ? _buildEmptyLibraryPrompt(LibraryTabId.playlists, null, glass, l10n)
+            : WindChimeFeatherMask(
+                preset: WindChimeFeatherPreset.vertical25,
+                child: CustomScrollView(
+                  controller: _scrollController,
+                  physics: const BouncingScrollPhysics(
+                    parent: AlwaysScrollableScrollPhysics(),
+                  ),
+                  slivers: [
+                    const SliverToBoxAdapter(child: SizedBox(height: 10)),
+                    if (internal.isNotEmpty) ...[
+                      SliverToBoxAdapter(
+                        child: _playlistSectionHeader(
+                          l10n.internalPlaylistsSection,
+                          glass,
                         ),
-                        SliverFixedExtentList.builder(
-                          itemExtent: _groupRowExtent,
-                          itemCount: internal.length,
-                          itemBuilder: (context, index) => _buildPlaylistRow(
-                            internal[index],
-                            glass,
-                            l10n,
-                          ),
+                      ),
+                      SliverFixedExtentList.builder(
+                        itemExtent: _groupRowExtent,
+                        itemCount: internal.length,
+                        itemBuilder: (context, index) => _buildPlaylistRow(
+                          internal[index],
+                          glass,
+                          l10n,
                         ),
-                      ],
-                      if (external.isNotEmpty) ...[
-                        SliverToBoxAdapter(
-                          child: _playlistSectionHeader(
-                            l10n.externalPlaylistsSection,
-                            glass,
-                          ),
-                        ),
-                        SliverFixedExtentList.builder(
-                          itemExtent: _groupRowExtent,
-                          itemCount: external.length,
-                          itemBuilder: (context, index) => _buildPlaylistRow(
-                            external[index],
-                            glass,
-                            l10n,
-                          ),
-                        ),
-                      ],
-                      const SliverToBoxAdapter(child: SizedBox(height: 8)),
+                      ),
                     ],
+                    if (external.isNotEmpty) ...[
+                      SliverToBoxAdapter(
+                        child: _playlistSectionHeader(
+                          l10n.externalPlaylistsSection,
+                          glass,
+                        ),
+                      ),
+                      SliverFixedExtentList.builder(
+                        itemExtent: _groupRowExtent,
+                        itemCount: external.length,
+                        itemBuilder: (context, index) => _buildPlaylistRow(
+                          external[index],
+                          glass,
+                          l10n,
+                        ),
+                      ),
+                    ],
+                    // Generous clearance so the bottom playlist row can scroll above the floating pill
+                    const SliverToBoxAdapter(child: SizedBox(height: 86)),
+                  ],
+                ),
+              ),
+
+        // Floating frosted liquid-glass pill (`+ 创建播放列表`) hovering above the list flow.
+        // Hidden while morphing into the Create Playlist overlay so ONLY one glass shell renders!
+        Positioned(
+          left: 0,
+          right: 0,
+          bottom: bottomPad.clamp(14.0, 20.0),
+          child: IgnorePointer(
+            ignoring: _createPlaylistOverlayRendered,
+            child: Opacity(
+              opacity: _createPlaylistOverlayRendered ? 0.0 : 1.0,
+              child: Center(
+                child: WindChimeTactileButton(
+                  key: const ValueKey<String>('create_playlist_button'),
+                  height: 48,
+                  minTouchSize: 48,
+                  borderRadius: BorderRadius.circular(24),
+                  pressedScale: 0.95,
+                  onTap: () {
+                    WindChimeHaptics.tap();
+                    Rect? originRect;
+                    final btnBox =
+                        _createPlaylistBtnKey.currentContext?.findRenderObject()
+                            as RenderBox?;
+                    final stackBox =
+                        _cardStackKey.currentContext?.findRenderObject()
+                            as RenderBox?;
+                    if (btnBox != null &&
+                        stackBox != null &&
+                        btnBox.hasSize &&
+                        stackBox.hasSize) {
+                      originRect =
+                          btnBox.localToGlobal(
+                            Offset.zero,
+                            ancestor: stackBox,
+                          ) &
+                          btnBox.size;
+                    }
+                    setState(() {
+                      _createPlaylistOriginRect = originRect;
+                      _createPlaylistOverlayRendered = true;
+                      _showCreatePlaylistModal = true;
+                    });
+                  },
+                  builder: (_, fg, _) => WindChimeGlassContainer(
+                    key: _createPlaylistBtnKey,
+                    height: 48,
+                    forceBackdropBlur: true,
+                    backdropSigma: 10,
+                    padding: const EdgeInsets.fromLTRB(7, 0, 20, 0),
+                    borderRadius: BorderRadius.circular(24),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        WindChimeGlassContainer(
+                          width: 34,
+                          height: 34,
+                          borderRadius: BorderRadius.circular(17),
+                          alignment: Alignment.center,
+                          child: WindChimeIcon(
+                            WindChimeIconData.plus,
+                            size: 15,
+                            color: fg,
+                          ),
+                        ),
+                        const SizedBox(width: 12),
+                        Text(
+                          l10n.createPlaylistBtn,
+                          style: TextStyle(
+                            fontSize: 14,
+                            fontWeight: FontWeight.w700,
+                            color: fg,
+                          ),
+                        ),
+                      ],
+                    ),
                   ),
                 ),
-        ),
-        Padding(
-          padding: EdgeInsets.only(top: 8, bottom: bottomPad.clamp(12.0, 20.0)),
-          child: Center(
-            child: WindChimeTactileButton(
-              key: const ValueKey<String>('create_playlist_button'),
-              useGlassContainer: true,
-              height: 48,
-              minTouchSize: 48,
-              padding: const EdgeInsets.fromLTRB(7, 0, 20, 0),
-              borderRadius: BorderRadius.circular(24),
-              pressedScale: 0.96,
-              onTap: () {
-                WindChimeHaptics.tap();
-                setState(() => _showCreatePlaylistModal = true);
-              },
-              builder: (_, fg, _) => Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  WindChimeGlassContainer(
-                    width: 34,
-                    height: 34,
-                    borderRadius: BorderRadius.circular(17),
-                    alignment: Alignment.center,
-                    child: WindChimeIcon(
-                      WindChimeIconData.plus,
-                      size: 15,
-                      color: fg,
-                    ),
-                  ),
-                  const SizedBox(width: 12),
-                  Text(
-                    l10n.createPlaylistBtn,
-                    style: TextStyle(
-                      fontSize: 14,
-                      fontWeight: FontWeight.w700,
-                      color: fg,
-                    ),
-                  ),
-                ],
               ),
             ),
           ),
@@ -1884,78 +1936,92 @@ class _LibraryTabCardState extends ConsumerState<_LibraryTabCard>
 
     return Padding(
       padding: const EdgeInsets.only(bottom: 12.5),
-      child: _FlatPressRow(
+      child: SizedBox(
         height: 50,
-        onTap: () => ref
-            .read(shellNavigationProvider.notifier)
-            .pushLibraryGroup(LibraryTabId.playlists, pl.id.toString(), pl.name),
-        child: Padding(
-          padding: const EdgeInsets.only(left: 10, right: 4),
-          child: Row(
-            children: [
-              Container(
-                width: 28,
-                height: 28,
-                decoration: BoxDecoration(
-                  color: isInternal
-                      ? glass.accentColor.withValues(alpha: 0.28)
-                      : (glass.isLightCover
-                            ? const Color.fromRGBO(115, 115, 120, 0.85)
-                            : const Color.fromRGBO(255, 255, 255, 0.25)),
-                  shape: BoxShape.circle,
-                ),
-                alignment: Alignment.center,
-                child: WindChimeIcon(
-                  WindChimeIconData.queue,
-                  size: 14,
-                  color: isInternal
-                      ? glass.accentColor
-                      : Colors.white.withValues(alpha: 0.92),
-                ),
-              ),
-              const SizedBox(width: 12.5),
-              Expanded(
-                child: Column(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
+        child: Row(
+          children: [
+            // Main open-playlist tap zone strictly isolated from trailing 3-dot detail button!
+            Expanded(
+              child: _FlatPressRow(
+                height: 50,
+                onTap: () => ref
+                    .read(shellNavigationProvider.notifier)
+                    .pushLibraryGroup(
+                      LibraryTabId.playlists,
+                      pl.id.toString(),
                       pl.name,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 13.5,
-                        fontWeight: FontWeight.w700,
-                        color: glass.foregroundStrongColor,
-                      ),
                     ),
-                    if (fromLabel != null)
-                      Text(
-                        fromLabel,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontSize: 11,
-                          color: glass.foregroundMutedColor,
+                child: Padding(
+                  padding: const EdgeInsets.only(left: 10, right: 6),
+                  child: Row(
+                    children: [
+                      Container(
+                        width: 28,
+                        height: 28,
+                        decoration: BoxDecoration(
+                          color: isInternal
+                              ? glass.accentColor.withValues(alpha: 0.28)
+                              : (glass.isLightCover
+                                    ? const Color.fromRGBO(115, 115, 120, 0.85)
+                                    : const Color.fromRGBO(255, 255, 255, 0.25)),
+                          shape: BoxShape.circle,
+                        ),
+                        alignment: Alignment.center,
+                        child: WindChimeIcon(
+                          WindChimeIconData.queue,
+                          size: 14,
+                          color: isInternal
+                              ? glass.accentColor
+                              : Colors.white.withValues(alpha: 0.92),
                         ),
                       ),
-                  ],
-                ),
-              ),
-              Padding(
-                padding: EdgeInsets.only(right: isInternal ? 6 : 6),
-                child: Text(
-                  '${pl.trackCount}',
-                  style: TextStyle(
-                    fontSize: 11.5,
-                    fontWeight: FontWeight.w600,
-                    color: glass.foregroundMutedColor,
-                    fontFeatures: const [FontFeature.tabularFigures()],
+                      const SizedBox(width: 12.5),
+                      Expanded(
+                        child: Column(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              pl.name,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 13.5,
+                                fontWeight: FontWeight.w700,
+                                color: glass.foregroundStrongColor,
+                              ),
+                            ),
+                            if (fromLabel != null)
+                              Text(
+                                fromLabel,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 11,
+                                  color: glass.foregroundMutedColor,
+                                ),
+                              ),
+                          ],
+                        ),
+                      ),
+                      Text(
+                        '${pl.trackCount}',
+                        style: TextStyle(
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w600,
+                          color: glass.foregroundMutedColor,
+                          fontFeatures: const [FontFeature.tabularFigures()],
+                        ),
+                      ),
+                    ],
                   ),
                 ),
               ),
-              if (isInternal)
-                WindChimeTactileButton(
+            ),
+            if (isInternal)
+              Padding(
+                padding: const EdgeInsets.only(right: 4),
+                child: WindChimeTactileButton(
                   key: ValueKey<String>('playlist_detail_${pl.id}'),
                   useGlassContainer: true,
                   width: 30,
@@ -1975,8 +2041,8 @@ class _LibraryTabCardState extends ConsumerState<_LibraryTabCard>
                     color: fg,
                   ),
                 ),
-            ],
-          ),
+              ),
+          ],
         ),
       ),
     );

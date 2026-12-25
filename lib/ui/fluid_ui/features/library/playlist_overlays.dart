@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 import 'dart:ui';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -18,17 +19,25 @@ import 'package:windchime/ui/fluid_ui/widgets/tactile_glass_button.dart';
 import 'package:windchime/ui/fluid_ui/widgets/windchime_icons.dart';
 
 /// Card-scoped Liquid Glass overlay for creating a new internal playlist or
-/// importing an `.m3u` / `.m3u8` file as an independent internal playlist (W34 #7).
+/// importing an `.m3u` / `.m3u8` file as an independent internal playlist (W34 #7 / W42):
+///
+/// - Smoothly morphs straight out of the floating `+ 创建播放列表` pill (`originRect`)
+///   into the centered form panel with progressive `0 ↔ 10px` card blur, and cushions
+///   softly back down into the floating pill on dismiss!
 class WindChimeCreatePlaylistOverlay extends ConsumerStatefulWidget {
   const WindChimeCreatePlaylistOverlay({
     super.key,
     required this.visible,
     required this.onClose,
+    this.originRect,
+    this.onRenderedChanged,
     this.onCreatedOrImported,
   });
 
   final bool visible;
   final VoidCallback onClose;
+  final Rect? originRect;
+  final ValueChanged<bool>? onRenderedChanged;
   final VoidCallback? onCreatedOrImported;
 
   @override
@@ -37,9 +46,36 @@ class WindChimeCreatePlaylistOverlay extends ConsumerStatefulWidget {
 }
 
 class _WindChimeCreatePlaylistOverlayState
-    extends ConsumerState<WindChimeCreatePlaylistOverlay> {
+    extends ConsumerState<WindChimeCreatePlaylistOverlay>
+    with SingleTickerProviderStateMixin {
   final TextEditingController _nameCtrl = TextEditingController();
+  late final AnimationController _animCtrl;
+  bool _mountedLayer = false;
+  Rect? _cachedOriginRect;
   bool _busy = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _animCtrl = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 380),
+      reverseDuration: const Duration(milliseconds: 320),
+    )..addStatusListener(_handleAnimStatus);
+
+    if (widget.visible) {
+      _mountedLayer = true;
+      _cachedOriginRect = widget.originRect;
+      _animCtrl.value = 1.0;
+    }
+  }
+
+  void _handleAnimStatus(AnimationStatus status) {
+    if (status == AnimationStatus.dismissed && !widget.visible && mounted) {
+      setState(() => _mountedLayer = false);
+      widget.onRenderedChanged?.call(false);
+    }
+  }
 
   @override
   void didUpdateWidget(covariant WindChimeCreatePlaylistOverlay oldWidget) {
@@ -47,11 +83,20 @@ class _WindChimeCreatePlaylistOverlayState
     if (widget.visible && !oldWidget.visible) {
       _nameCtrl.clear();
       _busy = false;
+      _cachedOriginRect = widget.originRect;
+      if (!_mountedLayer) {
+        setState(() => _mountedLayer = true);
+      }
+      widget.onRenderedChanged?.call(true);
+      _animCtrl.forward();
+    } else if (!widget.visible && oldWidget.visible && _mountedLayer) {
+      _animCtrl.reverse();
     }
   }
 
   @override
   void dispose() {
+    _animCtrl.dispose();
     _nameCtrl.dispose();
     super.dispose();
   }
@@ -68,7 +113,9 @@ class _WindChimeCreatePlaylistOverlayState
     try {
       final created = await rust_lib.createPlaylist(name: name);
       if (!mounted) return;
-      ref.read(toastProvider.notifier).show(l10n.playlistCreatedToast(created.name));
+      ref
+          .read(toastProvider.notifier)
+          .show(l10n.playlistCreatedToast(created.name));
       widget.onCreatedOrImported?.call();
       widget.onClose();
     } catch (e) {
@@ -108,151 +155,388 @@ class _WindChimeCreatePlaylistOverlayState
     }
   }
 
-  @override
-  Widget build(BuildContext context) {
-    if (!widget.visible) return const SizedBox.shrink();
-    final glass = WindChimeGlassTheme.of(context);
-    final l10n = ref.watch(windChimeL10nProvider);
-
-    return Positioned.fill(
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTap: widget.onClose,
-        child: ClipRRect(
-          borderRadius: BorderRadius.circular(25),
-          child: BackdropFilter(
-            filter: ImageFilter.blur(sigmaX: 10, sigmaY: 10),
-            child: Container(
-              color: Colors.black.withValues(alpha: 0.04),
-              alignment: Alignment.center,
-              padding: const EdgeInsets.symmetric(horizontal: 18),
-              child: GestureDetector(
-                onTap: () {},
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 290, minWidth: 248),
-                  child: WindChimeGlassContainer(
-                    borderRadius: BorderRadius.circular(20),
-                    padding: const EdgeInsets.fromLTRB(18, 20, 18, 18),
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        Text(
-                          l10n.createPlaylistTitle,
-                          textAlign: TextAlign.center,
-                          style: TextStyle(
-                            fontSize: 15.5,
-                            fontWeight: FontWeight.w700,
-                            color: glass.foregroundStrongColor,
-                          ),
-                        ),
-                        const SizedBox(height: 14),
-                        Container(
-                          height: 40,
-                          padding: const EdgeInsets.symmetric(horizontal: 14),
-                          decoration: BoxDecoration(
-                            borderRadius: BorderRadius.circular(20),
-                            color: glass.activeChipSurfaceColor,
-                          ),
-                          alignment: Alignment.center,
-                          child: TextField(
-                            key: const ValueKey<String>('create_playlist_input'),
-                            controller: _nameCtrl,
-                            style: TextStyle(
-                              fontSize: 13.5,
-                              color: glass.foregroundStrongColor,
-                            ),
-                            decoration: InputDecoration(
-                              isDense: true,
-                              border: InputBorder.none,
-                              hintText: l10n.playlistNameHint,
-                              hintStyle: TextStyle(
-                                fontSize: 13,
-                                color: glass.foregroundMutedColor,
-                              ),
-                            ),
-                            onSubmitted: (_) => unawaited(_handleCreate(l10n)),
-                          ),
-                        ),
-                        const SizedBox(height: 12),
-                        Row(
-                          children: [
-                            Expanded(
-                              child: WindChimeTactileButton(
-                                useGlassContainer: true,
-                                width: double.infinity,
-                                height: 38,
-                                minTouchSize: 38,
-                                borderRadius: BorderRadius.circular(19),
-                                onTap: widget.onClose,
-                                builder: (_, fg, _) => Text(
-                                  l10n.cancel,
-                                  style: TextStyle(
-                                    fontSize: 13,
-                                    fontWeight: FontWeight.w600,
-                                    color: fg,
-                                  ),
-                                ),
-                              ),
-                            ),
-                            const SizedBox(width: 10),
-                            Expanded(
-                              child: WindChimeTactileButton(
-                                key: const ValueKey<String>(
-                                  'confirm_create_playlist_button',
-                                ),
-                                useGlassContainer: true,
-                                width: double.infinity,
-                                height: 38,
-                                minTouchSize: 38,
-                                isActive: true,
-                                borderRadius: BorderRadius.circular(19),
-                                onTap: () => unawaited(_handleCreate(l10n)),
-                                builder: (_, fg, _) => Text(
-                                  l10n.createBtn,
-                                  style: TextStyle(
-                                    fontSize: 13,
-                                    fontWeight: FontWeight.w700,
-                                    color: fg,
-                                  ),
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
-                        Padding(
-                          padding: const EdgeInsets.symmetric(vertical: 12),
-                          child: Container(height: 1, color: glass.dividerColor),
-                        ),
-                        WindChimeTactileButton(
-                          key: const ValueKey<String>('import_playlist_button'),
-                          useGlassContainer: true,
-                          width: double.infinity,
-                          height: 40,
-                          minTouchSize: 40,
-                          borderRadius: BorderRadius.circular(20),
-                          onTap: () => unawaited(_handleImport(l10n)),
-                          builder: (_, fg, _) => Row(
-                            mainAxisAlignment: MainAxisAlignment.center,
-                            children: [
-                              Icon(Icons.file_open_rounded, size: 16, color: fg),
-                              const SizedBox(width: 6),
-                              Text(
-                                l10n.importPlaylistBtn,
-                                style: TextStyle(
-                                  fontSize: 13,
-                                  fontWeight: FontWeight.w600,
-                                  color: fg,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ],
-                    ),
+  Widget _buildFormContent(WindChimeGlassTheme glass, WindChimeL10n l10n) {
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text(
+          l10n.createPlaylistTitle,
+          textAlign: TextAlign.center,
+          style: TextStyle(
+            fontSize: 15.5,
+            fontWeight: FontWeight.w700,
+            color: glass.foregroundStrongColor,
+          ),
+        ),
+        const SizedBox(height: 14),
+        Container(
+          height: 40,
+          padding: const EdgeInsets.symmetric(horizontal: 14),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(20),
+            color: glass.activeChipSurfaceColor,
+          ),
+          alignment: Alignment.center,
+          child: TextField(
+            key: const ValueKey<String>('create_playlist_input'),
+            controller: _nameCtrl,
+            style: TextStyle(
+              fontSize: 13.5,
+              color: glass.foregroundStrongColor,
+            ),
+            decoration: InputDecoration(
+              isDense: true,
+              border: InputBorder.none,
+              hintText: l10n.playlistNameHint,
+              hintStyle: TextStyle(
+                fontSize: 13,
+                color: glass.foregroundMutedColor,
+              ),
+            ),
+            onSubmitted: (_) => unawaited(_handleCreate(l10n)),
+          ),
+        ),
+        const SizedBox(height: 12),
+        Row(
+          children: [
+            Expanded(
+              child: WindChimeTactileButton(
+                useGlassContainer: true,
+                width: double.infinity,
+                height: 38,
+                minTouchSize: 38,
+                borderRadius: BorderRadius.circular(19),
+                onTap: widget.onClose,
+                builder: (_, fg, _) => Text(
+                  l10n.cancel,
+                  style: TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
+                    color: fg,
                   ),
                 ),
               ),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: WindChimeTactileButton(
+                key: const ValueKey<String>('confirm_create_playlist_button'),
+                useGlassContainer: true,
+                width: double.infinity,
+                height: 38,
+                minTouchSize: 38,
+                isActive: true,
+                borderRadius: BorderRadius.circular(19),
+                onTap: () => unawaited(_handleCreate(l10n)),
+                builder: (_, fg, _) => Text(
+                  l10n.createBtn,
+                  style: TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w700,
+                    color: fg,
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+        Padding(
+          padding: const EdgeInsets.symmetric(vertical: 12),
+          child: Container(height: 1, color: glass.dividerColor),
+        ),
+        WindChimeTactileButton(
+          key: const ValueKey<String>('import_playlist_button'),
+          useGlassContainer: true,
+          width: double.infinity,
+          height: 40,
+          minTouchSize: 40,
+          borderRadius: BorderRadius.circular(20),
+          onTap: () => unawaited(_handleImport(l10n)),
+          builder: (_, fg, _) => Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Icon(Icons.file_open_rounded, size: 16, color: fg),
+              const SizedBox(width: 6),
+              Text(
+                l10n.importPlaylistBtn,
+                style: TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w600,
+                  color: fg,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (!_mountedLayer) return const SizedBox.shrink();
+    final glass = WindChimeGlassTheme.of(context);
+    final l10n = ref.watch(windChimeL10nProvider);
+    final origin = _cachedOriginRect;
+    final formBody = _buildFormContent(glass, l10n);
+
+    return Positioned.fill(
+      child: IgnorePointer(
+        ignoring: !widget.visible,
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: widget.onClose,
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(25),
+            child: LayoutBuilder(
+              builder: (context, constraints) {
+                final cardW = constraints.maxWidth;
+                final cardH = constraints.maxHeight;
+                final targetW = math.min(286.0, cardW - 32.0);
+                final targetH = math.min(254.0, cardH - 36.0);
+                final targetRect = Rect.fromCenter(
+                  center: Offset(cardW * 0.5, cardH * 0.5),
+                  width: targetW,
+                  height: targetH,
+                );
+
+                return AnimatedBuilder(
+                  animation: _animCtrl,
+                  builder: (context, _) {
+                    final rawT = _animCtrl.value.clamp(0.0, 1.0);
+                    final isReversing =
+                        _animCtrl.status == AnimationStatus.reverse;
+
+                    final double posT;
+                    final double sigma;
+                    final double pillAlpha;
+                    final double bodyAlpha;
+
+                    if (isReversing) {
+                      final rev = 1.0 - rawT;
+                      posT =
+                          1.0 -
+                          const Cubic(0.28, 0.05, 0.16, 1.0).transform(rev);
+                      sigma = 10.0 * (1.0 - Curves.easeOutCubic.transform(rev));
+                      bodyAlpha = (1.0 -
+                              Curves.easeOut.transform(
+                                (rev / 0.40).clamp(0.0, 1.0),
+                              ))
+                          .clamp(0.0, 1.0);
+                      pillAlpha = Curves.easeOutCubic.transform(
+                        ((rev - 0.52) / 0.42).clamp(0.0, 1.0),
+                      );
+                    } else {
+                      posT =
+                          const Cubic(0.20, 0.96, 0.28, 1.03).transform(rawT);
+                      sigma = 10.0 * Curves.easeOutCubic.transform(rawT);
+                      pillAlpha = (1.0 -
+                              Curves.easeIn.transform(
+                                (rawT / 0.24).clamp(0.0, 1.0),
+                              ))
+                          .clamp(0.0, 1.0);
+                      bodyAlpha = Curves.easeOut.transform(
+                        ((rawT - 0.22) / 0.48).clamp(0.0, 1.0),
+                      );
+                    }
+
+                    // Standalone fallback (when no originRect measured, e.g. isolated widget test)
+                    if (origin == null || origin.isEmpty) {
+                      final scale =
+                          lerpDouble(0.88, 1.0, posT.clamp(0.0, 1.05)) ?? 1.0;
+                      return Stack(
+                        fit: StackFit.expand,
+                        children: [
+                          if (sigma > 0.05)
+                            Positioned.fill(
+                              child: BackdropFilter(
+                                filter: ImageFilter.blur(
+                                  sigmaX: sigma,
+                                  sigmaY: sigma,
+                                ),
+                                child: const ColoredBox(
+                                  color: Colors.transparent,
+                                ),
+                              ),
+                            ),
+                          Center(
+                            child: Opacity(
+                              opacity: rawT,
+                              child: Transform.scale(
+                                scale: scale,
+                                child: GestureDetector(
+                                  onTap: () {},
+                                  child: ConstrainedBox(
+                                    constraints: const BoxConstraints(
+                                      maxWidth: 290,
+                                      minWidth: 248,
+                                    ),
+                                    child: WindChimeGlassContainer(
+                                      borderRadius: BorderRadius.circular(20),
+                                      padding: const EdgeInsets.fromLTRB(
+                                        18,
+                                        20,
+                                        18,
+                                        18,
+                                      ),
+                                      child: formBody,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                        ],
+                      );
+                    }
+
+                    final curCenter =
+                        Offset.lerp(origin.center, targetRect.center, posT) ??
+                        targetRect.center;
+                    final curW =
+                        (lerpDouble(origin.width, targetRect.width, posT) ??
+                                targetRect.width)
+                            .clamp(origin.width, cardW);
+                    final curH =
+                        (lerpDouble(origin.height, targetRect.height, posT) ??
+                                targetRect.height)
+                            .clamp(origin.height, cardH);
+                    final curRect = Rect.fromCenter(
+                      center: curCenter,
+                      width: curW,
+                      height: curH,
+                    );
+                    final curRadius =
+                        (lerpDouble(
+                                  origin.height * 0.5,
+                                  20.0,
+                                  posT.clamp(0.0, 1.0),
+                                ) ??
+                                20.0)
+                            .clamp(16.0, curH * 0.5);
+
+                    return Stack(
+                      fit: StackFit.expand,
+                      children: [
+                        // Layer 1: Progressive card-scoped transparent Gaussian blur strictly behind morph
+                        if (sigma > 0.05)
+                          Positioned.fill(
+                            child: BackdropFilter(
+                              filter: ImageFilter.blur(
+                                sigmaX: sigma,
+                                sigmaY: sigma,
+                              ),
+                              child: const ColoredBox(
+                                color: Colors.transparent,
+                              ),
+                            ),
+                          ),
+
+                        // Layer 2: Floating `+ 创建播放列表` pill itself morphing smoothly into form card
+                        Positioned.fromRect(
+                          rect: curRect,
+                          child: GestureDetector(
+                            onTap: () {},
+                            child: WindChimeGlassContainer(
+                              borderRadius: BorderRadius.circular(curRadius),
+                              child: ClipRRect(
+                                borderRadius: BorderRadius.circular(curRadius),
+                                child: Stack(
+                                  fit: StackFit.expand,
+                                  children: [
+                                    if (pillAlpha > 0.01)
+                                      Opacity(
+                                        opacity: pillAlpha,
+                                        child: Center(
+                                          child: OverflowBox(
+                                            minWidth: origin.width,
+                                            maxWidth: origin.width,
+                                            minHeight: origin.height,
+                                            maxHeight: origin.height,
+                                            child: Padding(
+                                              padding:
+                                                  const EdgeInsets.fromLTRB(
+                                                    7,
+                                                    0,
+                                                    20,
+                                                    0,
+                                                  ),
+                                              child: Row(
+                                                mainAxisSize: MainAxisSize.min,
+                                                children: [
+                                                  WindChimeGlassContainer(
+                                                    width: 34,
+                                                    height: 34,
+                                                    borderRadius:
+                                                        BorderRadius.circular(
+                                                          17,
+                                                        ),
+                                                    alignment: Alignment.center,
+                                                    child: WindChimeIcon(
+                                                      WindChimeIconData.plus,
+                                                      size: 15,
+                                                      color: glass
+                                                          .foregroundStrongColor,
+                                                    ),
+                                                  ),
+                                                  const SizedBox(width: 12),
+                                                  Text(
+                                                    l10n.createPlaylistBtn,
+                                                    style: TextStyle(
+                                                      fontSize: 14,
+                                                      fontWeight:
+                                                          FontWeight.w700,
+                                                      color: glass
+                                                          .foregroundStrongColor,
+                                                    ),
+                                                  ),
+                                                ],
+                                              ),
+                                            ),
+                                          ),
+                                        ),
+                                      ),
+                                    if (bodyAlpha > 0.01)
+                                      Opacity(
+                                        opacity: bodyAlpha,
+                                        child: OverflowBox(
+                                          alignment: Alignment.center,
+                                          minWidth: targetW,
+                                          maxWidth: targetW,
+                                          minHeight: targetH,
+                                          maxHeight: targetH,
+                                          child: SizedBox(
+                                            width: targetW,
+                                            height: targetH,
+                                            child: Center(
+                                              child: SingleChildScrollView(
+                                                physics:
+                                                    const NeverScrollableScrollPhysics(),
+                                                padding:
+                                                    const EdgeInsets.fromLTRB(
+                                                      18,
+                                                      18,
+                                                      18,
+                                                      16,
+                                                    ),
+                                                child: formBody,
+                                              ),
+                                            ),
+                                          ),
+                                        ),
+                                      ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
+                    );
+                  },
+                );
+              },
             ),
           ),
         ),
@@ -261,8 +545,9 @@ class _WindChimeCreatePlaylistOverlayState
   }
 }
 
-/// Card-scoped Liquid Glass options overlay for an **internal** playlist (W34 #7):
-/// Export (`.m3u8` via SAF), Rename (inline), and Delete (with confirmation).
+/// Card-scoped Liquid Glass options overlay for an **internal** playlist (W34 #7 / W42):
+/// Export (`.m3u8` via SAF), Rename (inline), and Delete (with confirmation),
+/// wrapped in progressive `0 ↔ 10px` Gaussian blur and smooth liquid enter/exit motion.
 class WindChimePlaylistDetailOverlay extends ConsumerStatefulWidget {
   const WindChimePlaylistDetailOverlay({
     super.key,
@@ -281,21 +566,58 @@ class WindChimePlaylistDetailOverlay extends ConsumerStatefulWidget {
 }
 
 class _WindChimePlaylistDetailOverlayState
-    extends ConsumerState<WindChimePlaylistDetailOverlay> {
+    extends ConsumerState<WindChimePlaylistDetailOverlay>
+    with SingleTickerProviderStateMixin {
   final TextEditingController _renameCtrl = TextEditingController();
+  late final AnimationController _animCtrl;
+  PlaylistSummaryDto? _cachedPlaylist;
   bool _renaming = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _animCtrl = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 320),
+      reverseDuration: const Duration(milliseconds: 260),
+    )..addStatusListener((status) {
+        if (status == AnimationStatus.dismissed &&
+            widget.playlist == null &&
+            mounted) {
+          setState(() {
+            _cachedPlaylist = null;
+            _renaming = false;
+          });
+        }
+      });
+
+    if (widget.playlist != null) {
+      _cachedPlaylist = widget.playlist;
+      _renameCtrl.text = widget.playlist!.name;
+      _animCtrl.value = 1.0;
+    }
+  }
 
   @override
   void didUpdateWidget(covariant WindChimePlaylistDetailOverlay oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (widget.playlist?.id != oldWidget.playlist?.id) {
-      _renaming = false;
-      _renameCtrl.text = widget.playlist?.name ?? '';
+    if (widget.playlist != null) {
+      if (widget.playlist!.id != oldWidget.playlist?.id) {
+        _renaming = false;
+        _renameCtrl.text = widget.playlist!.name;
+      }
+      _cachedPlaylist = widget.playlist;
+      if (oldWidget.playlist == null) {
+        _animCtrl.forward();
+      }
+    } else if (oldWidget.playlist != null && _cachedPlaylist != null) {
+      _animCtrl.reverse();
     }
   }
 
   @override
   void dispose() {
+    _animCtrl.dispose();
     _renameCtrl.dispose();
     super.dispose();
   }
@@ -387,27 +709,70 @@ class _WindChimePlaylistDetailOverlayState
 
   @override
   Widget build(BuildContext context) {
-    final pl = widget.playlist;
+    final pl = _cachedPlaylist;
     if (pl == null) return const SizedBox.shrink();
     final glass = WindChimeGlassTheme.of(context);
     final l10n = ref.watch(windChimeL10nProvider);
 
     return Positioned.fill(
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTap: widget.onClose,
-        child: ClipRRect(
-          borderRadius: BorderRadius.circular(25),
-          child: BackdropFilter(
-            filter: ImageFilter.blur(sigmaX: 10, sigmaY: 10),
-            child: Container(
-              color: Colors.black.withValues(alpha: 0.04),
-              alignment: Alignment.center,
-              padding: const EdgeInsets.symmetric(horizontal: 18),
+      child: IgnorePointer(
+        ignoring: widget.playlist == null,
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: widget.onClose,
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(25),
+            child: AnimatedBuilder(
+              animation: _animCtrl,
+              builder: (context, child) {
+                final rawT = _animCtrl.value.clamp(0.0, 1.0);
+                final isReversing =
+                    _animCtrl.status == AnimationStatus.reverse;
+                final double eased;
+                final double sigma;
+                if (isReversing) {
+                  final rev = 1.0 - rawT;
+                  eased =
+                      1.0 - const Cubic(0.28, 0.05, 0.16, 1.0).transform(rev);
+                  sigma = 10.0 * (1.0 - Curves.easeOutCubic.transform(rev));
+                } else {
+                  eased = const Cubic(0.20, 0.96, 0.28, 1.03).transform(rawT);
+                  sigma = 10.0 * Curves.easeOutCubic.transform(rawT);
+                }
+                final scale = lerpDouble(0.88, 1.0, eased) ?? 1.0;
+
+                return Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    if (sigma > 0.05)
+                      Positioned.fill(
+                        child: BackdropFilter(
+                          filter: ImageFilter.blur(
+                            sigmaX: sigma,
+                            sigmaY: sigma,
+                          ),
+                          child: const ColoredBox(color: Colors.transparent),
+                        ),
+                      ),
+                    Center(
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 18),
+                        child: Opacity(
+                          opacity: rawT,
+                          child: Transform.scale(scale: scale, child: child),
+                        ),
+                      ),
+                    ),
+                  ],
+                );
+              },
               child: GestureDetector(
                 onTap: () {},
                 child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 286, minWidth: 244),
+                  constraints: const BoxConstraints(
+                    maxWidth: 286,
+                    minWidth: 244,
+                  ),
                   child: WindChimeGlassContainer(
                     borderRadius: BorderRadius.circular(20),
                     padding: const EdgeInsets.fromLTRB(18, 20, 18, 18),

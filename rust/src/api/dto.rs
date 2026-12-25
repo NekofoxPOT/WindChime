@@ -354,6 +354,7 @@ pub struct SearchGroupMatchDto {
     pub track_count: u32,
     pub thumb_cover_path: Option<String>,
     pub first_track_id: Option<i64>,
+    pub matched_tracks: Vec<TrackSummaryDto>,
 }
 
 /// Categorized live search result powering Library Page-0 ("负一屏") (W35 #5).

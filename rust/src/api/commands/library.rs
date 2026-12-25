@@ -250,6 +250,11 @@ fn map_search_group_match(row: SearchGroupMatchRow) -> SearchGroupMatchDto {
         track_count: row.track_count,
         thumb_cover_path: row.thumb_cover_path,
         first_track_id: row.first_track_id,
+        matched_tracks: row
+            .matched_tracks
+            .into_iter()
+            .map(map_track_summary)
+            .collect(),
     }
 }
 

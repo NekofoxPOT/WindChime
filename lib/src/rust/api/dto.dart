@@ -1067,6 +1067,7 @@ class SearchGroupMatchDto {
   final int trackCount;
   final String? thumbCoverPath;
   final PlatformInt64? firstTrackId;
+  final List<TrackSummaryDto> matchedTracks;
 
   const SearchGroupMatchDto({
     required this.id,
@@ -1075,6 +1076,7 @@ class SearchGroupMatchDto {
     required this.trackCount,
     this.thumbCoverPath,
     this.firstTrackId,
+    required this.matchedTracks,
   });
 
   @override
@@ -1084,7 +1086,8 @@ class SearchGroupMatchDto {
       subtitle.hashCode ^
       trackCount.hashCode ^
       thumbCoverPath.hashCode ^
-      firstTrackId.hashCode;
+      firstTrackId.hashCode ^
+      matchedTracks.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -1096,7 +1099,8 @@ class SearchGroupMatchDto {
           subtitle == other.subtitle &&
           trackCount == other.trackCount &&
           thumbCoverPath == other.thumbCoverPath &&
-          firstTrackId == other.firstTrackId;
+          firstTrackId == other.firstTrackId &&
+          matchedTracks == other.matchedTracks;
 }
 
 /// Key-value setting entry stored in SQLite `app_kv`.

@@ -3367,8 +3367,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   SearchGroupMatchDto dco_decode_search_group_match_dto(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 6)
-      throw Exception('unexpected arr length: expect 6 but see ${arr.length}');
+    if (arr.length != 7)
+      throw Exception('unexpected arr length: expect 7 but see ${arr.length}');
     return SearchGroupMatchDto(
       id: dco_decode_String(arr[0]),
       title: dco_decode_String(arr[1]),
@@ -3376,6 +3376,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       trackCount: dco_decode_u_32(arr[3]),
       thumbCoverPath: dco_decode_opt_String(arr[4]),
       firstTrackId: dco_decode_opt_box_autoadd_i_64(arr[5]),
+      matchedTracks: dco_decode_list_track_summary_dto(arr[6]),
     );
   }
 
@@ -4753,6 +4754,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_trackCount = sse_decode_u_32(deserializer);
     var var_thumbCoverPath = sse_decode_opt_String(deserializer);
     var var_firstTrackId = sse_decode_opt_box_autoadd_i_64(deserializer);
+    var var_matchedTracks = sse_decode_list_track_summary_dto(deserializer);
     return SearchGroupMatchDto(
       id: var_id,
       title: var_title,
@@ -4760,6 +4762,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       trackCount: var_trackCount,
       thumbCoverPath: var_thumbCoverPath,
       firstTrackId: var_firstTrackId,
+      matchedTracks: var_matchedTracks,
     );
   }
 
@@ -6082,6 +6085,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_u_32(self.trackCount, serializer);
     sse_encode_opt_String(self.thumbCoverPath, serializer);
     sse_encode_opt_box_autoadd_i_64(self.firstTrackId, serializer);
+    sse_encode_list_track_summary_dto(self.matchedTracks, serializer);
   }
 
   @protected

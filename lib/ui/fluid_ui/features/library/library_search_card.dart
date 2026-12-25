@@ -19,18 +19,24 @@ import 'package:windchime/ui/fluid_ui/widgets/glass_scrollbar.dart';
 import 'package:windchime/ui/fluid_ui/widgets/tactile_glass_button.dart';
 import 'package:windchime/ui/fluid_ui/widgets/windchime_icons.dart';
 
-/// Dedicated Page-0 ("负一屏") Live Categorized Search Card (W35 #5).
+/// Dedicated Page-0 ("负一屏") Live Categorized Search Card (W35 #5 / W40 #8 / W42):
 ///
-/// Strictly independent of user category tab ordering (`visibleTabs`). Displays grouped
-/// matches with top-right source classification badges (`来自 所有歌曲`, `来自 播放列表`,
-/// `来自 专辑`, etc.) so playing from any match defines an accurate queue boundary.
+/// Orders matched scopes strictly by the user's `列表选项` (`uiPrefsProvider.tabs`).
+/// Each matched scope displays:
+/// - Top-left: category mode name (e.g. `所有歌曲`, `播放列表`, `专辑`, `歌手`, `文件夹`)
+/// - Top-right: exact source badge (`来自 所有歌曲`, `来自 0.总歌单`, `来自 十一月的萧邦`, etc.)
+/// - Rows below: the actual matching songs (tapping plays with that scope's queue boundary;
+///   tapping the isolated `30×30` 3-dot button ONLY opens Track Detail and NEVER triggers play!).
 class WindChimeLibrarySearchCard extends ConsumerStatefulWidget {
   const WindChimeLibrarySearchCard({
     super.key,
     @visibleForTesting this.initialResultForTest,
+    @visibleForTesting this.onPlayTrackForTest,
   });
 
   final GroupedSearchResultDto? initialResultForTest;
+  final void Function(TrackSummaryDto track, TrackFilterDto filter)?
+      onPlayTrackForTest;
 
   @override
   ConsumerState<WindChimeLibrarySearchCard> createState() =>
@@ -116,11 +122,16 @@ class _WindChimeLibrarySearchCardState
     }
   }
 
-  Future<void> _playFromAllSongs(
+  Future<void> _playFromScope(
     TrackSummaryDto track, {
-    TrackFilterDto filter = const TrackFilterDto.all(),
+    required TrackFilterDto filter,
   }) async {
     WindChimeHaptics.tap();
+    final testHook = widget.onPlayTrackForTest;
+    if (testHook != null) {
+      testHook(track, filter);
+      return;
+    }
     try {
       await rust_pb.setQueueFromFilter(
         filter: filter,
@@ -131,24 +142,11 @@ class _WindChimeLibrarySearchCardState
     }
   }
 
-  Future<void> _openOrPlayGroup({
+  void _openEmptyGroup({
     required LibraryTabId tab,
     required SearchGroupMatchDto match,
-    required TrackFilterDto filter,
-  }) async {
+  }) {
     WindChimeHaptics.tap();
-    final firstId = match.firstTrackId;
-    if (firstId != null) {
-      try {
-        await rust_pb.setQueueFromFilter(
-          filter: filter,
-          startTrackId: firstId,
-        );
-        return;
-      } catch (_) {
-        // Fallback to drilling in when live runtime is unavailable
-      }
-    }
     final nav = ref.read(shellNavigationProvider.notifier);
     nav.selectLibraryTab(tab);
     if (tab == LibraryTabId.folders) {
@@ -256,6 +254,7 @@ class _WindChimeLibrarySearchCardState
             res.playlists.isNotEmpty ||
             res.albums.isNotEmpty ||
             res.artists.isNotEmpty ||
+            res.albumArtists.isNotEmpty ||
             res.genres.isNotEmpty ||
             res.folders.isNotEmpty);
 
@@ -268,55 +267,12 @@ class _WindChimeLibrarySearchCardState
       );
     }
 
-    final slivers = <Widget>[const SliverToBoxAdapter(child: SizedBox(height: 12))];
+    final slivers = <Widget>[const SliverToBoxAdapter(child: SizedBox(height: 10))];
     final configuredTabs = ref.watch(uiPrefsProvider.select((s) => s.tabs));
-
-    void addGroupSection({
-      required List<SearchGroupMatchDto> items,
-      required String title,
-      required String sectionSource,
-      required String scopeWord,
-      required LibraryTabId tab,
-      required IconData icon,
-      required TrackFilterDto Function(SearchGroupMatchDto) filterBuilder,
-    }) {
-      if (items.isEmpty) return;
-      slivers.add(
-        SliverToBoxAdapter(
-          child: _sectionHeader(
-            title: title,
-            sourceBadge: sectionSource,
-            glass: glass,
-          ),
-        ),
-      );
-      slivers.add(
-        SliverList.builder(
-          itemCount: items.length,
-          itemBuilder: (context, index) {
-            final item = items[index];
-            return _buildGroupRow(
-              item: item,
-              scopeBadge: l10n.searchFromNamedScope(scopeWord, item.title),
-              icon: icon,
-              glass: glass,
-              l10n: l10n,
-              onTap: () => unawaited(
-                _openOrPlayGroup(
-                  tab: tab,
-                  match: item,
-                  filter: filterBuilder(item),
-                ),
-              ),
-            );
-          },
-        ),
-      );
-    }
 
     void addTrackSliceSection({
       required List<TrackSummaryDto> items,
-      required String title,
+      required String modeTitle,
       required String sourceBadge,
       required TrackFilterDto filter,
     }) {
@@ -324,7 +280,7 @@ class _WindChimeLibrarySearchCardState
       slivers.add(
         SliverToBoxAdapter(
           child: _sectionHeader(
-            title: title,
+            modeTitle: modeTitle,
             sourceBadge: sourceBadge,
             glass: glass,
           ),
@@ -333,17 +289,90 @@ class _WindChimeLibrarySearchCardState
       slivers.add(
         SliverList.builder(
           itemCount: items.length,
-          itemBuilder: (context, index) => _buildTrackRow(
-            items[index],
-            glass,
-            l10n,
-            filter: filter,
+          itemBuilder: (context, index) => _SearchTrackRow(
+            track: items[index],
+            artistLabel: l10n.localizeArtist(items[index].artistDisplay),
+            detailSemanticLabel: l10n.trackDetailsLabel,
+            onTapPlay: () => unawaited(
+              _playFromScope(items[index], filter: filter),
+            ),
+            onTapDetail: () {
+              WindChimeHaptics.tap();
+              ref
+                  .read(shellNavigationProvider.notifier)
+                  .openTrackDetail(items[index].id);
+            },
           ),
         ),
       );
     }
 
-    // W40 #8: Order search sections strictly by the user's `列表选项` tab order!
+    /// W42: For each matched playlist / album / artist / albumArtist / genre / folder,
+    /// emit a dedicated scope header (Top-left: category mode, Top-right: `来自 <name>`)
+    /// followed directly by the actual matching **song rows** inside that scope!
+    void addScopedGroupSections({
+      required List<SearchGroupMatchDto> groups,
+      required LibraryTabId tab,
+      required IconData emptyIcon,
+      required TrackFilterDto Function(SearchGroupMatchDto) filterBuilder,
+    }) {
+      if (groups.isEmpty) return;
+      final modeLabel = l10n.libraryTabLabel(tab);
+      for (final group in groups) {
+        final displayName = l10n.localizeGroupTitle(tab, group.title);
+        final sourceBadge = l10n.searchFromLabel(displayName);
+        final filter = filterBuilder(group);
+
+        slivers.add(
+          SliverToBoxAdapter(
+            child: _sectionHeader(
+              modeTitle: modeLabel,
+              sourceBadge: sourceBadge,
+              glass: glass,
+            ),
+          ),
+        );
+
+        if (group.matchedTracks.isNotEmpty) {
+          final matched = group.matchedTracks;
+          slivers.add(
+            SliverList.builder(
+              itemCount: matched.length,
+              itemBuilder: (context, index) => _SearchTrackRow(
+                track: matched[index],
+                artistLabel: l10n.localizeArtist(matched[index].artistDisplay),
+                detailSemanticLabel: l10n.trackDetailsLabel,
+                onTapPlay: () => unawaited(
+                  _playFromScope(matched[index], filter: filter),
+                ),
+                onTapDetail: () {
+                  WindChimeHaptics.tap();
+                  ref
+                      .read(shellNavigationProvider.notifier)
+                      .openTrackDetail(matched[index].id);
+                },
+              ),
+            ),
+          );
+        } else {
+          // Graceful fallback only for empty playlists matched strictly by name
+          slivers.add(
+            SliverToBoxAdapter(
+              child: _buildEmptyGroupRow(
+                item: group,
+                displayName: displayName,
+                icon: emptyIcon,
+                glass: glass,
+                l10n: l10n,
+                onTap: () => _openEmptyGroup(tab: tab, match: group),
+              ),
+            ),
+          );
+        }
+      }
+    }
+
+    // Order search sections strictly by the user's `列表选项` tab order!
     final emitted = <LibraryTabId>{};
     final orderedTabs = <LibraryTabId>[
       for (final entry in configuredTabs)
@@ -357,7 +386,7 @@ class _WindChimeLibrarySearchCardState
         case LibraryTabId.all:
           addTrackSliceSection(
             items: res.tracks,
-            title: l10n.searchSectionTracks,
+            modeTitle: l10n.libraryTabLabel(LibraryTabId.all),
             sourceBadge: l10n.searchFromAllSongs,
             filter: const TrackFilterDto.all(),
           );
@@ -365,10 +394,9 @@ class _WindChimeLibrarySearchCardState
         case LibraryTabId.favorites:
           addTrackSliceSection(
             items: res.tracks.where((t) => t.isFavorite).toList(growable: false),
-            title: l10n.libraryTabLabel(LibraryTabId.favorites),
-            sourceBadge: l10n.searchFromNamedScope(
+            modeTitle: l10n.libraryTabLabel(LibraryTabId.favorites),
+            sourceBadge: l10n.searchFromLabel(
               l10n.libraryTabLabel(LibraryTabId.favorites),
-              effectiveQuery,
             ),
             filter: const TrackFilterDto.favorites(),
           );
@@ -378,8 +406,8 @@ class _WindChimeLibrarySearchCardState
             items: res.tracks
                 .where((t) => t.qualityBadge == QualityBadgeDto.hiRes)
                 .toList(growable: false),
-            title: l10n.libraryTabLabel(LibraryTabId.hiRes),
-            sourceBadge: l10n.searchFromNamedScope('Hi-Res', effectiveQuery),
+            modeTitle: l10n.libraryTabLabel(LibraryTabId.hiRes),
+            sourceBadge: l10n.searchFromLabel('Hi-Res'),
             filter: const TrackFilterDto.hiRes(),
           );
           break;
@@ -388,82 +416,61 @@ class _WindChimeLibrarySearchCardState
             items: res.tracks
                 .where((t) => t.qualityBadge == QualityBadgeDto.dsd)
                 .toList(growable: false),
-            title: l10n.libraryTabLabel(LibraryTabId.dsd),
-            sourceBadge: l10n.searchFromNamedScope('DSD', effectiveQuery),
+            modeTitle: l10n.libraryTabLabel(LibraryTabId.dsd),
+            sourceBadge: l10n.searchFromLabel('DSD'),
             filter: const TrackFilterDto.dsd(),
           );
           break;
         case LibraryTabId.playlists:
-          addGroupSection(
-            items: res.playlists,
-            title: l10n.libraryTabLabel(LibraryTabId.playlists),
-            sectionSource: l10n.searchFromPlaylist,
-            scopeWord: l10n.libraryTabLabel(LibraryTabId.playlists),
+          addScopedGroupSections(
+            groups: res.playlists,
             tab: LibraryTabId.playlists,
-            icon: Icons.queue_music_rounded,
+            emptyIcon: Icons.queue_music_rounded,
             filterBuilder: (m) => TrackFilterDto.byPlaylist(
               playlistId: int.tryParse(m.id) ?? 0,
             ),
           );
           break;
         case LibraryTabId.albums:
-          addGroupSection(
-            items: res.albums,
-            title: l10n.libraryTabLabel(LibraryTabId.albums),
-            sectionSource: l10n.searchFromAlbum,
-            scopeWord: l10n.libraryTabLabel(LibraryTabId.albums),
+          addScopedGroupSections(
+            groups: res.albums,
             tab: LibraryTabId.albums,
-            icon: Icons.album_rounded,
+            emptyIcon: Icons.album_rounded,
             filterBuilder: (m) => TrackFilterDto.byAlbum(albumName: m.id),
           );
           break;
         case LibraryTabId.artists:
-          addGroupSection(
-            items: res.artists,
-            title: l10n.libraryTabLabel(LibraryTabId.artists),
-            sectionSource: l10n.searchFromArtist,
-            scopeWord: l10n.libraryTabLabel(LibraryTabId.artists),
+          addScopedGroupSections(
+            groups: res.artists,
             tab: LibraryTabId.artists,
-            icon: Icons.person_rounded,
+            emptyIcon: Icons.person_rounded,
             filterBuilder: (m) => TrackFilterDto.byArtist(
               artistId: int.tryParse(m.id) ?? 0,
             ),
           );
           break;
         case LibraryTabId.albumArtists:
-          addGroupSection(
-            items: res.albumArtists,
-            title: l10n.libraryTabLabel(LibraryTabId.albumArtists),
-            sectionSource: l10n.searchFromNamedScope(
-              l10n.libraryTabLabel(LibraryTabId.albumArtists),
-              effectiveQuery,
-            ),
-            scopeWord: l10n.libraryTabLabel(LibraryTabId.albumArtists),
+          addScopedGroupSections(
+            groups: res.albumArtists,
             tab: LibraryTabId.albumArtists,
-            icon: Icons.badge_outlined,
+            emptyIcon: Icons.badge_outlined,
             filterBuilder: (m) =>
                 TrackFilterDto.byAlbumArtist(albumArtist: m.id),
           );
           break;
         case LibraryTabId.genres:
-          addGroupSection(
-            items: res.genres,
-            title: l10n.libraryTabLabel(LibraryTabId.genres),
-            sectionSource: l10n.searchFromGenre,
-            scopeWord: l10n.libraryTabLabel(LibraryTabId.genres),
+          addScopedGroupSections(
+            groups: res.genres,
             tab: LibraryTabId.genres,
-            icon: Icons.music_note_rounded,
+            emptyIcon: Icons.music_note_rounded,
             filterBuilder: (m) => TrackFilterDto.byGenre(genre: m.id),
           );
           break;
         case LibraryTabId.folders:
-          addGroupSection(
-            items: res.folders,
-            title: l10n.libraryTabLabel(LibraryTabId.folders),
-            sectionSource: l10n.searchFromFolder,
-            scopeWord: l10n.libraryTabLabel(LibraryTabId.folders),
+          addScopedGroupSections(
+            groups: res.folders,
             tab: LibraryTabId.folders,
-            icon: Icons.folder_rounded,
+            emptyIcon: Icons.folder_rounded,
             filterBuilder: (m) => TrackFilterDto.byFolder(dirPath: m.id),
           );
           break;
@@ -499,35 +506,42 @@ class _WindChimeLibrarySearchCardState
   }
 
   Widget _sectionHeader({
-    required String title,
+    required String modeTitle,
     required String sourceBadge,
     required WindChimeGlassTheme glass,
   }) {
     return Padding(
-      padding: const EdgeInsets.fromLTRB(6, 10, 6, 6),
+      padding: const EdgeInsets.fromLTRB(6, 12, 6, 5),
       child: Row(
         children: [
           Text(
-            title,
+            modeTitle,
             style: TextStyle(
               fontSize: 12,
               fontWeight: FontWeight.w700,
               color: glass.foregroundStrongColor,
             ),
           ),
-          const Spacer(),
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-            decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(10),
-              color: glass.activeChipSurfaceColor,
-            ),
-            child: Text(
-              sourceBadge,
-              style: TextStyle(
-                fontSize: 10,
-                fontWeight: FontWeight.w600,
-                color: glass.foregroundMutedColor,
+          const SizedBox(width: 10),
+          Expanded(
+            child: Align(
+              alignment: Alignment.centerRight,
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(10),
+                  color: glass.activeChipSurfaceColor,
+                ),
+                child: Text(
+                  sourceBadge,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 10,
+                    fontWeight: FontWeight.w600,
+                    color: glass.foregroundMutedColor,
+                  ),
+                ),
               ),
             ),
           ),
@@ -536,182 +550,217 @@ class _WindChimeLibrarySearchCardState
     );
   }
 
-  Widget _buildTrackRow(
-    TrackSummaryDto track,
-    WindChimeGlassTheme glass,
-    WindChimeL10n l10n, {
-    TrackFilterDto filter = const TrackFilterDto.all(),
-  }) {
-    final specs = formatAudioSpecLines(
-      sampleRateHz: track.sampleRateHz,
-      bitDepth: track.bitDepth,
-      bitrateBps: track.bitrateBps,
-      badge: track.qualityBadge,
-    );
-    return SizedBox(
-      height: 60,
-      child: Material(
-        color: Colors.transparent,
-        child: InkWell(
-          borderRadius: BorderRadius.circular(14),
-          onTap: () => unawaited(_playFromAllSongs(track, filter: filter)),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 6),
-            child: Row(
-              children: [
-                WindChimeCoverImage(
-                  coverPath: track.thumbCoverPath,
-                  size: 36,
-                  borderRadius: BorderRadius.circular(8),
-                  cacheDimension: 96,
-                ),
-                const SizedBox(width: 11),
-                Expanded(
-                  child: Column(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        track.title,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontSize: 13.5,
-                          fontWeight: FontWeight.w700,
-                          color: glass.foregroundStrongColor,
-                        ),
-                      ),
-                      const SizedBox(height: 2),
-                      Text(
-                        '${l10n.localizeArtist(track.artistDisplay)} · ${specs.line1}',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontSize: 11,
-                          color: glass.foregroundMutedColor,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                const SizedBox(width: 6),
-                WindChimeTactileButton(
-                  useGlassContainer: true,
-                  width: 30,
-                  height: 30,
-                  minTouchSize: 34,
-                  circularHitTest: true,
-                  borderRadius: BorderRadius.circular(15),
-                  pressedScale: WindChimeMotion.scaleButtonPress,
-                  semanticLabel: l10n.trackDetailsLabel,
-                  onTap: () {
-                    WindChimeHaptics.tap();
-                    ref
-                        .read(shellNavigationProvider.notifier)
-                        .openTrackDetail(track.id);
-                  },
-                  builder: (_, fg, _) => Icon(
-                    Icons.more_horiz_rounded,
-                    size: 16,
-                    color: fg,
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _buildGroupRow({
+  Widget _buildEmptyGroupRow({
     required SearchGroupMatchDto item,
-    required String scopeBadge,
+    required String displayName,
     required IconData icon,
     required WindChimeGlassTheme glass,
     required WindChimeL10n l10n,
     required VoidCallback onTap,
   }) {
     return SizedBox(
-      height: 54,
-      child: Material(
-        color: Colors.transparent,
-        child: InkWell(
-          borderRadius: BorderRadius.circular(14),
-          onTap: onTap,
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 6),
-            child: Row(
-              children: [
-                if (item.thumbCoverPath != null &&
-                    item.thumbCoverPath!.isNotEmpty)
-                  WindChimeCoverImage(
-                    coverPath: item.thumbCoverPath,
-                    size: 30,
-                    borderRadius: BorderRadius.circular(15),
-                    cacheDimension: 96,
-                  )
-                else
-                  Container(
-                    width: 30,
-                    height: 30,
-                    decoration: BoxDecoration(
-                      color: glass.isLightCover
-                          ? const Color.fromRGBO(115, 115, 120, 0.85)
-                          : const Color.fromRGBO(255, 255, 255, 0.25),
-                      shape: BoxShape.circle,
-                    ),
-                    alignment: Alignment.center,
-                    child: Icon(
-                      icon,
-                      size: 15,
-                      color: Colors.white.withValues(alpha: 0.92),
-                    ),
-                  ),
-                const SizedBox(width: 11),
-                Expanded(
-                  child: Column(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        item.title,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontSize: 13.5,
-                          fontWeight: FontWeight.w700,
-                          color: glass.foregroundStrongColor,
-                        ),
-                      ),
-                      Text(
-                        l10n.trackCountLabel(item.trackCount),
-                        style: TextStyle(
-                          fontSize: 11,
-                          color: glass.foregroundMutedColor,
-                        ),
-                      ),
-                    ],
-                  ),
+      height: 52,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 6),
+          child: Row(
+            children: [
+              Container(
+                width: 30,
+                height: 30,
+                decoration: BoxDecoration(
+                  color: glass.isLightCover
+                      ? const Color.fromRGBO(115, 115, 120, 0.85)
+                      : const Color.fromRGBO(255, 255, 255, 0.25),
+                  shape: BoxShape.circle,
                 ),
-                const SizedBox(width: 6),
-                ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 118),
-                  child: Text(
-                    scopeBadge,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    textAlign: TextAlign.right,
-                    style: TextStyle(
-                      fontSize: 10,
-                      fontWeight: FontWeight.w600,
-                      color: glass.foregroundMutedColor,
-                    ),
-                  ),
+                alignment: Alignment.center,
+                child: Icon(
+                  icon,
+                  size: 15,
+                  color: Colors.white.withValues(alpha: 0.92),
                 ),
-              ],
-            ),
+              ),
+              const SizedBox(width: 11),
+              Expanded(
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      displayName,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 13.5,
+                        fontWeight: FontWeight.w700,
+                        color: glass.foregroundStrongColor,
+                      ),
+                    ),
+                    Text(
+                      l10n.trackCountLabel(item.trackCount),
+                      style: TextStyle(
+                        fontSize: 11,
+                        color: glass.foregroundMutedColor,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
           ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Strictly isolated search track row: left `Expanded` handles tap-to-play while the right
+/// `30×30` circular 3-dot `WindChimeTactileButton` is a sibling outside the play gesture
+/// arena so tapping Details NEVER simultaneously triggers playback!
+class _SearchTrackRow extends StatefulWidget {
+  const _SearchTrackRow({
+    required this.track,
+    required this.artistLabel,
+    required this.detailSemanticLabel,
+    required this.onTapPlay,
+    required this.onTapDetail,
+  });
+
+  final TrackSummaryDto track;
+  final String artistLabel;
+  final String detailSemanticLabel;
+  final VoidCallback onTapPlay;
+  final VoidCallback onTapDetail;
+
+  @override
+  State<_SearchTrackRow> createState() => _SearchTrackRowState();
+}
+
+class _SearchTrackRowState extends State<_SearchTrackRow> {
+  bool _pressed = false;
+  Offset? _downPos;
+
+  void _onDown(PointerDownEvent e) {
+    final scrollPos = Scrollable.maybeOf(context)?.position;
+    if (scrollPos != null && scrollPos.isScrollingNotifier.value) {
+      _downPos = null;
+      return;
+    }
+    _downPos = e.position;
+    if (!_pressed) setState(() => _pressed = true);
+  }
+
+  void _onMove(PointerMoveEvent e) {
+    if (_downPos != null && (e.position - _downPos!).distance > 8.0) {
+      _downPos = null;
+      if (_pressed) setState(() => _pressed = false);
+    }
+  }
+
+  void _clear() {
+    _downPos = null;
+    if (_pressed) setState(() => _pressed = false);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final glass = WindChimeGlassTheme.of(context);
+    final specs = formatAudioSpecLines(
+      sampleRateHz: widget.track.sampleRateHz,
+      bitDepth: widget.track.bitDepth,
+      bitrateBps: widget.track.bitrateBps,
+      badge: widget.track.qualityBadge,
+    );
+
+    return AnimatedScale(
+      scale: _pressed ? WindChimeMotion.scaleContainerPress : 1.0,
+      duration: WindChimeMotion.medium,
+      curve: WindChimeMotion.jelly,
+      child: SizedBox(
+        height: 60,
+        child: Row(
+          children: [
+            // Play tap area strictly isolated from trailing 3-dot detail button!
+            Expanded(
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: widget.onTapPlay,
+                child: Listener(
+                  onPointerDown: _onDown,
+                  onPointerMove: _onMove,
+                  onPointerUp: (_) => _clear(),
+                  onPointerCancel: (_) => _clear(),
+                  child: Padding(
+                    padding: const EdgeInsets.only(left: 6, right: 6),
+                    child: Row(
+                      children: [
+                        WindChimeCoverImage(
+                          coverPath: widget.track.thumbCoverPath,
+                          size: 36,
+                          borderRadius: BorderRadius.circular(8),
+                          cacheDimension: 96,
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Column(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                widget.track.title,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 13.5,
+                                  fontWeight: FontWeight.w700,
+                                  color: glass.foregroundStrongColor,
+                                ),
+                              ),
+                              const SizedBox(height: 2),
+                              Text(
+                                '${widget.artistLabel} · ${specs.line1}',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 11,
+                                  color: glass.foregroundMutedColor,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+
+            // Isolated sibling 30×30 detail button (NEVER bubbles into play!)
+            Padding(
+              padding: const EdgeInsets.only(right: 4),
+              child: WindChimeTactileButton(
+                key: ValueKey<String>('search_track_detail_${widget.track.id}'),
+                useGlassContainer: true,
+                width: 30,
+                height: 30,
+                minTouchSize: 36,
+                circularHitTest: true,
+                borderRadius: BorderRadius.circular(15),
+                pressedScale: WindChimeMotion.scaleIconPress,
+                semanticLabel: widget.detailSemanticLabel,
+                onTap: widget.onTapDetail,
+                builder: (_, fg, _) => Icon(
+                  Icons.more_horiz_rounded,
+                  size: 16,
+                  color: fg,
+                ),
+              ),
+            ),
+          ],
         ),
       ),
     );

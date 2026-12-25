@@ -2,7 +2,7 @@
 //! covers, tracks, multi-value artists, paginated track/group queries, D7 search,
 //! fingerprint-bound favorites, playlists, and pruned folder listings.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use rusqlite::{params, Connection, OptionalExtension};
 use windchime_metadata::{classify_quality, split_artists, AudioFormat, QualityBadge};
@@ -1137,6 +1137,7 @@ pub struct SearchGroupMatchRow {
     pub track_count: u32,
     pub thumb_cover_path: Option<String>,
     pub first_track_id: Option<i64>,
+    pub matched_tracks: Vec<TrackSummaryRow>,
 }
 
 /// Categorized search results returned to Library Page-0 ("负一屏") (W35 #5).
@@ -1184,25 +1185,68 @@ pub fn search_library_grouped(
         .replace('_', "\\_");
     let pattern = format!("%{escaped}%");
     let limit_i64 = i64::from(limit);
+    let per_group_track_cap = usize::min(limit as usize, 15).max(1);
+    let pool_limit_i64 = i64::from(limit.clamp(120, 240));
 
-    // 1. Single tracks (title / artist / album / file_name)
-    let tracks = {
-        let sql = format!(
-            "{TRACK_SUMMARY_SELECT}
+    // 1. Single tracks (title / artist / album / file_name) + extra grouping keys for O(1) bucketing
+    let (tracks, album_tracks, album_artist_tracks, genre_tracks, folder_tracks) = {
+        let mut stmt = conn.prepare(
+            "SELECT t.id, t.title, t.artist_display, t.album_name, t.format,
+                    t.sample_rate, t.bit_depth, t.bitrate_bps, t.duration_ms,
+                    CASE WHEN f.content_fingerprint IS NOT NULL THEN 1 ELSE 0 END AS is_fav,
+                    c.thumb_path, t.file_name,
+                    t.album_artist, t.genre, t.parent_dir
+             FROM tracks t
+             LEFT JOIN favorites f ON f.content_fingerprint = t.content_fingerprint
+             LEFT JOIN covers c ON c.cover_hash = t.cover_hash
              WHERE t.title LIKE ?1 ESCAPE '\\'
                 OR t.artist_display LIKE ?1 ESCAPE '\\'
                 OR t.album_name LIKE ?1 ESCAPE '\\'
                 OR t.file_name LIKE ?1 ESCAPE '\\'
              ORDER BY t.title_sort_key ASC, t.id ASC
-             LIMIT ?2"
-        );
-        let mut stmt = conn.prepare(&sql)?;
-        let rows = stmt.query_map(params![pattern, limit_i64], map_track_summary)?;
-        collect_rows(rows)?
+             LIMIT ?2",
+        )?;
+        let rows = stmt.query_map(params![pattern, pool_limit_i64], |r| {
+            let summary = map_track_summary(r)?;
+            let album_artist: String = r.get(12)?;
+            let genre: String = r.get(13)?;
+            let parent_dir: String = r.get(14)?;
+            Ok((summary, album_artist, genre, parent_dir))
+        })?;
+        let mut all_tracks = Vec::new();
+        let mut by_album: HashMap<String, Vec<TrackSummaryRow>> = HashMap::new();
+        let mut by_album_artist: HashMap<String, Vec<TrackSummaryRow>> = HashMap::new();
+        let mut by_genre: HashMap<String, Vec<TrackSummaryRow>> = HashMap::new();
+        let mut by_folder: HashMap<String, Vec<TrackSummaryRow>> = HashMap::new();
+        for item in rows {
+            let (summary, album_artist, genre, parent_dir) = item?;
+            let alb_entry = by_album.entry(summary.album_name.clone()).or_default();
+            if alb_entry.len() < per_group_track_cap {
+                alb_entry.push(summary.clone());
+            }
+            if !album_artist.is_empty() {
+                let aa_entry = by_album_artist.entry(album_artist).or_default();
+                if aa_entry.len() < per_group_track_cap {
+                    aa_entry.push(summary.clone());
+                }
+            }
+            let genre_entry = by_genre.entry(genre).or_default();
+            if genre_entry.len() < per_group_track_cap {
+                genre_entry.push(summary.clone());
+            }
+            let folder_entry = by_folder.entry(parent_dir).or_default();
+            if folder_entry.len() < per_group_track_cap {
+                folder_entry.push(summary.clone());
+            }
+            if all_tracks.len() < limit as usize {
+                all_tracks.push(summary);
+            }
+        }
+        (all_tracks, by_album, by_album_artist, by_genre, by_folder)
     };
 
     // 2. Playlists (match playlist name OR containing any matching track)
-    let playlists = {
+    let mut playlists = {
         let mut stmt = conn.prepare(
             "SELECT CAST(p.id AS TEXT), p.name,
                     CASE WHEN p.kind = 'external' AND p.parent_dir <> '' THEN p.parent_dir ELSE NULL END,
@@ -1242,13 +1286,51 @@ pub fn search_library_grouped(
                 track_count: r.get::<_, i64>(3)?.max(0) as u32,
                 thumb_cover_path: r.get(4)?,
                 first_track_id: r.get(5)?,
+                matched_tracks: Vec::new(),
             })
         })?;
         collect_rows(rows)?
     };
+    if !playlists.is_empty() {
+        let sql_match = format!(
+            "{TRACK_SUMMARY_SELECT}
+             INNER JOIN playlist_tracks pt ON pt.track_id = t.id
+             WHERE pt.playlist_id = ?1
+               AND (t.title LIKE ?2 ESCAPE '\\'
+                    OR t.artist_display LIKE ?2 ESCAPE '\\'
+                    OR t.album_name LIKE ?2 ESCAPE '\\'
+                    OR t.file_name LIKE ?2 ESCAPE '\\')
+             ORDER BY pt.position ASC
+             LIMIT ?3"
+        );
+        let sql_fallback = format!(
+            "{TRACK_SUMMARY_SELECT}
+             INNER JOIN playlist_tracks pt ON pt.track_id = t.id
+             WHERE pt.playlist_id = ?1
+             ORDER BY pt.position ASC
+             LIMIT ?2"
+        );
+        let mut stmt_match = conn.prepare(&sql_match)?;
+        let mut stmt_fallback = conn.prepare(&sql_fallback)?;
+        let cap_i64 = per_group_track_cap as i64;
+        for pl in &mut playlists {
+            if let Ok(pl_id) = pl.id.parse::<i64>() {
+                let matched = collect_rows(
+                    stmt_match.query_map(params![pl_id, pattern, cap_i64], map_track_summary)?,
+                )?;
+                pl.matched_tracks = if !matched.is_empty() {
+                    matched
+                } else {
+                    collect_rows(
+                        stmt_fallback.query_map(params![pl_id, cap_i64], map_track_summary)?,
+                    )?
+                };
+            }
+        }
+    }
 
     // 3. Albums (match album name OR containing any matching track)
-    let albums = {
+    let mut albums = {
         let mut stmt = conn.prepare(
             "SELECT t.album_name, t.album_name, MIN(t.album_artist), COUNT(*),
                     MIN(c.thumb_path),
@@ -1277,13 +1359,27 @@ pub fn search_library_grouped(
                 track_count: r.get::<_, i64>(3)?.max(0) as u32,
                 thumb_cover_path: r.get(4)?,
                 first_track_id: r.get(5)?,
+                matched_tracks: Vec::new(),
             })
         })?;
         collect_rows(rows)?
     };
+    for alb in &mut albums {
+        if let Some(items) = album_tracks.get(&alb.id) {
+            alb.matched_tracks = items.clone();
+        } else {
+            alb.matched_tracks = query_tracks(
+                conn,
+                &TrackFilter::ByAlbum(alb.id.clone()),
+                0,
+                per_group_track_cap as u32,
+            )?
+            .items;
+        }
+    }
 
     // 4. Artists (match artist name OR containing any matching track)
-    let artists = {
+    let mut artists = {
         let mut stmt = conn.prepare(
             "SELECT CAST(a.id AS TEXT), a.name, NULL, COUNT(DISTINCT ta.track_id),
                     c.thumb_path,
@@ -1315,13 +1411,52 @@ pub fn search_library_grouped(
                 track_count: r.get::<_, i64>(3)?.max(0) as u32,
                 thumb_cover_path: r.get(4)?,
                 first_track_id: r.get(5)?,
+                matched_tracks: Vec::new(),
             })
         })?;
         collect_rows(rows)?
     };
+    if !artists.is_empty() {
+        let sql_match = format!(
+            "{TRACK_SUMMARY_SELECT}
+             INNER JOIN track_artists ta ON ta.track_id = t.id AND ta.role = 'artist'
+             WHERE ta.artist_id = ?1
+               AND (t.title LIKE ?2 ESCAPE '\\'
+                    OR t.artist_display LIKE ?2 ESCAPE '\\'
+                    OR t.album_name LIKE ?2 ESCAPE '\\'
+                    OR t.file_name LIKE ?2 ESCAPE '\\')
+             ORDER BY t.title_sort_key ASC, t.id ASC
+             LIMIT ?3"
+        );
+        let sql_fallback = format!(
+            "{TRACK_SUMMARY_SELECT}
+             INNER JOIN track_artists ta ON ta.track_id = t.id AND ta.role = 'artist'
+             WHERE ta.artist_id = ?1
+             ORDER BY t.title_sort_key ASC, t.id ASC
+             LIMIT ?2"
+        );
+        let mut stmt_match = conn.prepare(&sql_match)?;
+        let mut stmt_fallback = conn.prepare(&sql_fallback)?;
+        let cap_i64 = per_group_track_cap as i64;
+        for artist in &mut artists {
+            if let Ok(artist_id) = artist.id.parse::<i64>() {
+                let matched = collect_rows(
+                    stmt_match
+                        .query_map(params![artist_id, pattern, cap_i64], map_track_summary)?,
+                )?;
+                artist.matched_tracks = if !matched.is_empty() {
+                    matched
+                } else {
+                    collect_rows(
+                        stmt_fallback.query_map(params![artist_id, cap_i64], map_track_summary)?,
+                    )?
+                };
+            }
+        }
+    }
 
     // 4b. Album Artists (match album_artist OR containing any matching track)
-    let album_artists = {
+    let mut album_artists = {
         let mut stmt = conn.prepare(
             "SELECT t.album_artist, t.album_artist, NULL, COUNT(*),
                     MIN(c.thumb_path),
@@ -1353,13 +1488,27 @@ pub fn search_library_grouped(
                 track_count: r.get::<_, i64>(3)?.max(0) as u32,
                 thumb_cover_path: r.get(4)?,
                 first_track_id: r.get(5)?,
+                matched_tracks: Vec::new(),
             })
         })?;
         collect_rows(rows)?
     };
+    for aa in &mut album_artists {
+        if let Some(items) = album_artist_tracks.get(&aa.id) {
+            aa.matched_tracks = items.clone();
+        } else {
+            aa.matched_tracks = query_tracks(
+                conn,
+                &TrackFilter::ByAlbumArtist(aa.id.clone()),
+                0,
+                per_group_track_cap as u32,
+            )?
+            .items;
+        }
+    }
 
     // 5. Genres (match genre OR containing any matching track)
-    let genres = {
+    let mut genres = {
         let mut stmt = conn.prepare(
             "SELECT t.genre, t.genre, NULL, COUNT(*),
                     MIN(c.thumb_path),
@@ -1390,13 +1539,27 @@ pub fn search_library_grouped(
                 track_count: r.get::<_, i64>(3)?.max(0) as u32,
                 thumb_cover_path: r.get(4)?,
                 first_track_id: r.get(5)?,
+                matched_tracks: Vec::new(),
             })
         })?;
         collect_rows(rows)?
     };
+    for genre in &mut genres {
+        if let Some(items) = genre_tracks.get(&genre.id) {
+            genre.matched_tracks = items.clone();
+        } else {
+            genre.matched_tracks = query_tracks(
+                conn,
+                &TrackFilter::ByGenre(genre.id.clone()),
+                0,
+                per_group_track_cap as u32,
+            )?
+            .items;
+        }
+    }
 
     // 6. Folders (match folder path OR containing any matching track)
-    let folders = {
+    let mut folders = {
         let mut stmt = conn.prepare(
             "SELECT t.parent_dir, COUNT(*), MIN(c.thumb_path),
                     COALESCE(
@@ -1434,10 +1597,24 @@ pub fn search_library_grouped(
                 track_count: r.get::<_, i64>(1)?.max(0) as u32,
                 thumb_cover_path: r.get(2)?,
                 first_track_id: r.get(3)?,
+                matched_tracks: Vec::new(),
             })
         })?;
         collect_rows(rows)?
     };
+    for folder in &mut folders {
+        if let Some(items) = folder_tracks.get(&folder.id) {
+            folder.matched_tracks = items.clone();
+        } else {
+            folder.matched_tracks = query_tracks(
+                conn,
+                &TrackFilter::ByFolder(folder.id.clone()),
+                0,
+                per_group_track_cap as u32,
+            )?
+            .items;
+        }
+    }
 
     Ok(GroupedSearchResult {
         query: trimmed.to_string(),

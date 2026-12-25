@@ -3677,6 +3677,8 @@ impl SseDecode for crate::api::dto::SearchGroupMatchDto {
         let mut var_trackCount = <u32>::sse_decode(deserializer);
         let mut var_thumbCoverPath = <Option<String>>::sse_decode(deserializer);
         let mut var_firstTrackId = <Option<i64>>::sse_decode(deserializer);
+        let mut var_matchedTracks =
+            <Vec<crate::api::dto::TrackSummaryDto>>::sse_decode(deserializer);
         return crate::api::dto::SearchGroupMatchDto {
             id: var_id,
             title: var_title,
@@ -3684,6 +3686,7 @@ impl SseDecode for crate::api::dto::SearchGroupMatchDto {
             track_count: var_trackCount,
             thumb_cover_path: var_thumbCoverPath,
             first_track_id: var_firstTrackId,
+            matched_tracks: var_matchedTracks,
         };
     }
 }
@@ -5427,6 +5430,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::dto::SearchGroupMatchDto {
             self.track_count.into_into_dart().into_dart(),
             self.thumb_cover_path.into_into_dart().into_dart(),
             self.first_track_id.into_into_dart().into_dart(),
+            self.matched_tracks.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -6752,6 +6756,7 @@ impl SseEncode for crate::api::dto::SearchGroupMatchDto {
         <u32>::sse_encode(self.track_count, serializer);
         <Option<String>>::sse_encode(self.thumb_cover_path, serializer);
         <Option<i64>>::sse_encode(self.first_track_id, serializer);
+        <Vec<crate::api::dto::TrackSummaryDto>>::sse_encode(self.matched_tracks, serializer);
     }
 }
 

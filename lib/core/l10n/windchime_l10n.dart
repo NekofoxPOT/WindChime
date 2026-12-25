@@ -192,6 +192,8 @@ class WindChimeL10n {
   String get searchFromArtist => isEn ? 'From Artists' : '来自 歌手';
   String get searchFromGenre => isEn ? 'From Genres' : '来自 流派';
   String get searchFromFolder => isEn ? 'From Folders' : '来自 文件夹';
+  String searchFromLabel(String name) =>
+      isEn ? 'From $name' : '来自 $name';
   String searchFromNamedScope(String scope, String name) =>
       isEn ? 'From $scope · $name' : '来自 $scope · $name';
   String get libraryTabSettings => isEn ? 'Tab Options' : '分类栏设置';

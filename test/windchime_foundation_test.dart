@@ -1122,7 +1122,24 @@ void main() {
         );
         expect(searchBtn, findsOneWidget);
 
-        // Verify grouped search card renders top-right source badges
+        // Verify grouped search card renders top-left mode + top-right "来自 <name>" + actual
+        // matched song rows (NOT group rows!), and tapping 3-dot detail NEVER triggers play!
+        final sampleTrack = TrackSummaryDto(
+          id: 1,
+          title: 'Sakura Song',
+          artistDisplay: 'Artist',
+          albumName: 'Sakura LP',
+          format: AudioFormatDto.flac,
+          qualityBadge: QualityBadgeDto.hiRes,
+          sampleRateHz: 96000,
+          bitDepth: 24,
+          bitrateBps: 2000000,
+          durationMs: BigInt.from(200000),
+          isFavorite: false,
+        );
+        int playCount = 0;
+        TrackFilterDto? playedFilter;
+
         await tester.pumpWidget(
           UncontrolledProviderScope(
             container: container,
@@ -1130,46 +1147,39 @@ void main() {
               theme: buildWindChimeThemeData(WindChimeGlassTheme.fromState()),
               home: Scaffold(
                 body: WindChimeLibrarySearchCard(
+                  onPlayTrackForTest: (_, filter) {
+                    playCount++;
+                    playedFilter = filter;
+                  },
                   initialResultForTest: GroupedSearchResultDto(
                     query: 'Sakura',
-                    tracks: [
-                      TrackSummaryDto(
-                        id: 1,
-                        title: 'Sakura Song',
-                        artistDisplay: 'Artist',
-                        albumName: 'Album',
-                        format: AudioFormatDto.flac,
-                        qualityBadge: QualityBadgeDto.hiRes,
-                        sampleRateHz: 96000,
-                        bitDepth: 24,
-                        bitrateBps: 2000000,
-                        durationMs: BigInt.from(200000),
-                        isFavorite: false,
-                      ),
-                    ],
-                    playlists: const [
+                    tracks: [sampleTrack],
+                    playlists: [
                       SearchGroupMatchDto(
                         id: '10',
                         title: 'Sakura List',
                         trackCount: 4,
                         firstTrackId: 1,
+                        matchedTracks: [sampleTrack],
                       ),
                     ],
-                    albums: const [
+                    albums: [
                       SearchGroupMatchDto(
                         id: 'Sakura LP',
                         title: 'Sakura LP',
                         trackCount: 8,
                         firstTrackId: 1,
+                        matchedTracks: [sampleTrack],
                       ),
                     ],
                     artists: const [],
-                    albumArtists: const [
+                    albumArtists: [
                       SearchGroupMatchDto(
                         id: 'Sakura AA',
                         title: 'Sakura AA',
                         trackCount: 2,
                         firstTrackId: 1,
+                        matchedTracks: [sampleTrack],
                       ),
                     ],
                     genres: const [],
@@ -1181,14 +1191,34 @@ void main() {
           ),
         );
         await tester.pump(const Duration(milliseconds: 100));
+        expect(find.text('所有歌曲'), findsOneWidget);
         expect(find.text('来自 所有歌曲'), findsOneWidget);
-        expect(find.text('来自 播放列表'), findsOneWidget);
-        expect(find.text('来自 专辑'), findsOneWidget);
-        expect(find.text('Sakura Song'), findsNWidgets(2));
-        expect(find.text('Hi-Res'), findsOneWidget);
-        expect(find.text('Sakura List'), findsOneWidget);
-        expect(find.text('Sakura LP'), findsOneWidget);
-        expect(find.text('Sakura AA'), findsOneWidget);
+        expect(find.text('播放列表'), findsOneWidget);
+        expect(find.text('来自 Sakura List'), findsOneWidget);
+        expect(find.text('专辑'), findsOneWidget);
+        expect(find.text('来自 Sakura LP'), findsOneWidget);
+        expect(find.text('Sakura Song'), findsAtLeastNWidgets(3));
+
+        // Tap trailing 3-dot detail button -> opens trackDetail with ZERO play invocations!
+        container.read(shellNavigationProvider.notifier).setLibrarySearchOpen(true);
+        await tester.tap(
+          find.byKey(const ValueKey<String>('search_track_detail_1')).first,
+        );
+        await tester.pump();
+        expect(playCount, 0);
+        expect(
+          container.read(shellNavigationProvider).activeModal,
+          ActiveModalKind.trackDetail,
+        );
+        expect(container.read(shellNavigationProvider).detailTrackId, 1);
+        container.read(shellNavigationProvider.notifier).closeModal();
+        await tester.pump();
+
+        // Tap track title in "所有歌曲" -> fires play cleanly once
+        await tester.tap(find.text('Sakura Song').first);
+        await tester.pump();
+        expect(playCount, 1);
+        expect(playedFilter, const TrackFilterDto.all());
       },
     );
 
