@@ -4,7 +4,7 @@ description: WindChime（铃音）Rust + 纯原生 Flutter 重构项目持久记
 
 # AGENTS.md — WindChime（铃音）项目记忆点与工作台
 
-> **最后更新**：2026-12-25（**`Version 0.8.3`（W31–W41）全量落地并通过自动化回归（Rust 50/50、Flutter 60/60、架构守卫/clippy/analyze 零警告）与 Redmi K20 Pro 真机验收，已推送至 `origin/main` 供换机无缝续接**；详见 [`doc/10_v0.8.3功能演进与多主题底座工程规划书.md`](doc/10_v0.8.3功能演进与多主题底座工程规划书.md) 及下方 §5.3–§5.5 交接检查点）
+> **最后更新**：2026-12-25（**`Version 0.8.3`（W31–W42）全量落地并通过自动化回归（Rust 50/50、Flutter 60/60、架构守卫/clippy/analyze 零警告）与 Redmi K20 Pro 真机验收，已推送至 `origin/main` 供换机无缝续接**；详见 [`doc/10_v0.8.3功能演进与多主题底座工程规划书.md`](doc/10_v0.8.3功能演进与多主题底座工程规划书.md) 及下方 §5.3–§5.5 交接检查点）
 > **冲突裁决规则**：一切设计规格冲突以 [`doc/08_Rust与Flutter重构实施规划书.md`](doc/08_Rust与Flutter重构实施规划书.md) §9 决策日志（D1–D10）及下方新增拍板决策（D9 修订、D11、D12、D13）为准；视觉、布局与动效细节以 `[Archive] LinMusic/Build_with_Android/app/build/intermediates/assets/debug/mergeDebugAssets/ui/web_ui/glass_ui/` 实码为 1:1 基准。
 
 ---
@@ -197,7 +197,7 @@ description: WindChime（铃音）Rust + 纯原生 Flutter 重构项目持久记
   - **CI 完整打通**：`.github/workflows/ci.yml` 除 SHA-256 仓库检出外，同步补齐 Ubuntu `libasound2-dev pkg-config`（`cpal/alsa-sys`）、`cargo-expand` 与 `ANDROID_NDK_VERSION` 环境变量支持。
   - **设置页**：关于铃音项及页内显示 `Version 0.8.1`，制作署名改为「笙尘 x 洛铃 共同制作」/ `Build with "Nekofox POT" and "Nekofox LIN"`，新增 QQ 群 `1080024537`、GitHub 项目地址与「讨点吃的」（含 `assets/images/save.jpg` 图文弹窗），新增带确认弹窗的「重置软件」。
 
-### 5.3 v0.8.3 演进与精修台账（W31–W41，全部已落地并真机验收通关）
+### 5.3 v0.8.3 演进与精修台账（W31–W42，全部已落地并真机验收通关）
 - [x] **W31（`01b512b`）**：多主题 UI 与接口底座重组（`lib/core/` + `lib/ui/{shared,fluid_ui,simple_ui,agile_ui,web_ui}/`），零 WebView（`46/46` Flutter 测试通过）。
 - [x] **W32（`cdca0ad`）**：速赢体验项（Taskbar 气泡放大去震动、歌词字号中心锚定缩放动效、睡眠定时「开始计时」主题色流光动效、列表选项拖拽排序去掉半透明主题色遮罩）。
 - [x] **W33（`a60c390`）**：队列一键打乱 / 长按锁定、随机播放去记忆列表、「下一首播放」插队记忆与切歌重置（`42` Rust 单测 + `50/50` Flutter 测试通过）。
@@ -219,13 +219,17 @@ description: WindChime（铃音）Rust + 纯原生 Flutter 重构项目持久记
   - **歌词顶部下拉回封面（含防误触回弹）**：`ScrollStartNotification` 判定起点 `pixels <= 2`，中段拉到顶由弹簧自然回弹防误触，仅顶部再次下拉 `>= 62px` 松手切回封面（无歌词占位页亦支持）；
   - **歌词切歌动效可调**：升级 Expo-Out 丝滑曲线，并在 **设置 → UI 设置** 新增「歌词切歌动效」双液态滑块卡片（切换动画速度 `0.5x–2.0x` + 逐行错落间隔 `0ms–80ms`，持久化进 SQLite 随 `.nwce` 备份）；
   - **倒计时「按钮直接变底板」与进度条「同轨双层形变」**：通过 `ShellNavigationState.renderedModal` 在展开/收回全周期隐藏原圆钮与原进度条；展开 `420ms` 采用轻盈 3% 呼吸流式曲线、收回 `380ms` 对关闭进度 `1 - rawT` 应用柔和减速缓落曲线（杜绝倒放 ease-out 末尾撞墙）；进度条本体按实时 `plateRect` 同轨联动锁定落入底板预留槽位（零速度与轨迹脱节）。
+- [x] **W42（`937b290`）**：搜索结果重构、防误触隔离与播放列表悬浮交互收口：
+  - **搜索按归属直接展示匹配歌曲**：Rust `SearchGroupMatchRow/Dto` 新增 `matched_tracks`（O(1) 分桶 + 索引回退，5k 曲 `<100ms`）并重跑 FRB 零漂移；搜索页严格按「列表选项」顺序为每个命中归属渲染「左上角模式名 + 右上角 `来自 xxx` + 下方实际匹配歌曲行」（点击即按该归属划定播放队列边界）；
+  - **修复点详情穿透触发播放**：将搜索曲目行与内部播放列表行的右侧 `30×30` 三点详情按钮彻底抽离出父级点击区域；
+  - **播放列表悬浮创建胶囊 + 按钮变卡片形变**：播放列表页改为 `Stack`，`+ 创建播放列表` 启用 `forceBackdropBlur(sigma: 10)` 居中悬浮在滚动列表上方（列表行自然从毛玻璃胶囊背后滑过）；点击时原胶囊隐藏并直接平滑形变为居中创建/导入面板（含 `0↔10px` 渐进模糊与缓落收回），同步补齐内部播放列表详情弹窗进出场动效。
 
 *(注：旧 R1/R2/R3 规划项中的 LRC 歌词已于 W30 落地，Android 7 API 24 + OpenSL ES 已于 W29 落地，正式签名发布已于 `0.8.2` 落地；10 段 EQ 界面仍作为后续独立发烧里程碑保留。)*
 
 ### 5.4 当前任务与换机接续检查点（2026-12-25）
-- **当前分支与版本**：`main`（已同步至 `origin/main`），版本号 `0.8.3+84`，最新验活基线：**Rust 50/50 通过**、**Flutter 60/60 通过**、`check-architecture.ps1` / `cargo clippy -- -D warnings` / `flutter analyze` 零警告；最新签名 ARM64 Release APK（`27.1 MB`）已安装到用户 Redmi K20 Pro。
+- **当前分支与版本**：`main`（已同步至 `origin/main`），版本号 `0.8.3+84`，最新验活基线：**Rust 50/50 通过**、**Flutter 60/60 通过**、`check-architecture.ps1` / `cargo clippy -- -D warnings` / `flutter analyze` 零警告；最新签名 ARM64 Release APK（`27.2 MB`）已安装到用户 Redmi K20 Pro。
 - **换机后立即衔接的下一步（按优先级）**：
-  1. **收集用户对 W41 的真机手感反馈**：确认歌词调字号零抽帧、歌词顶部下拉回封面 + 中段回弹防误触、UI 设置「歌词切歌动效」双滑块、倒计时按钮变底板、进度条双层底板形变平移是否完全满意；若有细节微调继续以 `W42` 推进。
+  1. **收集用户对 W41–W42 的真机手感反馈**：确认搜索归属展示歌曲、详情零误触、悬浮创建播放列表胶囊与形变动画、倒计时与进度条同轨缓落收合是否完全满意；若有细节微调继续以 `W43` 推进。
   2. **`Version 0.8.3` 正式发版（等用户明确确认后执行）**：
      - 确认新机 `android/key.properties` 指向工作区外签名密钥后重编 `flutter build apk --release --target-platform android-arm64`；
      - 重命名为 `WindChime-0.8.3-android-arm64.apk`；
