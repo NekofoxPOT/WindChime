@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
 import 'package:windchime/app/theme/windchime_glass_theme.dart';
@@ -159,11 +160,10 @@ class _WindChimeCapsuleProgressBarState
                         : Duration.zero,
                     curve: Curves.ease,
                     builder: (_, animatedRatio, _) => CustomPaint(
-                      painter: _DoubleCapsuleLiquidPainter(
+                      painter: WindChimeCapsuleLiquidPainter(
                         ratio: animatedRatio,
                         // Exact `player_controller.css`: 100% opaque `active_color`
                         fillColor: glass.accentColor,
-                        radius: radius,
                       ),
                     ),
                   ),
@@ -238,49 +238,83 @@ class _WindChimeCapsuleProgressBarState
   }
 }
 
-class _DoubleCapsuleLiquidPainter extends CustomPainter {
-  const _DoubleCapsuleLiquidPainter({
+/// Analytic, clip-free stadium liquid fill painter shared by the progress bar,
+/// morphing volume capsule, and Settings sliders.
+///
+/// Computes the exact closed-form intersection of two full-radius circles when
+/// `0 < fillWidth < height` (zero negative-X protrusion, zero `canvas.clipRRect`
+/// aliasing/bleed artifacts on OHOS Impeller Vulkan!).
+class WindChimeCapsuleLiquidPainter extends CustomPainter {
+  const WindChimeCapsuleLiquidPainter({
     required this.ratio,
     required this.fillColor,
-    required this.radius,
   });
 
   final double ratio;
   final Color fillColor;
-  final double radius;
 
-  @override
-  void paint(Canvas canvas, Size size) {
-    if (size.isEmpty || ratio <= 0.0001) return;
-    final outerRRect = RRect.fromRectAndRadius(
-      Offset.zero & size,
-      Radius.circular(radius),
-    );
-    canvas.save();
-    canvas.clipRRect(outerRRect);
-
-    // Exact CSS double-capsule geometry (`width: ratio*2*W, left: -ratio*W`):
-    // left = -ratio*W, right = +ratio*W -> rounded right meniscus even at 0.1%!
+  /// Builds the exact liquid fill [Path] strictly bounded within `[0..w] x [0..h]`.
+  static Path? buildLiquidPath(Size size, double ratio) {
     final clamped = ratio.clamp(0.0, 1.0);
-    final fillRight = clamped * size.width;
-    final liquidRect = Rect.fromLTRB(-fillRight, 0, fillRight, size.height);
-    final liquidRRect = RRect.fromRectAndRadius(
-      liquidRect,
-      Radius.circular(radius),
+    if (size.isEmpty || clamped <= 0.0001) return null;
+    final w = size.width;
+    final h = size.height;
+    final r = math.min(w, h) * 0.5;
+    final fillRight = (clamped * w).clamp(0.0, w);
+    if (fillRight <= 0.05) return null;
+
+    if (fillRight >= 2.0 * r) {
+      return Path()..addRRect(
+        RRect.fromLTRBR(0.0, 0.0, fillRight, h, Radius.circular(r)),
+      );
+    }
+
+    // Exact lens-shaped intersection of two circles of radius `r` centered at
+    // `(r, cy)` and `(fillRight - r, cy)`. Never extends outside `[0..fillRight]`.
+    final cy = h * 0.5;
+    final xm = fillRight * 0.5;
+    final cosTheta = ((r - xm) / r).clamp(-1.0, 1.0);
+    final theta = math.acos(cosTheta);
+    final leftCircle = Rect.fromCircle(center: Offset(r, cy), radius: r);
+    final rightCircle = Rect.fromCircle(
+      center: Offset(fillRight - r, cy),
+      radius: r,
     );
-
-    final fillPaint = Paint()
-      ..color = fillColor
-      ..isAntiAlias = true;
-    canvas.drawRRect(liquidRRect, fillPaint);
-
-    canvas.restore();
+    return Path()
+      ..arcTo(leftCircle, math.pi - theta, 2.0 * theta, true)
+      ..arcTo(rightCircle, -theta, 2.0 * theta, false)
+      ..close();
   }
 
   @override
-  bool shouldRepaint(covariant _DoubleCapsuleLiquidPainter oldDelegate) {
-    return oldDelegate.ratio != ratio ||
-        oldDelegate.fillColor != fillColor ||
-        oldDelegate.radius != radius;
+  void paint(Canvas canvas, Size size) {
+    final clamped = ratio.clamp(0.0, 1.0);
+    if (size.isEmpty || clamped <= 0.0001) return;
+    final r = math.min(size.width, size.height) * 0.5;
+    final fillRight = (clamped * size.width).clamp(0.0, size.width);
+    if (fillRight <= 0.05) return;
+
+    final fillPaint = Paint()
+      ..color = fillColor
+      ..isAntiAlias = true
+      ..style = PaintingStyle.fill;
+
+    if (fillRight >= 2.0 * r) {
+      canvas.drawRRect(
+        RRect.fromLTRBR(0.0, 0.0, fillRight, size.height, Radius.circular(r)),
+        fillPaint,
+      );
+      return;
+    }
+
+    final path = buildLiquidPath(size, ratio);
+    if (path != null) {
+      canvas.drawPath(path, fillPaint);
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant WindChimeCapsuleLiquidPainter oldDelegate) {
+    return oldDelegate.ratio != ratio || oldDelegate.fillColor != fillColor;
   }
 }

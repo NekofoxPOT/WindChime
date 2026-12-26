@@ -43,6 +43,8 @@ class _WindChimeOnboardingOverlayState
   ];
 
   int _step = 0;
+  bool _storageGranted = false;
+  bool _addedNewFolder = false;
   int _importedCount = 0;
   List<TrackSummaryDto> _externalTracks = const [];
   List<LibraryRootDto> _roots = const [];
@@ -50,8 +52,10 @@ class _WindChimeOnboardingOverlayState
   @override
   void initState() {
     super.initState();
-    unawaited(_loadExternalTracks());
     unawaited(_loadInitialState());
+    if (WindChimePlatformBridge.instance.isOhosHost) {
+      unawaited(_loadExternalTracks());
+    }
   }
 
   Future<void> _loadExternalTracks() async {
@@ -69,6 +73,7 @@ class _WindChimeOnboardingOverlayState
 
   Future<void> _loadInitialState() async {
     try {
+      final perms = await WindChimePlatformBridge.instance.checkPermissions();
       List<LibraryRootDto> roots = const [];
       try {
         roots = await rust_lib.listLibraryRoots();
@@ -77,10 +82,55 @@ class _WindChimeOnboardingOverlayState
       }
       if (!mounted) return;
       setState(() {
+        _storageGranted = perms.audio && perms.allFiles;
         _roots = roots;
       });
     } catch (_) {
       // Safe no-op in tests
+    }
+  }
+
+  Future<void> _requestStoragePermissions() async {
+    WindChimeHaptics.tap();
+    var perms = await WindChimePlatformBridge.instance.requestAudioPermissions();
+    if (!perms.allFiles) {
+      perms = await WindChimePlatformBridge.instance.requestAllFilesAccess();
+    }
+    if (!mounted) return;
+    setState(() => _storageGranted = perms.audio && perms.allFiles);
+  }
+
+  Future<void> _pickFolder(WindChimeL10n l10n) async {
+    WindChimeHaptics.tap();
+    if (!_storageGranted) {
+      await _requestStoragePermissions();
+    }
+    final picked = await WindChimePlatformBridge.instance.pickDirectory();
+    if (picked == null || picked.isEmpty) return;
+    final name =
+        picked
+            .split(RegExp(r'[/\\]'))
+            .where((s) => s.isNotEmpty)
+            .lastOrNull ??
+        picked;
+    try {
+      await rust_lib.addLibraryRoot(
+        path: picked,
+        displayName: name,
+        kind: LibraryRootKindDto.userFolder,
+      );
+      final updated = await rust_lib.listLibraryRoots();
+      if (!mounted) return;
+      setState(() {
+        _roots = updated;
+        _addedNewFolder = true;
+      });
+      ref.read(toastProvider.notifier).show(l10n.folderAddedToast(name));
+    } catch (e) {
+      if (!mounted) return;
+      ref
+          .read(toastProvider.notifier)
+          .show(l10n.folderAddFailedToast(l10n.formatError(e)));
     }
   }
 
@@ -430,6 +480,221 @@ class _WindChimeOnboardingOverlayState
     WindChimeL10n l10n,
     Color accent,
   ) {
+    if (WindChimePlatformBridge.instance.isOhosHost) {
+      return _buildOhosStep2Import(glass, l10n, accent);
+    }
+    return Column(
+      key: const ValueKey<int>(1),
+      children: [
+        Expanded(
+          child: SingleChildScrollView(
+            physics: const BouncingScrollPhysics(),
+            child: Column(
+              children: [
+                const SizedBox(height: 12),
+                WindChimeGlassContainer(
+                  width: 68,
+                  height: 68,
+                  borderRadius: BorderRadius.circular(24),
+                  alignment: Alignment.center,
+                  child: WindChimeIcon(
+                    WindChimeIconData.folder,
+                    size: 32,
+                    color: accent,
+                  ),
+                ),
+                const SizedBox(height: 18),
+                Text(
+                  l10n.onboardingStepPermTitle,
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    fontSize: 23,
+                    fontWeight: FontWeight.w700,
+                    color: glass.foregroundStrongColor,
+                  ),
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  l10n.onboardingStepPermSubtitle,
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    fontSize: 13,
+                    height: 1.5,
+                    color: glass.foregroundMutedColor,
+                  ),
+                ),
+                const SizedBox(height: 22),
+
+                // Storage Permission Card
+                WindChimeGlassContainer(
+                  borderRadius: BorderRadius.circular(22),
+                  padding: const EdgeInsets.all(16),
+                  child: Row(
+                    children: [
+                      Icon(
+                        _storageGranted
+                            ? Icons.verified_rounded
+                            : Icons.folder_open_rounded,
+                        size: 24,
+                        color: _storageGranted
+                            ? accent
+                            : glass.foregroundColor,
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Text(
+                          _storageGranted
+                              ? l10n.onboardingPermGranted
+                              : l10n.onboardingPermNeeded,
+                          style: TextStyle(
+                            fontSize: 14,
+                            fontWeight: FontWeight.w700,
+                            color: glass.foregroundStrongColor,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      if (!_storageGranted)
+                        WindChimeTactileButton(
+                          useGlassContainer: true,
+                          height: 36,
+                          minTouchSize: 36,
+                          padding: const EdgeInsets.symmetric(horizontal: 14),
+                          borderRadius: BorderRadius.circular(18),
+                          isActive: true,
+                          onTap: () => unawaited(_requestStoragePermissions()),
+                          builder: (_, fg, _) => Text(
+                            l10n.onboardingGrantPermBtn,
+                            style: TextStyle(
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w700,
+                              color: fg,
+                            ),
+                          ),
+                        )
+                      else
+                        Icon(
+                          Icons.check_circle_rounded,
+                          size: 22,
+                          color: accent,
+                        ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 14),
+
+                // Folder Picker Card
+                WindChimeGlassContainer(
+                  borderRadius: BorderRadius.circular(22),
+                  padding: const EdgeInsets.all(16),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      WindChimeTactileButton(
+                        useGlassContainer: true,
+                        width: double.infinity,
+                        height: 46,
+                        borderRadius: BorderRadius.circular(20),
+                        onTap: () => unawaited(_pickFolder(l10n)),
+                        builder: (_, fg, _) => Row(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            Icon(
+                              Icons.create_new_folder_rounded,
+                              size: 19,
+                              color: fg,
+                            ),
+                            const SizedBox(width: 8),
+                            Text(
+                              l10n.onboardingAddFolderBtn,
+                              style: TextStyle(
+                                fontSize: 14,
+                                fontWeight: FontWeight.w700,
+                                color: fg,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      if (_roots.isNotEmpty) ...[
+                        const SizedBox(height: 12),
+                        for (final r in _roots.take(3))
+                          Padding(
+                            padding: const EdgeInsets.only(bottom: 6),
+                            child: Row(
+                              children: [
+                                Icon(
+                                  Icons.folder_rounded,
+                                  size: 15,
+                                  color: accent,
+                                ),
+                                const SizedBox(width: 6),
+                                Expanded(
+                                  child: Text(
+                                    r.displayName,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      fontSize: 12.5,
+                                      color: glass.foregroundColor,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                      ],
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(height: 14),
+        Row(
+          children: [
+            _secondaryPillButton(
+              label: l10n.onboardingPrevStep,
+              glass: glass,
+              onTap: () {
+                WindChimeHaptics.tap();
+                setState(() => _step = 0);
+              },
+            ),
+            const Spacer(),
+            if (!_addedNewFolder && _roots.isEmpty)
+              _secondaryPillButton(
+                label: l10n.onboardingChooseLater,
+                glass: glass,
+                onTap: () {
+                  WindChimeHaptics.tap();
+                  setState(() => _step = 2);
+                },
+              )
+            else
+              _primaryPillButton(
+                label: l10n.onboardingNextStep,
+                accent: accent,
+                glass: glass,
+                width: 148,
+                height: 48,
+                onTap: () {
+                  WindChimeHaptics.tap();
+                  setState(() => _step = 2);
+                },
+              ),
+          ],
+        ),
+      ],
+    );
+  }
+
+  Widget _buildOhosStep2Import(
+    WindChimeGlassTheme glass,
+    WindChimeL10n l10n,
+    Color accent,
+  ) {
     return Column(
       children: [
         Expanded(
@@ -687,40 +952,40 @@ class _WindChimeOnboardingOverlayState
                 ),
                 const SizedBox(height: 18),
 
-                // Section A: Audio Output Interface (AAudio / OpenSL ES)
-                WindChimeGlassContainer(
-                  borderRadius: BorderRadius.circular(22),
-                  padding: const EdgeInsets.all(14),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        l10n.onboardingEncoderSection,
-                        style: TextStyle(
-                          fontSize: 13.5,
-                          fontWeight: FontWeight.w700,
-                          color: glass.foregroundStrongColor,
-                        ),
-                      ),
-                      const SizedBox(height: 10),
-                      Row(
-                        children: [
-                          Expanded(
-                            child: _backendCard(
-                              opt: AudioBackendPreferenceDto.aAudio,
-                              selected:
-                                  supportsAAudio &&
-                                  selectedBackend ==
-                                      AudioBackendPreferenceDto.aAudio,
-                              disabled: !supportsAAudio,
-                              icon: WindChimeIconData.windChimeBell,
-                              glass: glass,
-                              l10n: l10n,
-                              accent: accent,
-                            ),
+                // Section A: Audio Output Interface (Android only; OHOS uses sole native OHAudio per D3/D-5)
+                if (!WindChimePlatformBridge.instance.isOhosHost) ...[
+                  WindChimeGlassContainer(
+                    borderRadius: BorderRadius.circular(22),
+                    padding: const EdgeInsets.all(14),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          l10n.onboardingEncoderSection,
+                          style: TextStyle(
+                            fontSize: 13.5,
+                            fontWeight: FontWeight.w700,
+                            color: glass.foregroundStrongColor,
                           ),
-                          const SizedBox(width: 10),
-                          if (!WindChimePlatformBridge.instance.isOhosHost)
+                        ),
+                        const SizedBox(height: 10),
+                        Row(
+                          children: [
+                            Expanded(
+                              child: _backendCard(
+                                opt: AudioBackendPreferenceDto.aAudio,
+                                selected:
+                                    supportsAAudio &&
+                                    selectedBackend ==
+                                        AudioBackendPreferenceDto.aAudio,
+                                disabled: !supportsAAudio,
+                                icon: WindChimeIconData.windChimeBell,
+                                glass: glass,
+                                l10n: l10n,
+                                accent: accent,
+                              ),
+                            ),
+                            const SizedBox(width: 10),
                             Expanded(
                               child: _backendCard(
                                 opt: AudioBackendPreferenceDto.openSlEs,
@@ -733,12 +998,13 @@ class _WindChimeOnboardingOverlayState
                                 accent: accent,
                               ),
                             ),
-                        ],
-                      ),
-                    ],
+                          ],
+                        ),
+                      ],
+                    ),
                   ),
-                ),
-                const SizedBox(height: 14),
+                  const SizedBox(height: 14),
+                ],
 
                 // Section B: Theme Accent Color Swatches + Live Hue Bar
                 WindChimeGlassContainer(

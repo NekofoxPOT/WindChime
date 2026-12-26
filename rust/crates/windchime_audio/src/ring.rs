@@ -10,22 +10,23 @@ use std::sync::Arc;
 use rtrb::{Consumer, Producer, RingBuffer};
 use windchime_dsp::MicroFade;
 
-/// Default ring buffer capacity (4 s of interleaved stereo f32 @ 48 kHz = 384,000 samples).
+/// Default ring buffer capacity (1.0 s of interleaved stereo f32 @ 48 kHz = 96,000 samples).
 ///
-/// Must comfortably exceed whatever chunk the OS pulls per callback: HarmonyOS/Android run
-/// music streams on offload/low-power pipes that may request over a second of audio in one
-/// go, so a 200 ms ring starves instantly and turns into audible dropouts.
-pub const DEFAULT_RING_SAMPLES: usize = 384_000;
+/// Gives a generous cushion against background scheduler jitter and OS burst reads without
+/// adding excessive seek/memory latency.
+pub const DEFAULT_RING_SAMPLES: usize = 96_000;
 
-/// Samples that must be buffered before the renderer is (re)started, so a seek or a track
-/// change never starts the hardware on an almost-empty ring.
-pub const START_PREFILL_SAMPLES: usize = 96_000;
+/// Samples that must be buffered before the renderer is (re)started (~170 ms stereo @ 48 kHz),
+/// preventing underruns on the very first hardware callback while keeping cold start snappy.
+pub const START_PREFILL_SAMPLES: usize = 16_384;
 
 /// Atomic-only shared control block bridging control/decode threads and the RT callback.
 #[derive(Debug)]
 pub struct RealtimeSharedState {
     playing: AtomicBool,
+    starting: AtomicBool,
     volume_bits: AtomicU32,
+    duck_gain_bits: AtomicU32,
     played_frames: AtomicU64,
     callback_ticks: AtomicU64,
     xrun_count: AtomicU64,
@@ -39,7 +40,9 @@ impl RealtimeSharedState {
     pub fn new(initial_sample_rate_hz: u32) -> Self {
         Self {
             playing: AtomicBool::new(false),
+            starting: AtomicBool::new(false),
             volume_bits: AtomicU32::new(1.0_f32.to_bits()),
+            duck_gain_bits: AtomicU32::new(1.0_f32.to_bits()),
             played_frames: AtomicU64::new(0),
             callback_ticks: AtomicU64::new(0),
             xrun_count: AtomicU64::new(0),
@@ -56,6 +59,14 @@ impl RealtimeSharedState {
         self.playing.load(Ordering::Acquire)
     }
 
+    pub fn set_starting(&self, starting: bool) {
+        self.starting.store(starting, Ordering::Release);
+    }
+
+    pub fn is_starting(&self) -> bool {
+        self.starting.load(Ordering::Acquire)
+    }
+
     pub fn set_volume(&self, volume: f32) {
         let clamped = if volume.is_finite() {
             volume.clamp(0.0, 1.0)
@@ -67,6 +78,21 @@ impl RealtimeSharedState {
 
     pub fn volume(&self) -> f32 {
         f32::from_bits(self.volume_bits.load(Ordering::Acquire))
+    }
+
+    /// Sets temporary audio-focus ducking multiplier (`0.0..=1.0`) without overwriting user volume.
+    pub fn set_duck_gain(&self, gain: f32) {
+        let clamped = if gain.is_finite() {
+            gain.clamp(0.0, 1.0)
+        } else {
+            1.0
+        };
+        self.duck_gain_bits
+            .store(clamped.to_bits(), Ordering::Release);
+    }
+
+    pub fn duck_gain(&self) -> f32 {
+        f32::from_bits(self.duck_gain_bits.load(Ordering::Acquire))
     }
 
     /// Marks every sample written strictly before `total_written_samples` as stale.
@@ -191,7 +217,7 @@ impl RealtimeConsumer {
             return;
         }
 
-        let vol = f32::from_bits(self.shared.volume_bits.load(Ordering::Acquire));
+        let vol = self.shared.volume() * self.shared.duck_gain();
         let needed = out_interleaved.len();
         let available = self.consumer.slots();
         let to_read = needed.min(available) & !1; // Keep stereo pair alignment
@@ -239,4 +265,44 @@ pub fn create_realtime_channel(
     let shared = Arc::new(RealtimeSharedState::new(initial_sample_rate_hz));
     let rt_cons = RealtimeConsumer::new(cons, Arc::clone(&shared));
     (prod, rt_cons, shared)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn duck_gain_scales_output_without_overwriting_volume() {
+        let (mut prod, mut cons, shared) = create_realtime_channel(4096, 48_000);
+        shared.set_volume(0.8);
+        shared.set_duck_gain(0.25);
+        shared.set_playing(true);
+
+        // Push 1024 interleaved stereo samples (> 5 ms micro-fade at 48 kHz = 480 samples)
+        let input = vec![1.0_f32; 1024];
+        let mut chunk = prod.write_chunk(input.len()).unwrap();
+        chunk.as_mut_slices().0.copy_from_slice(&input);
+        chunk.commit_all();
+
+        let mut out = vec![0.0_f32; 1024];
+        cons.fill_stereo_output(&mut out);
+
+        assert!((shared.volume() - 0.8).abs() < 1e-6);
+        assert!((shared.duck_gain() - 0.25).abs() < 1e-6);
+        // After micro-fade completes, steady-state sample equals 0.8 * 0.25 = 0.2
+        assert!((out[out.len() - 1] - 0.2).abs() < 1e-4);
+
+        shared.set_duck_gain(f32::NAN);
+        assert!((shared.duck_gain() - 1.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn starting_flag_defaults_false_and_toggles() {
+        let (_, _, shared) = create_realtime_channel(4096, 48_000);
+        assert!(!shared.is_starting());
+        shared.set_starting(true);
+        assert!(shared.is_starting());
+        shared.set_starting(false);
+        assert!(!shared.is_starting());
+    }
 }

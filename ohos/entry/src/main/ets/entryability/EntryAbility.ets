@@ -4,27 +4,49 @@ import MethodChannel, {
   MethodResult
 } from '@ohos/flutter_ohos/src/main/ets/plugin/common/MethodChannel';
 import MethodCall from '@ohos/flutter_ohos/src/main/ets/plugin/common/MethodCall';
-import picker from '@ohos.file.picker';
-import { fileIo as fs, fileUri } from '@kit.CoreFileKit';
-import promptAction from '@ohos.promptAction';
+import { picker, fileIo as fs, fileUri } from '@kit.CoreFileKit';
+import { photoAccessHelper } from '@kit.MediaLibraryKit';
 import { audio } from '@kit.AudioKit';
 import { vibrator } from '@kit.SensorServiceKit';
 import { BusinessError } from '@kit.BasicServicesKit';
 import { MediaSessionBridge, MediaStatePayload } from './MediaSessionBridge';
 
 const PLATFORM_CHANNEL = 'com.nekofox.windchime/platform';
+const VOLUME_SELF_ECHO_SUPPRESS_MS = 350;
+const DOCUMENT_AUDIO_FILTER: string[] = [
+  'Audio|.mp3,.flac,.wav,.m4a,.aac,.ogg,.alac,.aiff,.ape,.dsf,.dff,.m3u,.m3u8'
+];
+
+interface VolumeSnapshot {
+  min: number;
+  current: number;
+  max: number;
+  stepUnit: number;
+}
+
+interface DestinationTarget {
+  destPath: string;
+  skipCopy: boolean;
+}
 
 /**
  * HarmonyOS host for the Flutter shell.
  *
  * - sandbox directories for the Rust engine (`getFilesDir` / `getCacheDir`)
- * - audio import through the system `AudioViewPicker` (copy into sandbox)
- * - native toasts via `promptAction`
- * - external links via `UIAbilityContext.openLink`
+ * - audio import via `DocumentViewPicker` (or `AudioViewPicker`) copied into app sandbox
+ * - avatar picking via `photoAccessHelper.PhotoViewPicker` staged into `cacheDir`
+ * - system media volume driven exclusively by off-screen `AVVolumePanel` + `streamVolumeChange`
+ * - native haptics via API 18+ `VibratorPatternBuilder` with intensity control
+ * - AVSession + `audioPlayback` continuous task bridge
+ * - `moveAbilityToBackground` and clean lifecycle teardown
  */
 export default class EntryAbility extends FlutterAbility {
   private platformChannel: MethodChannel | null = null;
   private mediaSession: MediaSessionBridge | null = null;
+  private streamVolumeListener: ((event: audio.StreamVolumeEvent) => void) | null = null;
+  private lastAppVolumeSetMs: number = 0;
+  private startupDownloadPrompted: boolean = false;
+  private cleanedUp: boolean = false;
 
   private emitMediaCommand(command: string, positionMs: number, reason: string): void {
     this.platformChannel?.invokeMethod('onMediaCommand', {
@@ -63,6 +85,14 @@ export default class EntryAbility extends FlutterAbility {
     return raw;
   }
 
+  private parseBool(call: MethodCall, key: string, fallback: boolean): boolean {
+    const raw = `${call.argument(key)}`;
+    if (raw === 'null' || raw === 'undefined' || raw.length === 0) {
+      return fallback;
+    }
+    return raw === 'true';
+  }
+
   private syncMediaState(call: MethodCall, result: MethodResult): void {
     const payload = new MediaStatePayload();
     payload.trackId = this.parseNumber(call, 'trackId', -1);
@@ -72,19 +102,32 @@ export default class EntryAbility extends FlutterAbility {
     payload.coverPath = this.parseText(call, 'coverPath', '');
     payload.durationMs = this.parseNumber(call, 'durationMs', 0);
     payload.positionMs = this.parseNumber(call, 'positionMs', 0);
-    payload.isPlaying = this.parseText(call, 'isPlaying', 'false') === 'true';
-    payload.isFavorite = this.parseText(call, 'isFavorite', 'false') === 'true';
+    payload.isPlaying = this.parseBool(call, 'isPlaying', false);
+    payload.isFavorite = this.parseBool(call, 'isFavorite', false);
     payload.playMode = this.parseText(call, 'playMode', 'listLoop');
+    payload.lyric = this.parseText(call, 'lyric', '');
     payload.reason = this.parseText(call, 'reason', 'state');
     this.ensureMediaSession().sync(payload)
       .then(() => result.success(null))
       .catch(() => result.success(null));
   }
 
-  onDestroy(): void {
+  private cleanupHostResources(): void {
+    if (this.cleanedUp) {
+      return;
+    }
+    this.cleanedUp = true;
+    this.unregisterVolumeListener();
     if (this.mediaSession !== null) {
       this.mediaSession.release().catch(() => {});
+      this.mediaSession = null;
     }
+  }
+
+  onDestroy(): void {
+    this.cleanupHostResources();
+    this.platformChannel?.setMethodCallHandler(null);
+    this.platformChannel = null;
     super.onDestroy();
   }
 
@@ -103,7 +146,8 @@ export default class EntryAbility extends FlutterAbility {
             result.success(this.context.cacheDir);
             break;
           case 'showToast':
-            this.showToast(call, result);
+            // Flutter renders WindChime's native liquid-glass toast overlay.
+            result.success(null);
             break;
           case 'importSongs':
             this.importSongs(call, result);
@@ -112,7 +156,10 @@ export default class EntryAbility extends FlutterAbility {
             this.openExternalUrl(call, result);
             break;
           case 'ensureDownloadDir':
-            this.ensureDownloadDir(result);
+            this.ensureDownloadDir(call, result);
+            break;
+          case 'moveToBackground':
+            this.moveToBackground(result);
             break;
           case 'exitApp':
             this.exitApp(result);
@@ -146,59 +193,174 @@ export default class EntryAbility extends FlutterAbility {
     });
   }
 
-  private showToast(call: MethodCall, result: MethodResult): void {
-    const rawMessage = `${call.argument('message')}`;
-    const message = rawMessage === 'null' || rawMessage === 'undefined' ? '' : rawMessage;
-    if (message.length === 0) {
-      result.success(null);
-      return;
-    }
-    try {
-      promptAction.showToast({ message: message, duration: 3000 });
-      result.success(null);
-    } catch (error) {
-      result.error('TOAST_FAILED', `${error}`, null);
-    }
-  }
-
   private tryEnsureDir(dir: string): string {
     try {
-      fs.accessSync(dir);
-      return '';
-    } catch (accessError) {
+      if (fs.accessSync(dir)) {
+        return '';
+      }
+    } catch (_accessError) {
       // Directory does not exist yet.
     }
     try {
-      fs.mkdirSync(dir);
+      fs.mkdirSync(dir, true);
       return '';
     } catch (error) {
       return `${error}`;
     }
   }
-  private async importSongs(call: MethodCall, result: MethodResult): Promise<void> {
+
+  private isReadableDir(dir: string): boolean {
     try {
-      const options = new picker.AudioSelectOptions();
-      options.maxSelectNumber = 100;
-      const audioPicker = new picker.AudioViewPicker(this.context);
-      const uris = await audioPicker.select(options);
-      const paths: string[] = [];
-      for (const uri of uris) {
+      if (!fs.statSync(dir).isDirectory()) {
+        return false;
+      }
+      fs.listFileSync(dir);
+      return true;
+    } catch (_error) {
+      return false;
+    }
+  }
+
+  private async copyUriToDest(uri: string, destPath: string): Promise<void> {
+    let srcFile: fs.File | null = null;
+    let dstFile: fs.File | null = null;
+    try {
+      srcFile = fs.openSync(uri, fs.OpenMode.READ_ONLY);
+      dstFile = fs.openSync(
+        destPath,
+        fs.OpenMode.READ_WRITE | fs.OpenMode.CREATE | fs.OpenMode.TRUNC
+      );
+      await fs.copyFile(srcFile.fd, dstFile.fd);
+    } finally {
+      if (srcFile !== null) {
         try {
-          paths.push(new fileUri.FileUri(uri).path);
-        } catch (error) {
-          console.error(`[WindChime] resolve uri failed: ${error}`);
+          fs.closeSync(srcFile);
+        } catch (_e) {
+          // Safe ignore
         }
       }
-      result.success(paths);
+      if (dstFile !== null) {
+        try {
+          fs.closeSync(dstFile);
+        } catch (_e) {
+          // Safe ignore
+        }
+      }
+    }
+  }
+
+  private extractSafeFileName(uri: string, fallbackIndex: number): string {
+    let rawName = '';
+    try {
+      const fUri = new fileUri.FileUri(uri);
+      rawName = fUri.name;
+    } catch (_error) {
+      const decoded = decodeURIComponent(uri);
+      const slashIdx = decoded.lastIndexOf('/');
+      rawName = slashIdx >= 0 ? decoded.substring(slashIdx + 1) : decoded;
+    }
+    const cleaned = rawName.replace(/[\\/:*?"<>|]/g, '_').trim();
+    return cleaned.length > 0 ? cleaned : `imported_${Date.now()}_${fallbackIndex}`;
+  }
+
+  private resolveDestinationPath(baseDir: string, fileName: string, srcSize: number): DestinationTarget {
+    const dotIdx = fileName.lastIndexOf('.');
+    const stem = dotIdx > 0 ? fileName.substring(0, dotIdx) : fileName;
+    const ext = dotIdx > 0 ? fileName.substring(dotIdx) : '';
+
+    let candidate = `${baseDir}/${fileName}`;
+    let suffix = 2;
+    while (true) {
+      try {
+        const existing = fs.statSync(candidate);
+        if (existing.isFile() && srcSize > 0 && existing.size === srcSize) {
+          return { destPath: candidate, skipCopy: true };
+        }
+        candidate = `${baseDir}/${stem}_(${suffix})${ext}`;
+        suffix++;
+      } catch (_notExists) {
+        return { destPath: candidate, skipCopy: false };
+      }
+    }
+  }
+
+  private getUriFileSize(uri: string): number {
+    let srcFile: fs.File | null = null;
+    try {
+      srcFile = fs.openSync(uri, fs.OpenMode.READ_ONLY);
+      return fs.statSync(srcFile.fd).size;
+    } catch (_error) {
+      return 0;
+    } finally {
+      if (srcFile !== null) {
+        try {
+          fs.closeSync(srcFile);
+        } catch (_e) {
+          // Safe ignore
+        }
+      }
+    }
+  }
+
+  private async importSongs(call: MethodCall, result: MethodResult): Promise<void> {
+    try {
+      const mode = this.parseText(call, 'mode', 'audio');
+      let uris: string[] = [];
+      if (mode === 'document') {
+        const options = new picker.DocumentSelectOptions();
+        options.maxSelectNumber = 100;
+        options.fileSuffixFilters = DOCUMENT_AUDIO_FILTER;
+        const docPicker = new picker.DocumentViewPicker(this.context);
+        uris = await docPicker.select(options);
+      } else {
+        const options = new picker.AudioSelectOptions();
+        options.maxSelectNumber = 500;
+        const audioPicker = new picker.AudioViewPicker(this.context);
+        uris = await audioPicker.select(options);
+      }
+
+      if (uris.length === 0) {
+        result.success([]);
+        return;
+      }
+
+      const externalDir = `${this.context.filesDir}/external_songs`;
+      const dirErr = this.tryEnsureDir(externalDir);
+      if (dirErr.length > 0) {
+        result.error('IMPORT_FAILED', dirErr, null);
+        return;
+      }
+
+      const copiedPaths: string[] = [];
+      let lastCopyError = '';
+      for (let i = 0; i < uris.length; i++) {
+        const uri = uris[i];
+        try {
+          const safeName = this.extractSafeFileName(uri, i);
+          const srcSize = this.getUriFileSize(uri);
+          const target = this.resolveDestinationPath(externalDir, safeName, srcSize);
+          if (!target.skipCopy) {
+            await this.copyUriToDest(uri, target.destPath);
+          }
+          copiedPaths.push(target.destPath);
+        } catch (error) {
+          lastCopyError = `${error}`;
+          console.error(`[WindChime] copy imported song failed (${uri}): ${error}`);
+        }
+      }
+      if (copiedPaths.length === 0 && lastCopyError.length > 0) {
+        result.error('IMPORT_FAILED', lastCopyError, null);
+        return;
+      }
+      result.success(copiedPaths);
     } catch (error) {
       result.error('IMPORT_FAILED', `${error}`, null);
     }
   }
+
   private async openExternalUrl(call: MethodCall, result: MethodResult): Promise<void> {
-    const rawUrl = `${call.argument('url')}`;
-    const rawFallback = `${call.argument('fallbackUrl')}`;
-    const url = rawUrl === 'null' || rawUrl === 'undefined' ? '' : rawUrl;
-    const fallback = rawFallback === 'null' || rawFallback === 'undefined' ? '' : rawFallback;
+    const url = this.parseText(call, 'url', '');
+    const fallback = this.parseText(call, 'fallbackUrl', '');
     if (url.length === 0 && fallback.length === 0) {
       result.success(false);
       return;
@@ -224,54 +386,75 @@ export default class EntryAbility extends FlutterAbility {
     result.success(false);
   }
 
-  private downloadPickerTried = false;
+  private async ensureDownloadDir(call: MethodCall, result: MethodResult): Promise<void> {
+    const allowPicker = this.parseBool(call, 'allowPicker', true);
+    const bundleName = this.context.abilityInfo.bundleName;
+    const primaryUri = `file://docs/storage/Users/currentUser/Download/${bundleName}`;
+    let primaryPath = '';
+    try {
+      primaryPath = new fileUri.FileUri(primaryUri).path;
+    } catch (_error) {
+      primaryPath = '';
+    }
 
-  private async ensureDownloadDir(result: MethodResult): Promise<void> {
-    const candidates: string[] = [
-      '/storage/media/100/local/files/Docs/Download/com.nekofox.windchime',
-      new fileUri.FileUri('file://docs/storage/Users/currentUser/Download/com.nekofox.windchime').path
-    ];
-
-    const tryResolve = (): string => {
-      for (const path of candidates) {
-        try {
-          if (fs.statSync(path).isDirectory()) {
-            return path;
-          }
-        } catch (statError) {
-          // Try to create below.
+    const resolvePrimary = (): string => {
+      if (primaryPath.length === 0) {
+        return '';
+      }
+      if (this.isReadableDir(primaryPath)) {
+        return primaryPath;
+      }
+      try {
+        fs.mkdirSync(primaryPath, true);
+        if (this.isReadableDir(primaryPath)) {
+          return primaryPath;
         }
-        try {
-          fs.mkdirSync(path);
-          if (fs.statSync(path).isDirectory()) {
-            return path;
-          }
-        } catch (mkdirError) {
-          // Continue to next candidate.
-        }
+      } catch (_mkdirError) {
+        // Needs user DOWNLOAD grant below.
       }
       return '';
     };
 
-    const existing = tryResolve();
+    const existing = resolvePrimary();
     if (existing.length > 0) {
       result.success(existing);
       return;
     }
 
-    // LinMusic mechanism: `DocumentViewPicker.save({ pickerMode: DOWNLOAD })` lets the
-    // system create/grant access to the public Download folder once per install.
-    if (!this.downloadPickerTried) {
-      this.downloadPickerTried = true;
+    const isExplicitRetry = call.argument('allowPicker') !== undefined && allowPicker;
+    const shouldPrompt = allowPicker && (isExplicitRetry || !this.startupDownloadPrompted);
+    if (shouldPrompt) {
+      this.startupDownloadPrompted = true;
       try {
         const saveOptions = new picker.DocumentSaveOptions();
         saveOptions.pickerMode = picker.DocumentPickerMode.DOWNLOAD;
         const docPicker = new picker.DocumentViewPicker(this.context);
-        await docPicker.save(saveOptions);
+        const grantedUris = await docPicker.save(saveOptions);
+        if (grantedUris.length > 0) {
+          try {
+            let grantedPath = new fileUri.FileUri(grantedUris[0]).path;
+            try {
+              if (!fs.statSync(grantedPath).isDirectory()) {
+                const slashIdx = grantedPath.lastIndexOf('/');
+                if (slashIdx > 0) {
+                  grantedPath = grantedPath.substring(0, slashIdx);
+                }
+              }
+            } catch (_statErr) {
+              // Ignore and check primaryPath next.
+            }
+            if (this.isReadableDir(grantedPath)) {
+              result.success(grantedPath);
+              return;
+            }
+          } catch (uriErr) {
+            console.error(`[WindChime] resolve granted download uri failed: ${uriErr}`);
+          }
+        }
       } catch (pickerError) {
         console.error(`[WindChime] download picker failed: ${pickerError}`);
       }
-      const granted = tryResolve();
+      const granted = resolvePrimary();
       if (granted.length > 0) {
         result.success(granted);
         return;
@@ -286,89 +469,100 @@ export default class EntryAbility extends FlutterAbility {
     }
     result.error('DOWNLOAD_DIR_FAILED', sandboxError, null);
   }
+
+  private moveToBackground(result: MethodResult): void {
+    this.context.moveAbilityToBackground()
+      .then(() => result.success(null))
+      .catch((error: BusinessError) => {
+        console.error(`[WindChime] moveAbilityToBackground failed: ${error.code} ${error.message}`);
+        result.success(null);
+      });
+  }
+
   private exitApp(result: MethodResult): void {
     try {
+      this.cleanupHostResources();
       result.success(null);
-      this.context.terminateSelf();
+      this.context.terminateSelf().catch(() => {});
     } catch (error) {
       result.error('EXIT_FAILED', `${error}`, null);
     }
   }
 
-  private async readVolume(type: audio.AudioVolumeType): Promise<number[]> {
-    const manager = audio.getAudioManager().getVolumeManager();
-    const group = await manager.getVolumeGroupManager(audio.DEFAULT_VOLUME_GROUP_ID);
-    const current = await group.getVolume(type);
-    const max = await group.getMaxVolume(type);
-    const min = await group.getMinVolume(type);
-    return [min, current, max];
+  private readMediaVolume(): VolumeSnapshot {
+    const vm = audio.getAudioManager().getVolumeManager();
+    const min = vm.getMinVolumeByStream(audio.StreamUsage.STREAM_USAGE_MUSIC);
+    const max = Math.max(min + 1, vm.getMaxVolumeByStream(audio.StreamUsage.STREAM_USAGE_MUSIC));
+    const current = Math.min(
+      Math.max(vm.getVolumeByStream(audio.StreamUsage.STREAM_USAGE_MUSIC), min),
+      max
+    );
+    return { min: min, current: current, max: max, stepUnit: 1 };
   }
 
-  private async getSystemVolume(result: MethodResult): Promise<void> {
-    try {
-      const values = await this.readVolume(audio.AudioVolumeType.MEDIA);
-      result.success({ min: values[0], current: values[1], max: values[2], stepUnit: 1 });
-    } catch (error) {
-      result.error('VOLUME_FAILED', `${error}`, null);
-    }
-  }
-
-  private async setSystemVolume(call: MethodCall, result: MethodResult): Promise<void> {
-    try {
-      const rawLevel = `${call.argument('level')}`;
-      const level = Number(rawLevel);
-      const manager = audio.getAudioManager().getVolumeManager();
-      const group = await manager.getVolumeGroupManager(audio.DEFAULT_VOLUME_GROUP_ID);
-      if (!Number.isNaN(level)) {
-        AppStorage.setOrCreate('systemVolumeLevel', Math.round(level));
-        try {
-          await audio.getAudioManager().setVolume(
-            audio.AudioVolumeType.MEDIA,
-            Math.round(level)
-          );
-        } catch (volumeError) {
-          console.error(`[WindChime] setVolume failed: ${volumeError}`);
-        }
+  private unregisterVolumeListener(): void {
+    if (this.streamVolumeListener !== null) {
+      try {
+        const vm = audio.getAudioManager().getVolumeManager();
+        vm.off('streamVolumeChange', this.streamVolumeListener);
+      } catch (_error) {
+        // Safe ignore
       }
-      const values = await this.readVolume(audio.AudioVolumeType.MEDIA);
-      AppStorage.setOrCreate('systemVolumeLevel', values[1]);
-      result.success({ min: values[0], current: values[1], max: values[2], stepUnit: 1 });
+      this.streamVolumeListener = null;
+    }
+  }
+
+  private getSystemVolume(result: MethodResult): void {
+    try {
+      result.success(this.readMediaVolume());
     } catch (error) {
       result.error('VOLUME_FAILED', `${error}`, null);
     }
   }
 
-  private volumeListener: ((event: audio.VolumeEvent) => void) | null = null;
-
-  private async setHardwareVolumeObservation(call: MethodCall, result: MethodResult): Promise<void> {
+  private setSystemVolume(call: MethodCall, result: MethodResult): void {
     try {
-      const rawEnabled = `${call.argument('enabled')}`;
-      const enabled = rawEnabled === 'true';
-      const manager = audio.getAudioManager().getVolumeManager();
+      const snap = this.readMediaVolume();
+      const rawLevel = this.parseNumber(call, 'level', snap.current);
+      const target = Math.min(Math.max(Math.round(rawLevel), snap.min), snap.max);
+      // Record timestamp before updating AVVolumePanel so OS echoes do not fight dragging.
+      this.lastAppVolumeSetMs = Date.now();
+      AppStorage.setOrCreate('systemVolumeLevel', target);
+      AppStorage.setOrCreate('volumePanelVisible', true);
+      // Return target immediately — never read back the stale OS volume and overwrite AppStorage.
+      result.success({ min: snap.min, current: target, max: snap.max, stepUnit: 1 });
+    } catch (error) {
+      result.error('VOLUME_FAILED', `${error}`, null);
+    }
+  }
+
+  private setHardwareVolumeObservation(call: MethodCall, result: MethodResult): void {
+    try {
+      const enabled = this.parseBool(call, 'enabled', false);
+      const vm = audio.getAudioManager().getVolumeManager();
       if (enabled) {
-        if (this.volumeListener === null) {
-          this.volumeListener = (event: audio.VolumeEvent) => {
-            if (event.volumeType !== audio.AudioVolumeType.MEDIA) {
+        if (this.streamVolumeListener === null) {
+          this.streamVolumeListener = (event: audio.StreamVolumeEvent) => {
+            if (event.streamUsage !== audio.StreamUsage.STREAM_USAGE_MUSIC) {
               return;
             }
-            this.readVolume(audio.AudioVolumeType.MEDIA).then((values) => {
-              AppStorage.setOrCreate('systemVolumeLevel', values[1]);
-              this.platformChannel?.invokeMethod('onHardwareVolumeChanged', {
-                min: values[0],
-                current: values[1],
-                max: values[2],
-                stepUnit: 1
-              });
-            }).catch(() => {});
+            if (Date.now() - this.lastAppVolumeSetMs < VOLUME_SELF_ECHO_SUPPRESS_MS) {
+              return;
+            }
+            try {
+              const snap = this.readMediaVolume();
+              AppStorage.setOrCreate('systemVolumeLevel', snap.current);
+              this.platformChannel?.invokeMethod('onHardwareVolumeChanged', snap);
+            } catch (_readError) {
+              // Safe ignore
+            }
           };
-          manager.on('volumeChange', this.volumeListener);
+          vm.on('streamVolumeChange', audio.StreamUsage.STREAM_USAGE_MUSIC, this.streamVolumeListener);
         }
-      } else if (this.volumeListener !== null) {
-        manager.off('volumeChange', this.volumeListener);
-        this.volumeListener = null;
+      } else {
+        this.unregisterVolumeListener();
       }
-      const values = await this.readVolume(audio.AudioVolumeType.MEDIA);
-      result.success({ min: values[0], current: values[1], max: values[2], stepUnit: 1 });
+      result.success(this.readMediaVolume());
     } catch (error) {
       result.error('VOLUME_FAILED', `${error}`, null);
     }
@@ -376,48 +570,73 @@ export default class EntryAbility extends FlutterAbility {
 
   private async pickAvatar(result: MethodResult): Promise<void> {
     try {
-      const options = new picker.PhotoSelectOptions();
-      options.MIMEType = picker.PhotoViewMIMETypes.IMAGE_TYPE;
+      const options = new photoAccessHelper.PhotoSelectOptions();
+      options.MIMEType = photoAccessHelper.PhotoViewMIMETypes.IMAGE_TYPE;
       options.maxSelectNumber = 1;
-      const photoPicker = new picker.PhotoViewPicker(this.context);
+      const photoPicker = new photoAccessHelper.PhotoViewPicker();
       const selectResult = await photoPicker.select(options);
       const uris = selectResult.photoUris;
       if (uris.length === 0) {
         result.success('');
         return;
       }
-      const srcPath = new fileUri.FileUri(uris[0]).path;
-      const dest = `${this.context.filesDir}/avatar.img`;
-      await fs.copyFile(srcPath, dest);
-      result.success(dest);
+      // Stage into cacheDir so cancelling the crop modal never overwrites the existing avatar.
+      this.tryEnsureDir(this.context.cacheDir);
+      const stagedPath = `${this.context.cacheDir}/avatar_crop_src_${Date.now()}.img`;
+      await this.copyUriToDest(uris[0], stagedPath);
+      result.success(stagedPath);
     } catch (error) {
       result.error('AVATAR_FAILED', `${error}`, null);
     }
   }
 
   private setVolumePanelVisible(call: MethodCall, result: MethodResult): void {
-    const rawVisible = `${call.argument('visible')}`;
-    AppStorage.setOrCreate('volumePanelVisible', rawVisible === 'true');
-    this.readVolume(audio.AudioVolumeType.MEDIA)
-      .then((values) => AppStorage.setOrCreate('systemVolumeLevel', values[1]))
-      .catch(() => {});
+    const visible = this.parseBool(call, 'visible', false);
+    if (visible) {
+      try {
+        const snap = this.readMediaVolume();
+        // Seed real OS volume BEFORE mounting AVVolumePanel to avoid zero-mute flash.
+        AppStorage.setOrCreate('systemVolumeLevel', snap.current);
+      } catch (_error) {
+        // Safe ignore
+      }
+    }
+    AppStorage.setOrCreate('volumePanelVisible', visible);
     result.success(null);
   }
 
   private vibrate(call: MethodCall, result: MethodResult): void {
     try {
-      const raw = `${call.argument('durationMs')}`;
-      const parsed = Number(raw);
-      const durationMs = Number.isNaN(parsed)
-        ? 16
-        : Math.round(Math.min(Math.max(parsed, 5), 60));
-      vibrator.startVibration(
-        { type: 'time', duration: durationMs },
-        { usage: 'touch' }
-      ).then(() => result.success(null)).catch((error: BusinessError) => {
-        console.error(`[WindChime] vibrate failed: ${error.code} ${error.message}`);
-        result.success(null);
-      });
+      const durationMs = Math.round(
+        Math.min(Math.max(this.parseNumber(call, 'durationMs', 16), 5), 60)
+      );
+      const intensity = Math.round(
+        Math.min(Math.max(this.parseNumber(call, 'intensity', 75), 1), 100)
+      );
+      try {
+        const builder = new vibrator.VibratorPatternBuilder();
+        builder.addContinuousEvent(0, durationMs, { intensity: intensity, frequency: 55 });
+        vibrator.startVibration(
+          { type: 'pattern', pattern: builder.build() },
+          { usage: 'touch' }
+        ).then(() => result.success(null)).catch((_patternErr: BusinessError) => {
+          vibrator.startVibration(
+            { type: 'time', duration: durationMs },
+            { usage: 'touch' }
+          ).then(() => result.success(null)).catch((error: BusinessError) => {
+            console.error(`[WindChime] vibrate failed: ${error.code} ${error.message}`);
+            result.success(null);
+          });
+        });
+      } catch (_builderError) {
+        vibrator.startVibration(
+          { type: 'time', duration: durationMs },
+          { usage: 'touch' }
+        ).then(() => result.success(null)).catch((error: BusinessError) => {
+          console.error(`[WindChime] vibrate failed: ${error.code} ${error.message}`);
+          result.success(null);
+        });
+      }
     } catch (error) {
       console.error(`[WindChime] vibrate exception: ${error}`);
       result.success(null);

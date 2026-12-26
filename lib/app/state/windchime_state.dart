@@ -1,10 +1,10 @@
 import 'dart:async';
 import 'dart:io';
 
-import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path_provider/path_provider.dart';
+import 'package:windchime/app/platform/lyrics_lrc_formatter.dart';
 import 'package:windchime/app/platform/platform_bridge.dart';
 import 'package:windchime/app/platform/windchime_haptics.dart';
 import 'package:windchime/app/shell/navigation_state.dart';
@@ -415,6 +415,19 @@ class UiPrefsState {
   static const List<LibraryTabEntry> defaultTabs = [
     LibraryTabEntry(id: LibraryTabId.all, enabled: true),
     LibraryTabEntry(id: LibraryTabId.folders, enabled: true),
+    LibraryTabEntry(id: LibraryTabId.playlists, enabled: true),
+    LibraryTabEntry(id: LibraryTabId.favorites, enabled: true),
+    LibraryTabEntry(id: LibraryTabId.artists, enabled: true),
+    LibraryTabEntry(id: LibraryTabId.albums, enabled: true),
+    LibraryTabEntry(id: LibraryTabId.albumArtists, enabled: true),
+    LibraryTabEntry(id: LibraryTabId.genres, enabled: true),
+    LibraryTabEntry(id: LibraryTabId.hiRes, enabled: true),
+    LibraryTabEntry(id: LibraryTabId.dsd, enabled: true),
+  ];
+
+  static const List<LibraryTabEntry> ohosDefaultTabs = [
+    LibraryTabEntry(id: LibraryTabId.all, enabled: true),
+    LibraryTabEntry(id: LibraryTabId.folders, enabled: true),
     LibraryTabEntry(id: LibraryTabId.externalTracks, enabled: true),
     LibraryTabEntry(id: LibraryTabId.playlists, enabled: true),
     LibraryTabEntry(id: LibraryTabId.favorites, enabled: true),
@@ -425,6 +438,11 @@ class UiPrefsState {
     LibraryTabEntry(id: LibraryTabId.hiRes, enabled: true),
     LibraryTabEntry(id: LibraryTabId.dsd, enabled: true),
   ];
+
+  static List<LibraryTabEntry> get platformDefaultTabs =>
+      WindChimePlatformBridge.instance.isOhosHost
+      ? ohosDefaultTabs
+      : defaultTabs;
 
   static const double minLyricsFontSize = 14.0;
   static const double maxLyricsFontSize = 28.0;
@@ -1064,12 +1082,6 @@ class ToastNotifier extends Notifier<ToastViewState> {
     Duration duration = const Duration(milliseconds: 2200),
   }) {
     if (message.trim().isEmpty) return;
-    if (WindChimePlatformBridge.instance.isOhosHost) {
-      unawaited(
-        WindChimePlatformBridge.instance.showNativeToast(message),
-      );
-      return;
-    }
     _hideTimer?.cancel();
     final nextSeq = state.seq + 1;
     state = ToastViewState(message: message, visible: true, seq: nextSeq);
@@ -1092,7 +1104,7 @@ final toastProvider = NotifierProvider<ToastNotifier, ToastViewState>(
 class UiPrefsNotifier extends Notifier<UiPrefsState> {
   @override
   UiPrefsState build() {
-    const initial = UiPrefsState();
+    final initial = UiPrefsState(tabs: UiPrefsState.platformDefaultTabs);
     WindChimeHaptics.configure(
       enabled: initial.hapticEnabled,
       strength: initial.hapticStrength,
@@ -1249,6 +1261,7 @@ class UiPrefsNotifier extends Notifier<UiPrefsState> {
   /// Resets all UI preferences back to fresh-install defaults (Sakura Pink, 50px blur, zh, AAudio/OpenSL ES).
   void resetToDefaults({bool showOnboarding = false}) {
     final next = UiPrefsState(
+      tabs: UiPrefsState.platformDefaultTabs,
       onboardingDone: !showOnboarding,
       supportsAAudio: state.supportsAAudio,
       androidSdkInt: state.androidSdkInt,
@@ -1411,18 +1424,21 @@ class UiPrefsNotifier extends Notifier<UiPrefsState> {
 
   List<LibraryTabEntry>? _parseTabsConfig(String raw) {
     if (raw.trim().isEmpty) return null;
+    final bool isOhos = WindChimePlatformBridge.instance.isOhosHost;
     final seen = <LibraryTabId>{};
     final result = <LibraryTabEntry>[];
     for (final part in raw.split(',')) {
       final pair = part.split(':');
       final id = LibraryTabId.fromKey(pair[0].trim());
-      if (id == null || !seen.add(id)) {
+      if (id == null ||
+          (!isOhos && id == LibraryTabId.externalTracks) ||
+          !seen.add(id)) {
         continue;
       }
       final en = pair.length < 2 || pair[1].trim() != '0';
       result.add(LibraryTabEntry(id: id, enabled: en));
     }
-    for (final fallback in UiPrefsState.defaultTabs) {
+    for (final fallback in UiPrefsState.platformDefaultTabs) {
       if (seen.add(fallback.id)) {
         result.add(fallback);
       }
@@ -1582,9 +1598,12 @@ class WindChimeEngineController {
 
   final Ref _ref;
   final List<StreamSubscription<dynamic>> _subs = [];
+  final List<ProviderSubscription<dynamic>> _providerSubs = [];
   bool _started = false;
   double _preDuckVolume = 1.0;
   int _lastSyncedDurationMs = 0;
+  int _lyricsSyncSeq = 0;
+  bool _needsPositionAnchor = false;
 
   Future<void> start() async {
     if (_started) return;
@@ -1614,10 +1633,6 @@ class WindChimeEngineController {
         coverCacheDir: coverCacheDir,
       );
       await _ensureOhosLibraryRoots(supportDir.path);
-      if (const bool.fromEnvironment('OHOS_SMOKE') &&
-          Platform.operatingSystem == 'ohos') {
-        await _seedOhosSmokeLibrary(supportDir.path);
-      }
       final settings = await rust_set.getAllSettings();
       _ref.read(uiPrefsProvider.notifier).hydrateFromSettings(settings);
       final visibleTabs = _ref.read(uiPrefsProvider).visibleTabs;
@@ -1695,53 +1710,58 @@ class WindChimeEngineController {
 
     await rust_lib.startScan(fullRescan: false);
   }
-  /// Debug-only HarmonyOS smoke harness (`--dart-define=OHOS_SMOKE=true`).
-  ///
-  /// Copies the bundled sine WAV into the internal `download` folder, scans it,
-  /// and starts playback so OHAudio output can be verified on a real device.
-  Future<void> _seedOhosSmokeLibrary(String supportDir) async {
-    final musicDir = Directory('$supportDir/download');
-    await musicDir.create(recursive: true);
-    final target = File('${musicDir.path}/smoke.wav');
-    final data = await rootBundle.load('assets/audio/smoke.wav');
-    await target.writeAsBytes(
-      data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes),
-      flush: true,
-    );
 
-    await rust_lib.startScan(fullRescan: true);
-    for (var attempt = 0; attempt < 40; attempt++) {
-      final page = await rust_lib.queryTracks(
-        filter: const TrackFilterDto.all(),
-        page: const PageRequestDto(offset: 0, limit: 20),
-      );
-      if (page.items.isNotEmpty) {
-        await rust_pb.setQueueFromFilter(
-          filter: const TrackFilterDto.all(),
-          startTrackId: page.items.first.id,
-        );
-        final diag = await rust_app.getAudioDiagnostics();
-        await File('$supportDir/ohos-diag.txt').writeAsString(
-          'backend=${diag.activeBackend}\n'
-          'preferred=${diag.preferredBackend}\n'
-          'source=${diag.sourceSampleRateHz}\n'
-          'output=${diag.actualOutputSampleRateHz}\n'
-          'xrun=${diag.xrunCount}\n'
-          'lastError=${diag.lastError}\n',
-          flush: true,
-        );
-        return;
-      }
-      await Future<void>.delayed(const Duration(milliseconds: 250));
+  Future<void> _loadLyricsAndSyncMedia(
+    int? trackId, {
+    bool forceReload = false,
+  }) async {
+    final seq = ++_lyricsSyncSeq;
+    final priority = _ref.read(uiPrefsProvider).lyricsPriority;
+    await _ref
+        .read(trackLyricsProvider.notifier)
+        .loadForTrack(trackId, priority, forceReload: forceReload);
+    if (seq != _lyricsSyncSeq) return;
+    if (_ref.read(playbackProvider).track?.id != trackId) return;
+    if (WindChimePlatformBridge.instance.isOhosHost) {
+      await _syncAndroidNotification(reason: 'lyrics');
     }
   }
 
   void _subscribeStreams() {
+    _providerSubs.add(
+      _ref.listen<LyricsSourcePriorityDto>(
+        uiPrefsProvider.select((s) => s.lyricsPriority),
+        (_, _) {
+          unawaited(
+            _loadLyricsAndSyncMedia(
+              _ref.read(playbackProvider).track?.id,
+              forceReload: true,
+            ),
+          );
+        },
+      ),
+    );
+    _providerSubs.add(
+      _ref.listen<TrackLyricsViewState>(trackLyricsProvider, (prev, next) {
+        if (!WindChimePlatformBridge.instance.isOhosHost) return;
+        if (next.loading) return;
+        final activeTrackId = _ref.read(playbackProvider).track?.id;
+        if (activeTrackId == null || next.trackId != activeTrackId) return;
+        if (prev?.loading == true || prev?.data != next.data) {
+          unawaited(_syncAndroidNotification(reason: 'lyrics'));
+        }
+      }),
+    );
+
     _subs.add(
       rust_streams.streamPlaybackState().listen((ev) {
         final prev = _ref.read(playbackProvider);
         _ref.read(playbackProvider.notifier).applyPlaybackState(ev);
         final next = _ref.read(playbackProvider);
+        if (prev.status != next.status &&
+            next.status == PlaybackStatusDto.playing) {
+          _needsPositionAnchor = true;
+        }
         if (prev.status != next.status ||
             prev.isFavorite != next.isFavorite ||
             prev.playMode != next.playMode) {
@@ -1768,7 +1788,9 @@ class WindChimeEngineController {
         _ref
             .read(queueProvider.notifier)
             .syncCurrentIndex(ev.queueIndex, ev.generationId);
+        _needsPositionAnchor = ev.track != null;
         _syncAndroidNotification(reason: 'track');
+        unawaited(_loadLyricsAndSyncMedia(ev.track?.id));
         _refreshDiagnostics();
       }),
     );
@@ -1784,6 +1806,14 @@ class WindChimeEngineController {
         final durationMs = ev.durationMs.toInt();
         if (durationMs > 0 && _lastSyncedDurationMs <= 0) {
           _lastSyncedDurationMs = durationMs;
+          unawaited(_syncAndroidNotification(reason: 'state'));
+        }
+        // Re-anchor AVSession position once playback actually ticks past 0 ms
+        // after track start/resume so system lyrics advance in lockstep with audio.
+        if (_needsPositionAnchor &&
+            _ref.read(playbackProvider).isPlaying &&
+            ev.positionMs.toInt() > 0) {
+          _needsPositionAnchor = false;
           unawaited(_syncAndroidNotification(reason: 'state'));
         }
       }),
@@ -1810,7 +1840,14 @@ class WindChimeEngineController {
     _subs.add(
       rust_streams.streamToast().listen((ev) {
         final l10n = WindChimeL10n(_ref.read(uiPrefsProvider).language);
-        _ref.read(toastProvider.notifier).show(l10n.messageForToast(ev));
+        final duration =
+            (ev.code == ToastCodeDto.trackLoadFailedSkipping ||
+                ev.code == ToastCodeDto.circuitBreakerTripped)
+            ? const Duration(milliseconds: 2800)
+            : const Duration(milliseconds: 2200);
+        _ref
+            .read(toastProvider.notifier)
+            .show(l10n.messageForToast(ev), duration: duration);
       }),
     );
   }
@@ -1876,6 +1913,13 @@ class WindChimeEngineController {
     final l10n = WindChimeL10n(_ref.read(uiPrefsProvider).language);
     final durationMs = pos.durationMs > 0 ? pos.durationMs : pb.durationMs;
     _lastSyncedDurationMs = durationMs;
+    var lyric = '';
+    if (WindChimePlatformBridge.instance.isOhosHost && track != null) {
+      final lyricsState = _ref.read(trackLyricsProvider);
+      if (lyricsState.data != null && lyricsState.data!.trackId == track.id) {
+        lyric = formatSimpleLrcForSystem(lyricsState.data);
+      }
+    }
     await WindChimePlatformBridge.instance.syncMediaState(
       trackId: track?.id.toInt() ?? -1,
       title: track?.title ?? l10n.appName,
@@ -1887,6 +1931,7 @@ class WindChimeEngineController {
       isPlaying: pb.isPlaying,
       isFavorite: pb.isFavorite,
       playMode: pb.playMode.name,
+      lyric: lyric,
       reason: reason,
     );
   }
@@ -1980,6 +2025,10 @@ class WindChimeEngineController {
   }
 
   void dispose() {
+    for (final sub in _providerSubs) {
+      sub.close();
+    }
+    _providerSubs.clear();
     for (final sub in _subs) {
       sub.cancel();
     }

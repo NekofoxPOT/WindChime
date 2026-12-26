@@ -1,7 +1,7 @@
 //! Internal runtime state, live lock-free AudioEngine orchestration, and 7-StreamSink hub
 //! backing the `crate::api` FFI contract.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -77,6 +77,10 @@ pub(crate) struct EngineRuntime {
     sleep_stop_after_current_pref: AtomicBool,
     sleep_waiting_track_end: AtomicBool,
     pending_resume_position_ms: AtomicU64,
+    error_skip_seq: AtomicU64,
+    error_skip_delay_ms: AtomicU64,
+    #[cfg(test)]
+    allow_synthetic_tracks: AtomicBool,
     queue_dirty: AtomicBool,
     state_dirty: AtomicBool,
     backend_pref: Mutex<AudioBackendPreferenceDto>,
@@ -132,6 +136,10 @@ impl EngineRuntime {
             sleep_stop_after_current_pref: AtomicBool::new(false),
             sleep_waiting_track_end: AtomicBool::new(false),
             pending_resume_position_ms: AtomicU64::new(0),
+            error_skip_seq: AtomicU64::new(0),
+            error_skip_delay_ms: AtomicU64::new(3_000),
+            #[cfg(test)]
+            allow_synthetic_tracks: AtomicBool::new(false),
             queue_dirty: AtomicBool::new(false),
             state_dirty: AtomicBool::new(false),
             backend_pref: Mutex::new(AudioBackendPreferenceDto::AAudio),
@@ -172,6 +180,26 @@ impl EngineRuntime {
         engine
     }
 
+    fn cancel_pending_error_skip(&self) {
+        self.error_skip_seq.fetch_add(1, Ordering::AcqRel);
+    }
+
+    fn reset_breaker(&self) {
+        if let Ok(mut b) = self.breaker.lock() {
+            b.record_success();
+        }
+    }
+
+    fn halt_playback_for_error(&'static self) {
+        self.cancel_waiting_sleep_timer_on_track_switch();
+        if let Some(engine) = self.audio_engine.get() {
+            engine.stop();
+        }
+        self.pending_resume_position_ms.store(0, Ordering::Release);
+        let _ = self.set_playback_status(PlaybackStatusDto::Stopped);
+        self.persist_playback_snapshot(false);
+    }
+
     fn handle_audio_engine_event(&'static self, event: AudioEngineEvent) {
         match event {
             AudioEngineEvent::TrackStarted {
@@ -179,9 +207,7 @@ impl EngineRuntime {
                 duration_ms,
                 ..
             } => {
-                if let Ok(mut b) = self.breaker.lock() {
-                    b.record_success();
-                }
+                self.reset_breaker();
                 // CRITICAL: NEVER emit a `PositionEvent` with a `generation_id` ahead of
                 // `self.current_generation()`, otherwise `run_ticker_loop()` would emit stale
                 // generation IDs that Flutter drops forever (progress bar freeze after gapless)!
@@ -224,22 +250,84 @@ impl EngineRuntime {
                     let _ = self.navigate_next(false);
                 }
             }
-            AudioEngineEvent::TrackError { message, .. } => {
+            AudioEngineEvent::TrackError {
+                generation_id,
+                message,
+            } => {
+                if generation_id != 0 && generation_id != self.current_generation() {
+                    return;
+                }
+                let is_missing = is_file_not_found_error(&message);
                 let tripped = self
                     .breaker
                     .lock()
                     .map(|mut b| b.record_failure())
                     .unwrap_or(true);
                 if tripped {
-                    if let Ok(mut b) = self.breaker.lock() {
-                        b.record_success();
-                    }
-                    let _ = self.stop();
+                    self.reset_breaker();
+                    self.cancel_pending_error_skip();
+                    self.halt_playback_for_error();
                     self.emit_toast(ToastCodeDto::CircuitBreakerTripped, Some(message));
-                } else {
-                    self.emit_toast(ToastCodeDto::TrackLoadFailedSkipping, Some(message));
-                    let _ = self.navigate_next(false);
+                    return;
                 }
+
+                let (mode, next_target) = self
+                    .queue
+                    .lock()
+                    .map(|q| (q.navigator.mode(), q.navigator.peek_auto_next()))
+                    .unwrap_or((PlayMode::ListLoop, None));
+
+                if next_target.is_none() {
+                    // e.g. Sequential mode (列表停止) at the last track, or empty queue: stop cleanly.
+                    self.reset_breaker();
+                    self.cancel_pending_error_skip();
+                    self.halt_playback_for_error();
+                    let detail = if is_missing {
+                        "file_not_found_stop"
+                    } else {
+                        "load_failed_stop"
+                    };
+                    self.emit_toast(
+                        ToastCodeDto::TrackLoadFailedSkipping,
+                        Some(detail.to_string()),
+                    );
+                    return;
+                }
+
+                self.halt_playback_for_error();
+                let detail = if mode == PlayMode::SingleLoop {
+                    if is_missing {
+                        "file_not_found_retry"
+                    } else {
+                        "load_failed_retry"
+                    }
+                } else if is_missing {
+                    "file_not_found_skip"
+                } else {
+                    "load_failed_skip"
+                };
+                self.emit_toast(
+                    ToastCodeDto::TrackLoadFailedSkipping,
+                    Some(detail.to_string()),
+                );
+
+                let expected_skip_seq = self.error_skip_seq.fetch_add(1, Ordering::AcqRel) + 1;
+                let expected_gen = self.current_generation();
+                let delay_ms = self.error_skip_delay_ms.load(Ordering::Acquire);
+                let _ = std::thread::Builder::new()
+                    .name("windchime-err-skip".to_string())
+                    .spawn(move || {
+                        if delay_ms > 0 {
+                            std::thread::sleep(Duration::from_millis(delay_ms));
+                        }
+                        let rt = runtime();
+                        if rt.error_skip_seq.load(Ordering::Acquire) != expected_skip_seq
+                            || rt.current_generation() != expected_gen
+                        {
+                            return;
+                        }
+                        let _ = rt.navigate_next(false);
+                    });
             }
         }
     }
@@ -520,9 +608,8 @@ impl EngineRuntime {
         self.sleep_stop_after_current_pref
             .store(false, Ordering::Release);
         let _ = self.cancel_sleep_timer();
-        if let Ok(mut b) = self.breaker.lock() {
-            b.record_success();
-        }
+        self.cancel_pending_error_skip();
+        self.reset_breaker();
         self.pending_resume_position_ms.store(0, Ordering::Release);
         self.queue_dirty.store(false, Ordering::Release);
         self.state_dirty.store(false, Ordering::Release);
@@ -689,6 +776,9 @@ impl EngineRuntime {
                         rt.emit_library_event(LibraryEvent::ScanCancelled { job_id });
                     }
                     Ok(report) => {
+                        if report.removed > 0 {
+                            rt.sync_queue_with_db();
+                        }
                         rt.emit_library_event(LibraryEvent::ScanCompleted {
                             job_id,
                             added: report.added,
@@ -977,6 +1067,7 @@ impl EngineRuntime {
         if !self.has_loaded_track() {
             return Ok(());
         }
+        self.cancel_pending_error_skip();
 
         let needs_reload = self
             .playback
@@ -1014,6 +1105,8 @@ impl EngineRuntime {
         if !self.has_loaded_track() {
             return Ok(());
         }
+        self.cancel_pending_error_skip();
+        self.reset_breaker();
         if let Some(engine) = self.audio_engine.get() {
             engine.pause();
         }
@@ -1023,6 +1116,8 @@ impl EngineRuntime {
     }
 
     pub(crate) fn stop(&'static self) -> Result<(), ApiError> {
+        self.cancel_pending_error_skip();
+        self.reset_breaker();
         self.cancel_waiting_sleep_timer_on_track_switch();
         if let Some(engine) = self.audio_engine.get() {
             engine.stop();
@@ -1159,6 +1254,8 @@ impl EngineRuntime {
             )));
         }
 
+        self.cancel_pending_error_skip();
+        self.reset_breaker();
         self.cancel_waiting_sleep_timer_on_track_switch();
         let gen_id = self.bump_generation();
         let selected_idx = if track_ids.is_empty() {
@@ -1248,6 +1345,8 @@ impl EngineRuntime {
     }
 
     pub(crate) fn play_queue_index(&'static self, index: u32) -> Result<u64, ApiError> {
+        self.cancel_pending_error_skip();
+        self.reset_breaker();
         self.cancel_waiting_sleep_timer_on_track_switch();
         let gen_id = self.bump_generation();
         {
@@ -1271,6 +1370,8 @@ impl EngineRuntime {
 
     pub(crate) fn navigate_next(&'static self, manual: bool) -> Result<u64, ApiError> {
         if manual {
+            self.cancel_pending_error_skip();
+            self.reset_breaker();
             self.cancel_waiting_sleep_timer_on_track_switch();
         }
         let gen_id = self.bump_generation();
@@ -1301,6 +1402,8 @@ impl EngineRuntime {
     }
 
     pub(crate) fn navigate_prev(&'static self) -> Result<u64, ApiError> {
+        self.cancel_pending_error_skip();
+        self.reset_breaker();
         self.cancel_waiting_sleep_timer_on_track_switch();
         let gen_id = self.bump_generation();
         let outcome = {
@@ -1366,14 +1469,23 @@ impl EngineRuntime {
                 self.set_playback_status(PlaybackStatusDto::Playing)?;
             } else {
                 // Real DB track whose file is missing/unreadable: fail honestly through the
-                // circuit breaker instead of faking a silent Playing state at 0:00!
+                // play-mode-aware 3s skip / circuit breaker instead of faking a silent Playing state!
                 self.handle_audio_engine_event(AudioEngineEvent::TrackError {
                     generation_id: gen_id,
-                    message: format!("音频文件不存在或不可读: {}", path.display()),
+                    message: format!("file_not_found: {}", path.display()),
                 });
             }
         } else {
-            self.set_playback_status(PlaybackStatusDto::Playing)?;
+            #[cfg(test)]
+            if self.allow_synthetic_tracks.load(Ordering::Acquire) {
+                self.set_playback_status(PlaybackStatusDto::Playing)?;
+                self.persist_playback_snapshot(false);
+                return Ok(());
+            }
+            self.handle_audio_engine_event(AudioEngineEvent::TrackError {
+                generation_id: gen_id,
+                message: "file_not_found: track missing from library".to_string(),
+            });
         }
         self.persist_playback_snapshot(false);
         Ok(())
@@ -1529,6 +1641,7 @@ impl EngineRuntime {
     }
 
     pub(crate) fn remove_queue_item(&'static self, index: u32) -> Result<(), ApiError> {
+        self.cancel_pending_error_skip();
         let gen_id = self.bump_generation();
         let (event, was_current, next_index) = {
             let mut q = self
@@ -1588,6 +1701,133 @@ impl EngineRuntime {
         }
         self.persist_playback_snapshot(true);
         Ok(())
+    }
+
+    /// Queries the DB for any track IDs currently in the playback queue that no longer exist
+    /// in `tracks` and removes them cleanly from memory, UI streams, and `play_queue`.
+    pub(crate) fn sync_queue_with_db(&'static self) {
+        let ids: Vec<i64> = match self.queue.lock() {
+            Ok(q) => q.track_ids.clone(),
+            Err(_) => return,
+        };
+        if ids.is_empty() {
+            return;
+        }
+        let existing = match self.with_db(|conn| {
+            library::get_queue_items_by_ids(conn, &ids).map_err(|e| ApiError::storage(e.to_string()))
+        }) {
+            Ok(rows) => rows,
+            Err(_) => return,
+        };
+        let missing: Vec<i64> = ids
+            .into_iter()
+            .zip(existing)
+            .filter_map(|(tid, row)| row.is_none().then_some(tid))
+            .collect();
+        if !missing.is_empty() {
+            self.prune_track_ids_from_queue(&missing);
+        }
+    }
+
+    /// Removes one or more deleted track IDs from the live playback queue, synchronizing
+    /// `QueueEvent::Snapshot`, `NowPlayingEvent`, `PositionEvent`, and SQLite `play_queue`.
+    pub(crate) fn prune_track_ids_from_queue(&'static self, removed_ids: &[i64]) {
+        if removed_ids.is_empty() {
+            return;
+        }
+        let remove_set: HashSet<i64> = removed_ids.iter().copied().collect();
+        let was_playing = self
+            .playback
+            .lock()
+            .ok()
+            .is_some_and(|p| {
+                matches!(
+                    p.status,
+                    PlaybackStatusDto::Playing | PlaybackStatusDto::Buffering
+                )
+            });
+
+        let (matched, was_current, next_index, gen_id) = {
+            let mut q = match self.queue.lock() {
+                Ok(g) => g,
+                Err(_) => return,
+            };
+            let matched: Vec<usize> = q
+                .track_ids
+                .iter()
+                .enumerate()
+                .filter_map(|(i, tid)| remove_set.contains(tid).then_some(i))
+                .collect();
+            if matched.is_empty() {
+                return;
+            }
+            self.cancel_pending_error_skip();
+            let gen_id = self.bump_generation();
+            let mut was_current = false;
+            for &idx in matched.iter().rev() {
+                if q.navigator.current_index() == Some(idx) {
+                    was_current = true;
+                }
+                q.track_ids.remove(idx);
+                q.navigator.on_item_removed(idx);
+            }
+            let next_idx = q.navigator.current_index();
+            (matched, was_current, next_idx, gen_id)
+        };
+        let _ = matched;
+
+        self.queue_dirty.store(true, Ordering::Release);
+        if let Ok(snap_ev) = self.build_queue_snapshot_event(gen_id) {
+            self.emit_queue(snap_ev);
+        }
+
+        if was_current {
+            self.cancel_waiting_sleep_timer_on_track_switch();
+            if let Some(next_idx) = next_index {
+                if was_playing {
+                    let _ = self.load_queue_index_into_engine(next_idx, gen_id);
+                } else {
+                    self.pending_resume_position_ms.store(0, Ordering::Release);
+                    let _ = self.publish_now_playing_for_index(next_idx, gen_id, 0);
+                }
+            } else {
+                let _ = self.stop();
+                let empty_np = NowPlayingEvent {
+                    generation_id: gen_id,
+                    queue_index: None,
+                    track: None,
+                    cover_palette: None,
+                    prev_track: None,
+                    next_track: None,
+                };
+                if let Ok(mut np) = self.now_playing.lock() {
+                    *np = empty_np.clone();
+                }
+                self.emit_now_playing(empty_np);
+                if let Ok(mut pos) = self.position.lock() {
+                    pos.generation_id = gen_id;
+                    pos.position_ms = 0;
+                    pos.duration_ms = 0;
+                    self.emit_position(*pos);
+                }
+            }
+        } else {
+            let (prev_track, next_track) = self.resolve_neighbor_previews();
+            let updated = if let Ok(mut np) = self.now_playing.lock() {
+                np.generation_id = gen_id;
+                np.queue_index = next_index.map(|i| i as u32);
+                np.prev_track = prev_track;
+                np.next_track = next_track;
+                Some(np.clone())
+            } else {
+                None
+            };
+            if let Some(ev) = updated {
+                self.emit_now_playing(ev);
+            }
+            self.schedule_gapless_preload();
+        }
+        self.persist_playback_snapshot(true);
     }
 
     pub(crate) fn reorder_queue_item(
@@ -1820,7 +2060,8 @@ fn run_ticker_loop() {
 
             // Reconcile the UI/AVSession status with the engine when playback was changed
             // from the native side (system audio-focus interruption / renderer recovery).
-            if rt.has_loaded_track() {
+            // Never override UI status while pre-buffering (`is_starting`) or applying a seek!
+            if rt.has_loaded_track() && !snap.is_starting && !snap.position_pending {
                 let ui_status = rt.playback.lock().ok().map(|p| p.status);
                 let ui_playing = matches!(
                     ui_status,
@@ -1841,6 +2082,8 @@ fn run_ticker_loop() {
                 } else {
                     engine_mismatch_ticks = 0;
                 }
+            } else {
+                engine_mismatch_ticks = 0;
             }
 
             if snap.is_playing {
@@ -2006,6 +2249,16 @@ fn map_backend_kind(kind: AudioBackendKind) -> AudioBackendKindDto {
         AudioBackendKind::OhAudio => AudioBackendKindDto::OhAudio,
         AudioBackendKind::Null => AudioBackendKindDto::Null,
     }
+}
+
+fn is_file_not_found_error(msg: &str) -> bool {
+    let lower = msg.to_ascii_lowercase();
+    lower.contains("file_not_found")
+        || lower.contains("no such file")
+        || lower.contains("os error 2")
+        || lower.contains("not found")
+        || msg.contains("不存在")
+        || msg.contains("找不到")
 }
 
 fn map_toast_code(code: ToastCode) -> ToastCodeDto {
@@ -2239,6 +2492,9 @@ mod tests {
         let diag = app::get_audio_diagnostics().expect("audio diagnostics");
         assert_eq!(diag.preferred_backend, AudioBackendPreferenceDto::OpenSlEs);
 
+        // Enable synthetic non-DB track IDs for queue pagination & sleep timer unit tests
+        runtime().allow_synthetic_tracks.store(true, Ordering::Release);
+
         // Monotonic generation_id across queue & seek mutations + large-queue pagination
         let large_ids: Vec<i64> = (1..=1200).collect();
         let g_big = playback::set_queue_and_play(large_ids, 600).expect("set 1200-item queue");
@@ -2370,6 +2626,10 @@ mod tests {
         )
         .expect("persist stop_after_current=true before cold restart");
 
+        // Restore real missing-file handling before checking queue deletion & error recovery rules
+        runtime().allow_synthetic_tracks.store(false, Ordering::Release);
+        runtime().error_skip_delay_ms.store(60, Ordering::Release);
+
         // Verify cold-start snapshot persistence & restore (real DB tracks + prev/next preview)
         let (t1, t2, t3) = runtime()
             .with_db(|conn| {
@@ -2485,6 +2745,124 @@ mod tests {
         });
         assert_eq!(runtime().current_generation(), higher);
         assert_eq!(runtime().position.lock().unwrap().generation_id, higher);
+
+        // --------------------------------------------------------------------
+        // Verify queue pruning on external track deletion & 3s play-mode-aware
+        // missing-file recovery + 3-failure circuit breaker!
+        // --------------------------------------------------------------------
+        let ext_file_1 = dir.join("ext1.flac");
+        let ext_file_2 = dir.join("ext2.flac");
+        let (e1, e2) = runtime()
+            .with_db(|conn| {
+                let mk_ext = |path: &std::path::Path, name: &str, fp: &str| {
+                    library::UpsertTrackInput {
+                        path: path.to_string_lossy().into_owned(),
+                        source_type: "external".to_string(),
+                        root_dir: dir.to_string_lossy().into_owned(),
+                        parent_dir: dir.to_string_lossy().into_owned(),
+                        file_name: name.to_string(),
+                        file_size: 1024,
+                        mtime_ms: 1,
+                        inode: None,
+                        content_fingerprint: fp.to_string(),
+                        format: AudioFormat::Flac,
+                        codec: "FLAC".to_string(),
+                        channels: 2,
+                        sample_rate_hz: 44_100,
+                        bit_depth: 16,
+                        bitrate_bps: 900_000,
+                        duration_ms: 180_000,
+                        title: name.to_string(),
+                        artist_display: "测试歌手".to_string(),
+                        explicit_artists: Vec::new(),
+                        album_name: "测试专辑".to_string(),
+                        album_artist: "测试歌手".to_string(),
+                        genre: "Pop".to_string(),
+                        track_number: None,
+                        disc_number: None,
+                        year: None,
+                        cover_hash: None,
+                        has_embedded_lyrics: false,
+                        last_seen_gen: 1,
+                        added_at_ms: 1,
+                    }
+                };
+                let id1 = library::upsert_track(conn, &mk_ext(&ext_file_1, "ext1.flac", "fp_e1"))
+                    .map_err(|e| ApiError::storage(e.to_string()))?;
+                let id2 = library::upsert_track(conn, &mk_ext(&ext_file_2, "ext2.flac", "fp_e2"))
+                    .map_err(|e| ApiError::storage(e.to_string()))?;
+                Ok((id1, id2))
+            })
+            .expect("insert external test tracks");
+
+        // 1. remove_external_track immediately prunes live queue & updates current_index
+        playback::set_play_mode(PlayModeDto::ListLoop).expect("set list loop");
+        {
+            let mut q = runtime().queue.lock().unwrap();
+            q.navigator.set_queue(2, Some(1));
+            q.track_ids = vec![e1, e2];
+        }
+        runtime().publish_now_playing_for_index(1, runtime().bump_generation(), 0).unwrap();
+        assert!(lib_cmd::remove_external_track(e1).expect("remove e1"));
+        assert_eq!(runtime().queue.lock().unwrap().track_ids, vec![e2]);
+        assert_eq!(runtime().queue.lock().unwrap().navigator.current_index(), Some(0));
+        assert_eq!(runtime().now_playing.lock().unwrap().queue_index, Some(0));
+
+        // 2. Missing file in Sequential mode at LAST track stops immediately without wrapping
+        playback::set_play_mode(PlayModeDto::Sequential).expect("set sequential");
+        let _ = playback::set_queue_and_play(vec![t1, t2], 1);
+        assert_eq!(
+            runtime().playback.lock().unwrap().status,
+            PlaybackStatusDto::Stopped
+        );
+        std::thread::sleep(Duration::from_millis(120));
+        assert_eq!(
+            runtime().queue.lock().unwrap().navigator.current_index(),
+            Some(1),
+            "Sequential mode at last missing track MUST NOT wrap to index 0"
+        );
+
+        // 3. Missing file in Sequential mode BEFORE last track auto-advances after delay
+        let _ = playback::set_queue_and_play(vec![t1, t2], 0);
+        assert_eq!(
+            runtime().queue.lock().unwrap().navigator.current_index(),
+            Some(0)
+        );
+        assert_eq!(
+            runtime().playback.lock().unwrap().status,
+            PlaybackStatusDto::Stopped
+        );
+        std::thread::sleep(Duration::from_millis(150));
+        assert_eq!(
+            runtime().queue.lock().unwrap().navigator.current_index(),
+            Some(1),
+            "Sequential mode before last missing track MUST skip to next track"
+        );
+
+        // 4. Manual pause during error-skip delay cancels pending auto-skip
+        playback::set_play_mode(PlayModeDto::ListLoop).expect("set list loop");
+        let _ = playback::set_queue_and_play(vec![t1, t2, t3], 0);
+        playback::pause().expect("manual pause cancels pending skip");
+        std::thread::sleep(Duration::from_millis(150));
+        assert_eq!(
+            runtime().queue.lock().unwrap().navigator.current_index(),
+            Some(0),
+            "Manual pause during wait MUST cancel pending auto-skip"
+        );
+
+        // 5. 3 consecutive missing files in ListLoop skip t1 -> t2 -> t3 then trip breaker & halt!
+        let _ = playback::set_queue_and_play(vec![t1, t2, t3], 0);
+        std::thread::sleep(Duration::from_millis(280));
+        assert_eq!(
+            runtime().playback.lock().unwrap().status,
+            PlaybackStatusDto::Stopped
+        );
+        assert_eq!(
+            runtime().queue.lock().unwrap().navigator.current_index(),
+            Some(2),
+            "3rd consecutive missing track MUST trip circuit breaker and stay stopped on index 2"
+        );
+        assert_eq!(runtime().breaker.lock().unwrap().count(), 0);
 
         // Verify reset_app_data wipes roots, settings, tracks, queue & cover cache cleanly
         std::fs::write(cache_dir.join("dummy.webp"), b"test").expect("write dummy cover");

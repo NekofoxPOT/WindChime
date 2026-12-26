@@ -36,10 +36,16 @@ use crate::ring::RealtimeConsumer;
 /// without ever fighting the other app for the media foreground.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FocusEvent {
-    /// Focus was taken away: pause and keep the position.
-    Pause,
-    /// Focus came back and playback should continue.
+    /// Transient focus loss (phone call, short video/voice): pause and auto-resume when regained.
+    TransientPause,
+    /// Permanent focus loss or output device removed: pause and do NOT auto-resume.
+    PermanentPause,
+    /// Focus regained after transient loss.
     Resume,
+    /// Duck output gain temporarily (navigation / notification chime).
+    Duck,
+    /// Restore full output gain after ducking.
+    Unduck,
 }
 
 /// Drains one pending audio-focus transition emitted by the native renderer, if any.

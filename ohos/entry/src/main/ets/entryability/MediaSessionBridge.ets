@@ -2,10 +2,12 @@
 import { backgroundTaskManager } from '@kit.BackgroundTasksKit';
 import { common, wantAgent, Want, WantAgent } from '@kit.AbilityKit';
 import { BusinessError } from '@kit.BasicServicesKit';
+import { fileIo as fs } from '@kit.CoreFileKit';
+import { image } from '@kit.ImageKit';
 
 const SESSION_TAG: string = 'windchime_audio';
-const BUNDLE_NAME: string = 'com.nekofox.windchime';
 const ABILITY_NAME: string = 'EntryAbility';
+const PAUSE_GRACE_MS: number = 15000;
 
 /**
  * Media payload mirrored from the Flutter side (`syncMediaState`).
@@ -21,24 +23,34 @@ export class MediaStatePayload {
   isPlaying: boolean = false;
   isFavorite: boolean = false;
   playMode: string = 'listLoop';
+  lyric: string = '';
   reason: string = 'state';
 }
 
 /**
  * HarmonyOS AVSession + continuous-task bridge.
  *
- * - Publishes playback metadata/state so the system Media Control Center and the
- *   lock screen show the playing track with play/pause/next/prev/seek controls.
- * - Keeps the process alive in background through an `audioPlayback` continuous
- *   task, which the platform requires alongside an active AVSession.
+ * - Decodes cover art into an `image.PixelMap` (max 512px) with default `CD.png` fallback
+ *   so the system Media Control Center and lock screen always render crisp artwork.
+ * - Deduplicates `setAVMetadata` calls using a metadata fingerprint.
+ * - Reconciles `audioPlayback` continuous-task state through a converging desired-state
+ *   loop with a 15 s pause grace period so brief pauses or track switches never get frozen.
  */
 export class MediaSessionBridge {
   private context: common.UIAbilityContext;
   private emitCommand: (command: string, positionMs: number, reason: string) => void;
   private session: avSession.AVSession | null = null;
   private sessionPending: Promise<avSession.AVSession | null> | null = null;
+
+  private lastMetadataKey: string = '';
+  private cachedCoverPath: string = '';
+  private cachedCoverPixelMap: image.PixelMap | null = null;
+  private defaultCoverPixelMap: image.PixelMap | null = null;
+
   private backgroundRunning: boolean = false;
-  private backgroundBusy: boolean = false;
+  private desiredBackground: boolean = false;
+  private bgReconciling: boolean = false;
+  private pauseStopTimerId: number | null = null;
   private released: boolean = false;
 
   constructor(
@@ -77,7 +89,7 @@ export class MediaSessionBridge {
 
   private buildWantAgent(): Promise<WantAgent> {
     const want: Want = {
-      bundleName: BUNDLE_NAME,
+      bundleName: this.context.abilityInfo.bundleName,
       abilityName: ABILITY_NAME
     };
     const info: wantAgent.WantAgentInfo = {
@@ -143,51 +155,171 @@ export class MediaSessionBridge {
     return this.sessionPending;
   }
 
-  private resolveCoverUri(coverPath: string): string {
-    if (coverPath.length === 0) {
-      return '';
+  private stripFilePrefix(path: string): string {
+    if (path.startsWith('file://')) {
+      return path.substring('file://'.length);
     }
-    if (coverPath.startsWith('file://') || coverPath.startsWith('http')) {
-      return coverPath;
-    }
-    return `file://${coverPath}`;
+    return path;
   }
 
-  private async startBackgroundTask(): Promise<void> {
-    if (this.backgroundRunning || this.backgroundBusy || this.released) {
-      return;
+  private async getDefaultCoverPixelMap(): Promise<image.PixelMap | null> {
+    if (this.defaultCoverPixelMap !== null) {
+      return this.defaultCoverPixelMap;
     }
-    this.backgroundBusy = true;
+    let imageSource: image.ImageSource | null = null;
     try {
-      const agent: WantAgent = await this.buildWantAgent();
-      await backgroundTaskManager.startBackgroundRunning(
-        this.context,
-        backgroundTaskManager.BackgroundMode.AUDIO_PLAYBACK,
-        agent
+      const rawData: Uint8Array = await this.context.resourceManager.getRawFileContent(
+        'flutter_assets/assets/images/CD.png'
       );
-      this.backgroundRunning = true;
+      const copyBuf = rawData.buffer.slice(
+        rawData.byteOffset,
+        rawData.byteOffset + rawData.byteLength
+      );
+      imageSource = image.createImageSource(copyBuf);
+      const pixelMap = await imageSource.createPixelMap({
+        desiredSize: { width: 512, height: 512 }
+      });
+      this.defaultCoverPixelMap = pixelMap;
+      return pixelMap;
     } catch (error) {
-      const err = error as BusinessError;
-      console.error(`[WindChime] startBackgroundRunning failed: ${err.code} ${err.message}`);
+      console.error(`[WindChime] default cover decode failed: ${error}`);
+      return null;
     } finally {
-      this.backgroundBusy = false;
+      if (imageSource !== null) {
+        await imageSource.release().catch(() => {});
+      }
     }
   }
 
-  private async stopBackgroundTask(): Promise<void> {
-    if (!this.backgroundRunning || this.backgroundBusy) {
+  private async decodeCoverPixelMap(coverPath: string): Promise<image.PixelMap | null> {
+    const cleanPath = this.stripFilePrefix(coverPath.trim());
+    if (cleanPath.length === 0) {
+      return this.getDefaultCoverPixelMap();
+    }
+    if (cleanPath === this.cachedCoverPath && this.cachedCoverPixelMap !== null) {
+      return this.cachedCoverPixelMap;
+    }
+
+    let file: fs.File | null = null;
+    let imageSource: image.ImageSource | null = null;
+    try {
+      file = fs.openSync(cleanPath, fs.OpenMode.READ_ONLY);
+      imageSource = image.createImageSource(file.fd);
+      const info = await imageSource.getImageInfo();
+      const maxEdge = Math.max(info.size.width, info.size.height);
+      const decodeOptions: image.DecodingOptions = {};
+      if (maxEdge > 512) {
+        const scale = 512 / maxEdge;
+        decodeOptions.desiredSize = {
+          width: Math.max(1, Math.round(info.size.width * scale)),
+          height: Math.max(1, Math.round(info.size.height * scale))
+        };
+      }
+      const nextPixelMap = await imageSource.createPixelMap(decodeOptions);
+      if (this.cachedCoverPixelMap !== null) {
+        await this.cachedCoverPixelMap.release().catch(() => {});
+      }
+      this.cachedCoverPath = cleanPath;
+      this.cachedCoverPixelMap = nextPixelMap;
+      return nextPixelMap;
+    } catch (error) {
+      console.error(`[WindChime] cover decode failed (${cleanPath}): ${error}`);
+      return this.getDefaultCoverPixelMap();
+    } finally {
+      if (imageSource !== null) {
+        await imageSource.release().catch(() => {});
+      }
+      if (file !== null) {
+        try {
+          fs.closeSync(file);
+        } catch (_closeErr) {
+          // Safe ignore
+        }
+      }
+    }
+  }
+
+  private clearPauseStopTimer(): void {
+    if (this.pauseStopTimerId !== null) {
+      clearTimeout(this.pauseStopTimerId);
+      this.pauseStopTimerId = null;
+    }
+  }
+
+  private requestBackgroundState(wantRunning: boolean, immediateStop: boolean): void {
+    if (this.released) {
       return;
     }
-    this.backgroundBusy = true;
-    try {
-      await backgroundTaskManager.stopBackgroundRunning(this.context);
-    } catch (error) {
-      const err = error as BusinessError;
-      console.error(`[WindChime] stopBackgroundRunning failed: ${err.code} ${err.message}`);
-    } finally {
-      this.backgroundRunning = false;
-      this.backgroundBusy = false;
+    if (wantRunning) {
+      this.clearPauseStopTimer();
+      this.desiredBackground = true;
+      this.reconcileBackgroundTask().catch(() => {});
+      return;
     }
+    if (immediateStop) {
+      this.clearPauseStopTimer();
+      this.desiredBackground = false;
+      this.reconcileBackgroundTask().catch(() => {});
+      return;
+    }
+    if (this.pauseStopTimerId === null && (this.backgroundRunning || this.desiredBackground)) {
+      this.pauseStopTimerId = setTimeout(() => {
+        this.pauseStopTimerId = null;
+        this.desiredBackground = false;
+        this.reconcileBackgroundTask().catch(() => {});
+      }, PAUSE_GRACE_MS);
+    }
+  }
+
+  private async reconcileBackgroundTask(): Promise<void> {
+    if (this.bgReconciling) {
+      return;
+    }
+    this.bgReconciling = true;
+    try {
+      while (this.desiredBackground !== this.backgroundRunning) {
+        const target = this.desiredBackground;
+        if (target) {
+          if (this.released) {
+            this.desiredBackground = false;
+            break;
+          }
+          try {
+            const agent: WantAgent = await this.buildWantAgent();
+            await backgroundTaskManager.startBackgroundRunning(
+              this.context,
+              backgroundTaskManager.BackgroundMode.AUDIO_PLAYBACK,
+              agent
+            );
+            this.backgroundRunning = true;
+          } catch (error) {
+            const err = error as BusinessError;
+            console.error(`[WindChime] startBackgroundRunning failed: ${err.code} ${err.message}`);
+            break;
+          }
+        } else {
+          try {
+            await backgroundTaskManager.stopBackgroundRunning(this.context);
+          } catch (error) {
+            const err = error as BusinessError;
+            console.error(`[WindChime] stopBackgroundRunning failed: ${err.code} ${err.message}`);
+          } finally {
+            this.backgroundRunning = false;
+          }
+        }
+      }
+    } finally {
+      this.bgReconciling = false;
+    }
+  }
+
+  private hashText(value: string): number {
+    let hash = 0x811c9dc5;
+    for (let i = 0; i < value.length; i++) {
+      hash ^= value.charCodeAt(i);
+      hash = Math.imul(hash, 0x01000193) >>> 0;
+    }
+    return hash >>> 0;
   }
 
   async sync(payload: MediaStatePayload): Promise<void> {
@@ -199,22 +331,49 @@ export class MediaSessionBridge {
       return;
     }
     try {
-      const metadata: avSession.AVMetadata = {
-        assetId: `${payload.trackId}`,
-        title: payload.title,
-        artist: payload.artist,
-        album: payload.album,
-        duration: payload.durationMs > 0 ? payload.durationMs : 1
-      };
-      const coverUri = this.resolveCoverUri(payload.coverPath);
-      if (coverUri.length > 0) {
-        metadata.mediaImage = coverUri;
-      }
-      try {
-        await session.setAVMetadata(metadata);
-      } catch (metadataError) {
-        const err = metadataError as BusinessError;
-        console.error(`[WindChime] setAVMetadata failed: ${err.code} ${err.message}`);
+      const metadataKey =
+        `${payload.trackId}|${payload.title}|${payload.artist}|${payload.album}|${payload.durationMs}|${payload.coverPath}|${payload.lyric.length}:${this.hashText(payload.lyric)}`;
+      if (metadataKey !== this.lastMetadataKey) {
+        const metadata: avSession.AVMetadata = {
+          assetId: `${payload.trackId}`,
+          title: payload.title,
+          artist: payload.artist,
+          album: payload.album,
+          duration: payload.durationMs > 0 ? payload.durationMs : 1,
+          lyric: payload.lyric
+        };
+        const coverPixelMap = await this.decodeCoverPixelMap(payload.coverPath);
+        if (coverPixelMap !== null) {
+          metadata.mediaImage = coverPixelMap;
+        }
+        try {
+          await session.setAVMetadata(metadata);
+          this.lastMetadataKey = metadataKey;
+        } catch (metadataError) {
+          const err = metadataError as BusinessError;
+          console.error(`[WindChime] setAVMetadata failed: ${err.code} ${err.message}`);
+          if (metadata.lyric !== undefined) {
+            const fallbackMetadata: avSession.AVMetadata = {
+              assetId: metadata.assetId,
+              title: metadata.title,
+              artist: metadata.artist,
+              album: metadata.album,
+              duration: metadata.duration
+            };
+            if (coverPixelMap !== null) {
+              fallbackMetadata.mediaImage = coverPixelMap;
+            }
+            try {
+              await session.setAVMetadata(fallbackMetadata);
+              this.lastMetadataKey = metadataKey;
+            } catch (fallbackError) {
+              const fallbackErr = fallbackError as BusinessError;
+              console.error(
+                `[WindChime] fallback setAVMetadata failed: ${fallbackErr.code} ${fallbackErr.message}`
+              );
+            }
+          }
+        }
       }
 
       let state: avSession.PlaybackState = avSession.PlaybackState.PLAYBACK_STATE_PAUSE;
@@ -233,12 +392,13 @@ export class MediaSessionBridge {
         loopMode: this.toLoopMode(payload.playMode),
         isFavorite: payload.isFavorite
       };
+      // HarmonyOS AVSession rejects speed <= 0 with 401 ("native invalid parameters").
+      if (payload.isPlaying) {
+        playbackState.speed = 1.0;
+      }
       if (payload.durationMs > 0) {
         playbackState.duration = payload.durationMs;
         playbackState.bufferedTime = payload.durationMs;
-      }
-      if (payload.isPlaying) {
-        playbackState.speed = 1.0;
       }
       try {
         await session.setAVPlaybackState(playbackState);
@@ -260,9 +420,11 @@ export class MediaSessionBridge {
       }
 
       if (payload.isPlaying && payload.reason !== 'stop') {
-        await this.startBackgroundTask();
+        this.requestBackgroundState(true, false);
+      } else if (payload.reason === 'stop') {
+        this.requestBackgroundState(false, true);
       } else {
-        await this.stopBackgroundTask();
+        this.requestBackgroundState(false, false);
       }
     } catch (error) {
       const err = error as BusinessError;
@@ -272,7 +434,9 @@ export class MediaSessionBridge {
 
   async release(): Promise<void> {
     this.released = true;
-    await this.stopBackgroundTask();
+    this.clearPauseStopTimer();
+    this.desiredBackground = false;
+    await this.reconcileBackgroundTask();
     if (this.session !== null) {
       try {
         const session: avSession.AVSession = this.session;
@@ -284,5 +448,15 @@ export class MediaSessionBridge {
         console.error(`[WindChime] destroy session failed: ${err.code} ${err.message}`);
       }
     }
+    if (this.cachedCoverPixelMap !== null) {
+      await this.cachedCoverPixelMap.release().catch(() => {});
+      this.cachedCoverPixelMap = null;
+    }
+    if (this.defaultCoverPixelMap !== null) {
+      await this.defaultCoverPixelMap.release().catch(() => {});
+      this.defaultCoverPixelMap = null;
+    }
+    this.cachedCoverPath = '';
+    this.lastMetadataKey = '';
   }
 }

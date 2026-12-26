@@ -10,7 +10,7 @@
 
 <p align="center">
   <a href="https://github.com/NekofoxPOT/WindChime/actions"><img src="https://github.com/NekofoxPOT/WindChime/actions/workflows/ci.yml/badge.svg" alt="CI Status" /></a>
-  <img src="https://img.shields.io/badge/Version-0.8.1-F4C6CE?style=flat" alt="Version 0.8.1" />
+  <img src="https://img.shields.io/badge/Version-0.8.2-F4C6CE?style=flat" alt="Version 0.8.2" />
   <img src="https://img.shields.io/badge/Android-12%2B%20(arm64--v8a)-3DDC84?logo=android&logoColor=white" alt="Android 12+" />
   <img src="https://img.shields.io/badge/Flutter-3.50%2B%20Native-02569B?logo=flutter&logoColor=white" alt="Flutter" />
   <img src="https://img.shields.io/badge/Rust-Lock--Free%20DSP-DEA584?logo=rust&logoColor=black" alt="Rust" />

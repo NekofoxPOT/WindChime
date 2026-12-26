@@ -1,7 +1,7 @@
 {
   "app": {
     "bundleName": "com.nekofox.windchime",
-    "vendor": "example",
+    "vendor": "nekofox",
     "versionCode": 83,
     "versionName": "0.8.2",
     "icon": "$media:layered_image",

@@ -353,9 +353,13 @@ class _WindChimePlayerPageState extends ConsumerState<WindChimePlayerPage> {
     required bool volumeExpanded,
     required bool sleepActive,
   }) {
-    // Title sits at top 0..40 above volume (40..80), so title keeps full 50% cap (`title.css:6`).
+    // Title & Artist both keep their exact 50% cap (`title.css`); the volume
+    // capsule adapts its expanded width to the remaining space so long artist
+    // names are never overlapped or squished on narrower displays.
     final maxTitleW = contentWidth * 0.50;
-    final maxSubW = contentWidth * (volumeExpanded ? 0.42 : 0.50);
+    final maxSubW = contentWidth * 0.50;
+    // Right-side reservation: 50px for Sleep Timer + 8px breathing gap from 50% subtitle.
+    final expandedVolumeW = (contentWidth * 0.50 - 58.0).clamp(76.0, 150.0);
 
     return Stack(
       clipBehavior: Clip.none,
@@ -427,6 +431,7 @@ class _WindChimePlayerPageState extends ConsumerState<WindChimePlayerPage> {
           child: _buildMorphingVolumeCapsule(
             glass: glass,
             expanded: volumeExpanded,
+            expandedWidth: expandedVolumeW,
           ),
         ),
 
@@ -463,17 +468,18 @@ class _WindChimePlayerPageState extends ConsumerState<WindChimePlayerPage> {
 
   /// Clean single-curve morphing volume capsule (`vol_control.css`) with ZERO secondary
   /// leftward bounce:
-  /// - Outer glass capsule springs `40px -> 150px` (`300ms jelly`).
-  /// - Fill bar (`AnimatedFractionallySizedBox`) + volume number are pinned via `Positioned.fill`
+  /// - Outer glass capsule springs `40px -> expandedW (up to 150px)` (`300ms jelly`).
+  /// - Fill bar (`WindChimeCapsuleLiquidPainter`) + volume number are pinned via `Positioned.fill`
   ///   so they track the exact live capsule width in 100% lockstep (zero left gap on overshoot,
   ///   zero conflicting inner `AnimatedPositioned` width oscillation!).
   /// - Speaker icon slides smoothly right off-edge (`0 -> -40`) and fades out cleanly.
   Widget _buildMorphingVolumeCapsule({
     required WindChimeGlassTheme glass,
     required bool expanded,
+    required double expandedWidth,
   }) {
     const double collapsedW = 40.0;
-    const double expandedW = 150.0;
+    final double expandedW = expandedWidth;
     const double capsuleH = 40.0;
 
     // Honor the exact OEM-reported [min..max] volume scale (e.g. 0..15 AOSP, 0..30,
@@ -593,19 +599,19 @@ class _WindChimePlayerPageState extends ConsumerState<WindChimePlayerPage> {
                           child: Stack(
                             fit: StackFit.expand,
                             children: [
-                              Align(
-                                alignment: Alignment.centerLeft,
-                                child: AnimatedFractionallySizedBox(
+                              Positioned.fill(
+                                child: TweenAnimationBuilder<double>(
+                                  tween: Tween<double>(
+                                    end: ratio.clamp(0.0, 1.0),
+                                  ),
                                   duration: _volumeDragging
                                       ? Duration.zero
                                       : const Duration(milliseconds: 100),
                                   curve: Curves.ease,
-                                  widthFactor: ratio.clamp(0.0, 1.0),
-                                  heightFactor: 1.0,
-                                  child: DecoratedBox(
-                                    decoration: BoxDecoration(
-                                      color: glass.accentColor,
-                                      borderRadius: BorderRadius.circular(20),
+                                  builder: (_, animatedRatio, _) => CustomPaint(
+                                    painter: WindChimeCapsuleLiquidPainter(
+                                      ratio: animatedRatio,
+                                      fillColor: glass.accentColor,
                                     ),
                                   ),
                                 ),

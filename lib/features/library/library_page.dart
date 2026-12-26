@@ -251,7 +251,10 @@ class _WindChimeLibraryPageState extends ConsumerState<WindChimeLibraryPage> {
     _syncMenuStagger(isMenuStage1, isMenuStage2);
 
     // Exact `#files_detail` 3-stage morph geometry
-    final double stage1Width = (screenW * 0.78).clamp(260.0, 330.0);
+    final bool isOhos = WindChimePlatformBridge.instance.isOhosHost;
+    final double stage1Width = isOhos
+        ? (screenW * 0.78).clamp(260.0, 330.0)
+        : (screenW * 0.68).clamp(220.0, 290.0);
     final double morphRight = isMenuStage2
         ? sideMargin
         : (isMenuStage1 ? (screenW - stage1Width) * 0.5 : sideMargin);
@@ -263,7 +266,7 @@ class _WindChimeLibraryPageState extends ConsumerState<WindChimeLibraryPage> {
         : (isMenuStage1 ? stage1Width : 50.0);
     final double morphHeight = isMenuStage2
         ? (screenH * 0.66).clamp(320.0, 620.0)
-        : (isMenuStage1 ? 114.0 : 50.0);
+        : (isMenuStage1 ? (isOhos ? 126.0 : 114.0) : 50.0);
     final double morphRadius = isMenuStage2
         ? 25.0
         : (isMenuStage1 ? 22.0 : 25.0);
@@ -600,13 +603,14 @@ class _WindChimeLibraryPageState extends ConsumerState<WindChimeLibraryPage> {
                                       onTap: () =>
                                           unawaited(_triggerQuickScan()),
                                     ),
-                                    _buildDetailMenuOption(
-                                      glass: glass,
-                                      materialIcon: Icons.add_rounded,
-                                      label: l10n.importExternalSongs,
-                                      onTap: () =>
-                                          unawaited(_importExternalSongs()),
-                                    ),
+                                    if (WindChimePlatformBridge.instance.isOhosHost)
+                                      _buildDetailMenuOption(
+                                        glass: glass,
+                                        materialIcon: Icons.add_rounded,
+                                        label: l10n.importExternalSongs,
+                                        onTap: () =>
+                                            unawaited(_importExternalSongs()),
+                                      ),
                                   ],
                                 ),
                               ),
@@ -1525,6 +1529,7 @@ class _LibraryTabCardState extends ConsumerState<_LibraryTabCard>
 
     late final String title;
     late final String hint;
+    bool showEmptyAction = false;
 
     if (tab == LibraryTabId.externalTracks) {
       return Padding(
@@ -1576,8 +1581,10 @@ class _LibraryTabCardState extends ConsumerState<_LibraryTabCard>
     } else {
       title = l10n.noTracksTitle;
       hint = l10n.noTracksHint;
+      showEmptyAction = tab == LibraryTabId.all || tab == LibraryTabId.folders;
     }
 
+    final bool isOhos = WindChimePlatformBridge.instance.isOhosHost;
     return Center(
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 24),
@@ -1603,6 +1610,33 @@ class _LibraryTabCardState extends ConsumerState<_LibraryTabCard>
                 color: glass.foregroundMutedColor,
               ),
             ),
+            if (showEmptyAction) ...[
+              const SizedBox(height: 18),
+              WindChimeTactileButton(
+                useGlassContainer: true,
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 20,
+                  vertical: 10,
+                ),
+                borderRadius: BorderRadius.circular(22),
+                onTap: () {
+                  ref
+                      .read(shellNavigationProvider.notifier)
+                      .setPage(ShellPageIndex.settings);
+                  ref
+                      .read(shellNavigationProvider.notifier)
+                      .openSettingsSubPage(SettingsSubPage.folderManager);
+                },
+                builder: (_, fg, _) => Text(
+                  isOhos ? l10n.importSongs : l10n.goToAddFolders,
+                  style: TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w700,
+                    color: fg,
+                  ),
+                ),
+              ),
+            ],
           ],
         ),
       ),

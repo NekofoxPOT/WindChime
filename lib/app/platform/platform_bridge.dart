@@ -202,11 +202,12 @@ class WindChimePlatformBridge {
     required bool isPlaying,
     required bool isFavorite,
     String playMode = 'listLoop',
+    String lyric = '',
     required String reason,
   }) async {
     if (!isAndroidHost && !isOhosHost) return;
     try {
-      await _channel.invokeMethod<void>('syncMediaState', {
+      final payload = <String, dynamic>{
         'trackId': trackId,
         'title': title,
         'artist': artist,
@@ -218,7 +219,11 @@ class WindChimePlatformBridge {
         'isFavorite': isFavorite,
         'playMode': playMode,
         'reason': reason,
-      });
+      };
+      if (isOhosHost) {
+        payload['lyric'] = lyric;
+      }
+      await _channel.invokeMethod<void>('syncMediaState', payload);
     } on MissingPluginException {
       // Safe no-op in headless/test environments
     }
@@ -346,10 +351,28 @@ class WindChimePlatformBridge {
         source.dispose();
         cropped.dispose();
         if (data == null) return null;
-        final dir = await getApplicationSupportDirectory();
-        final file = File('${dir.path}/avatar.img');
-        await file.writeAsBytes(data.buffer.asUint8List(), flush: true);
-        return file.path;
+      final dir = await getApplicationSupportDirectory();
+      final ts = DateTime.now().millisecondsSinceEpoch;
+      final outPath = '${dir.path}/settings_avatar_$ts.png';
+      final file = File(outPath);
+      await file.writeAsBytes(data.buffer.asUint8List(), flush: true);
+      // Clean up older avatar files and the temporary staging source so storage never leaks.
+      try {
+        await for (final entity in dir.list(followLinks: false)) {
+          if (entity is File) {
+            final name = entity.uri.pathSegments.lastOrNull ?? '';
+            if (entity.path != outPath &&
+                (name.startsWith('settings_avatar_') ||
+                    name == 'avatar.img')) {
+              await entity.delete();
+            }
+          }
+        }
+      } catch (_) {
+        // Safe ignore
+      }
+      await discardAvatarSource(sourcePath);
+      return outPath;
       } catch (_) {
         return null;
       }
@@ -373,7 +396,7 @@ class WindChimePlatformBridge {
       if (sourcePath.isEmpty) return;
       try {
         final file = File(sourcePath);
-        if (await file.exists() && !sourcePath.endsWith('avatar.img')) {
+        if (await file.exists() && sourcePath.contains('avatar_crop_src_')) {
           await file.delete();
         }
       } catch (_) {
@@ -396,8 +419,14 @@ class WindChimePlatformBridge {
     if (isOhosHost) {
       try {
         final dir = await getApplicationSupportDirectory();
-        final file = File('${dir.path}/avatar.img');
-        if (await file.exists()) await file.delete();
+        await for (final entity in dir.list(followLinks: false)) {
+          if (entity is File) {
+            final name = entity.uri.pathSegments.lastOrNull ?? '';
+            if (name.startsWith('settings_avatar_') || name == 'avatar.img') {
+              await entity.delete();
+            }
+          }
+        }
       } catch (_) {
         // Safe no-op
       }
@@ -541,7 +570,7 @@ class WindChimePlatformBridge {
   }
 
   Future<void> moveToBackground() async {
-    if (!isAndroidHost) return;
+    if (!isAndroidHost && !isOhosHost) return;
     try {
       await _channel.invokeMethod<void>('moveToBackground');
     } on MissingPluginException {
@@ -551,10 +580,12 @@ class WindChimePlatformBridge {
 
   /// Ensures the public `Download/com.nekofox.windchime` folder exists and returns
   /// its real filesystem path (LinMusic-style readable internal library root).
-  Future<String?> ensureDownloadDir() async {
+  Future<String?> ensureDownloadDir({bool allowPicker = true}) async {
     if (!isOhosHost) return null;
     try {
-      return await _channel.invokeMethod<String>('ensureDownloadDir');
+      return await _channel.invokeMethod<String>('ensureDownloadDir', {
+        'allowPicker': allowPicker,
+      });
     } on MissingPluginException {
       return null;
     } on PlatformException catch (e) {
@@ -562,11 +593,14 @@ class WindChimePlatformBridge {
     }
   }
 
-  /// HarmonyOS audio picker: returns resolved file paths **by reference** (no copy).
-  Future<List<String>> pickExternalSongs() async {
+  /// HarmonyOS audio/file picker: copies selected songs into app sandbox (`external_songs`)
+  /// and returns their permanent local filesystem paths.
+  Future<List<String>> pickExternalSongs({String mode = 'audio'}) async {
     if (!isOhosHost) return const [];
     try {
-      final raw = await _channel.invokeListMethod<dynamic>('importSongs');
+      final raw = await _channel.invokeListMethod<dynamic>('importSongs', {
+        'mode': mode,
+      });
       if (raw == null) return const [];
       return raw.whereType<String>().toList(growable: false);
     } on MissingPluginException {
@@ -587,12 +621,13 @@ class WindChimePlatformBridge {
     }
   }
 
-  /// HarmonyOS native haptic click.
-  Future<void> vibrate({int durationMs = 16}) async {
+  /// HarmonyOS native haptic click with API 18+ intensity scaling (`1..100`).
+  Future<void> vibrate({int durationMs = 16, int intensity = 75}) async {
     if (!isOhosHost) return;
     try {
       await _channel.invokeMethod<void>('vibrate', {
         'durationMs': durationMs,
+        'intensity': intensity,
       });
     } on MissingPluginException {
       // Safe no-op

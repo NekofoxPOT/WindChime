@@ -491,11 +491,26 @@ class WindChimeL10n {
     if (!isEn) {
       return WindChimeCopy.messageForToast(event);
     }
+    final detail = event.detail?.trim();
+    if (event.code == ToastCodeDto.trackLoadFailedSkipping) {
+      return switch (detail) {
+        'file_not_found_skip' =>
+          'Audio file not found (੭ ᐕ)੭? Skipping in 3s.',
+        'file_not_found_retry' =>
+          'Audio file not found (੭ ᐕ)੭? Retrying in 3s.',
+        'file_not_found_stop' =>
+          'Audio file not found (੭ ᐕ)੭? Playback paused.',
+        'load_failed_retry' =>
+          'Track failed to load (੭ ᐕ)੭? Retrying in 3s.',
+        'load_failed_stop' => 'Track failed to load (੭ ᐕ)੭? Playback paused.',
+        _ => 'Track failed to load (੭ ᐕ)੭? Skipping in 3s.',
+      };
+    }
     final base = switch (event.code) {
       ToastCodeDto.circuitBreakerTripped =>
         'Too many failures in a row ΩДΩ taking a break!',
       ToastCodeDto.trackLoadFailedSkipping =>
-        'Track failed to load (੭ ᐕ)੭? Skipping in 1s.',
+        'Track failed to load (੭ ᐕ)੭? Skipping in 3s.',
       ToastCodeDto.wrappedToStart => 'Back to the start! _(:3 ⌒ﾞ)_',
       ToastCodeDto.wrappedToEnd => 'Back to the end! (ゝ∀･)',
       ToastCodeDto.listPlaybackFinished => 'Finished the last track! ξ( ✿＞◡❛)',
@@ -506,7 +521,6 @@ class WindChimeL10n {
         'Compressed DST is unsupported, skipped (੭ ᐕ)੭',
       ToastCodeDto.scanCompleted => 'Scan complete!',
     };
-    final detail = event.detail?.trim();
     if (detail != null &&
         detail.isNotEmpty &&
         event.code == ToastCodeDto.scanCompleted) {

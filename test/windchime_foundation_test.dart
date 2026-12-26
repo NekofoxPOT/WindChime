@@ -86,6 +86,47 @@ void main() {
       expect(r2.duration.inMilliseconds, inInclusiveRange(120, 1000));
     });
 
+    test(
+      'WindChimeCapsuleLiquidPainter.buildLiquidPath stays strictly bounded with zero negative-X protrusion',
+      () {
+        for (final size in const [Size(320, 25), Size(150, 40)]) {
+          expect(
+            WindChimeCapsuleLiquidPainter.buildLiquidPath(size, 0.0),
+            isNull,
+          );
+          for (final ratio in const [0.005, 0.02, 0.08, 0.20, 0.50, 1.0]) {
+            final path = WindChimeCapsuleLiquidPainter.buildLiquidPath(
+              size,
+              ratio,
+            );
+            expect(path, isNotNull);
+            final expectedRight = size.width * ratio;
+            double minX = double.infinity;
+            double maxX = double.negativeInfinity;
+            double minY = double.infinity;
+            double maxY = double.negativeInfinity;
+            for (final metric in path!.computeMetrics()) {
+              for (int i = 0; i <= 64; i++) {
+                final pos = metric
+                    .getTangentForOffset(metric.length * (i / 64.0))
+                    ?.position;
+                if (pos == null) continue;
+                if (pos.dx < minX) minX = pos.dx;
+                if (pos.dx > maxX) maxX = pos.dx;
+                if (pos.dy < minY) minY = pos.dy;
+                if (pos.dy > maxY) maxY = pos.dy;
+              }
+            }
+            expect(minX, greaterThanOrEqualTo(-1e-3));
+            expect(minY, greaterThanOrEqualTo(-1e-3));
+            expect(maxX, lessThanOrEqualTo(size.width + 1e-3));
+            expect(maxY, lessThanOrEqualTo(size.height + 1e-3));
+            expect(maxX, closeTo(expectedRight, 0.5));
+          }
+        }
+      },
+    );
+
     test('boundedSlideCurve caps pixel overshoot gracefully across short and long tab jumps', () {
       for (final delta in [1.0, 2.0, 4.0, 7.0]) {
         final curve = WindChimeMotion.boundedSlideCurve(delta);
@@ -112,6 +153,72 @@ void main() {
         final text = WindChimeCopy.messageForToast(ToastEvent(code: code));
         expect(text.trim(), isNotEmpty);
       }
+
+      const zh = WindChimeL10n(WindChimeLanguage.zh);
+      const en = WindChimeL10n(WindChimeLanguage.en);
+      expect(
+        zh.messageForToast(
+          const ToastEvent(
+            code: ToastCodeDto.trackLoadFailedSkipping,
+            detail: 'file_not_found_skip',
+          ),
+        ),
+        '找不到歌曲文件了 (੭ ᐕ)੭？ 3s后切换下一首.',
+      );
+      expect(
+        zh.messageForToast(
+          const ToastEvent(
+            code: ToastCodeDto.trackLoadFailedSkipping,
+            detail: 'file_not_found_retry',
+          ),
+        ),
+        '找不到歌曲文件了 (੭ ᐕ)੭？ 3s后重试.',
+      );
+      expect(
+        zh.messageForToast(
+          const ToastEvent(
+            code: ToastCodeDto.trackLoadFailedSkipping,
+            detail: 'file_not_found_stop',
+          ),
+        ),
+        '找不到歌曲文件了 (੭ ᐕ)੭？ 已暂停播放.',
+      );
+      expect(
+        zh.messageForToast(
+          const ToastEvent(
+            code: ToastCodeDto.trackLoadFailedSkipping,
+            detail: 'load_failed_retry',
+          ),
+        ),
+        '歌曲加载失败了 (੭ ᐕ)੭？ 3s后重试.',
+      );
+      expect(
+        zh.messageForToast(
+          const ToastEvent(
+            code: ToastCodeDto.trackLoadFailedSkipping,
+            detail: 'load_failed_stop',
+          ),
+        ),
+        '歌曲加载失败了 (੭ ᐕ)੭？ 已暂停播放.',
+      );
+      expect(
+        en.messageForToast(
+          const ToastEvent(
+            code: ToastCodeDto.trackLoadFailedSkipping,
+            detail: 'file_not_found_skip',
+          ),
+        ),
+        'Audio file not found (੭ ᐕ)੭? Skipping in 3s.',
+      );
+      expect(
+        en.messageForToast(
+          const ToastEvent(
+            code: ToastCodeDto.trackLoadFailedSkipping,
+            detail: 'file_not_found_stop',
+          ),
+        ),
+        'Audio file not found (੭ ᐕ)੭? Playback paused.',
+      );
     });
   });
 

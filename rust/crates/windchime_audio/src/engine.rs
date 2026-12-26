@@ -94,6 +94,8 @@ pub struct AudioEngineSnapshot {
     pub xrun_count: u64,
     /// `true` while an async `Seek`/`LoadAndPlay`/`Stop` has not yet been applied by the decode thread.
     pub position_pending: bool,
+    /// `true` while pre-buffering audio before flipping the real-time playback gate on.
+    pub is_starting: bool,
 }
 
 /// Lock-free WindChime audio engine handle (`Send + Sync`).
@@ -344,6 +346,7 @@ impl AudioEngine {
             duration_ms: dur,
             xrun_count: self.shared.xrun_count(),
             position_pending,
+            is_starting: self.shared.is_starting(),
         }
     }
 }
@@ -490,25 +493,37 @@ fn run_decode_loop<F>(
     };
 
     loop {
-        // System audio-focus coexistence (HarmonyOS OHAudio interrupt callback / Android seam):
+    // System audio-focus coexistence (HarmonyOS OHAudio interrupt/device callbacks / Android seam):
         // yield to whichever app just grabbed the focus (video, call, navigation) instead of
-        // fighting it, then resume only once the system hands the focus back explicitly.
-        if let Some(focus) = crate::sink::take_pending_focus_event() {
+        // fighting it, resume only on transient loss recovery, and duck/unduck gain smoothly.
+        while let Some(focus) = crate::sink::take_pending_focus_event() {
             match focus {
-                crate::sink::FocusEvent::Pause => {
+                crate::sink::FocusEvent::TransientPause => {
                     if shared.is_playing() || pending_start_play {
                         focus_resume_pending = true;
                         pending_start_play = false;
+                        shared.set_starting(false);
                         stalled_since = None;
                         shared.set_playing(false);
                         paused_since = Some(Instant::now());
                     }
                 }
+                crate::sink::FocusEvent::PermanentPause => {
+                    focus_resume_pending = false;
+                    pending_start_play = false;
+                    shared.set_starting(false);
+                    stalled_since = None;
+                    shared.set_playing(false);
+                    shared.set_duck_gain(1.0);
+                    paused_since = Some(Instant::now());
+                }
                 crate::sink::FocusEvent::Resume => {
                     if focus_resume_pending {
                         focus_resume_pending = false;
+                        shared.set_duck_gain(1.0);
                         if decoder.is_some() {
-                            pending_start_play = true;
+                            pending_start_play = false;
+                            shared.set_starting(false);
                             ensure_hardware_running(
                                 &mut output_stream,
                                 &shared,
@@ -529,6 +544,12 @@ fn run_decode_loop<F>(
                             shared.set_playing(true);
                         }
                     }
+                }
+                crate::sink::FocusEvent::Duck => {
+                    shared.set_duck_gain(0.3);
+                }
+                crate::sink::FocusEvent::Unduck => {
+                    shared.set_duck_gain(1.0);
                 }
             }
         }
@@ -627,7 +648,10 @@ fn run_decode_loop<F>(
                         }
                     }
                     EngineCommand::Play => {
+                        focus_resume_pending = false;
+                        shared.set_duck_gain(1.0);
                         pending_start_play = false;
+                        shared.set_starting(false);
                         ensure_hardware_running(
                             &mut output_stream,
                             &shared,
@@ -648,13 +672,18 @@ fn run_decode_loop<F>(
                         shared.set_playing(true);
                     }
                     EngineCommand::Pause => {
+                        focus_resume_pending = false;
                         pending_start_play = false;
+                        shared.set_starting(false);
                         stalled_since = None;
                         shared.set_playing(false);
                         paused_since = Some(Instant::now());
                     }
                     EngineCommand::Stop { pos_seq } => {
+                        focus_resume_pending = false;
+                        shared.set_duck_gain(1.0);
                         pending_start_play = false;
+                        shared.set_starting(false);
                         stalled_since = None;
                         shared.set_playing(false);
                         paused_since = Some(Instant::now());
@@ -708,8 +737,11 @@ fn run_decode_loop<F>(
                                 // Pause RT playback gate before reconfiguring the hardware sample
                                 // rate so rate transitions are click-free and report the exact new
                                 // negotiated rate in `TrackStarted` (D8 / SRC unlock).
+                                focus_resume_pending = false;
+                                shared.set_duck_gain(1.0);
                                 shared.set_playing(false);
                                 pending_start_play = true;
+                                shared.set_starting(true);
                                 ensure_hardware_running(
                                     &mut output_stream,
                                     &shared,
@@ -747,6 +779,7 @@ fn run_decode_loop<F>(
                             }
                             Err(err) => {
                                 pending_start_play = false;
+                                shared.set_starting(false);
                                 shared.set_playing(false);
                                 decoder = None;
                                 applied_pos_seq.store(pos_seq, Ordering::Release);
@@ -763,21 +796,6 @@ fn run_decode_loop<F>(
                         pos_seq,
                     } => {
                         let resume_after_seek = shared.is_playing() || pending_start_play;
-                        if resume_after_seek {
-                            // Drop only what the OS already prefetched before the seek, keeping the
-                            // renderer running: stopping/restarting it adds a very audible
-                            // "pause then start" gap on HarmonyOS. While the post-seek samples are
-                            // refilled the ring yields silence, which is a few milliseconds long.
-                            if let Some(stream) = output_stream.as_mut() {
-                                let _ = stream.flush();
-                            }
-                            pending_start_play = false;
-                            hardware_paused = false;
-                            paused_since = None;
-                            shared.set_playing(true);
-                            last_observed_frames = shared.played_frames();
-                            last_observed_cb_ticks = shared.callback_ticks();
-                        }
                         active_gen = generation_id;
                         stalled_since = None;
                         shared.mark_stale_up_to(total_written_samples);
@@ -795,6 +813,36 @@ fn run_decode_loop<F>(
                                 last_observed_frames = 0;
                                 last_observed_cb_ticks = shared.callback_ticks();
                             }
+                        }
+                        if resume_after_seek {
+                            let need_reopen = output_stream
+                                .as_ref()
+                                .is_some_and(|s| s.is_disconnected());
+                            if need_reopen {
+                                ensure_hardware_running(
+                                    &mut output_stream,
+                                    &shared,
+                                    &base_position_ms,
+                                    &mut resampler,
+                                    &mut eq,
+                                    &decoder,
+                                    &mut hardware_paused,
+                                    &mut paused_since,
+                                    &mut last_observed_frames,
+                                    &mut last_observed_cb_ticks,
+                                    None,
+                                    false,
+                                );
+                            } else if let Some(stream) = output_stream.as_mut() {
+                                let _ = stream.flush();
+                            }
+                            pending_start_play = false;
+                            shared.set_starting(false);
+                            hardware_paused = false;
+                            paused_since = None;
+                            shared.set_playing(true);
+                            last_observed_frames = shared.played_frames();
+                            last_observed_cb_ticks = shared.callback_ticks();
                         }
                         applied_pos_seq.store(pos_seq, Ordering::Release);
                     }
@@ -915,6 +963,7 @@ fn run_decode_loop<F>(
                     let finishing = decoder_eof || decoder.is_none();
                     if buffered >= crate::ring::START_PREFILL_SAMPLES || finishing {
                         pending_start_play = false;
+                        shared.set_starting(false);
                         ensure_hardware_running(
                             &mut output_stream,
                             &shared,
@@ -949,6 +998,7 @@ fn run_decode_loop<F>(
                 if drained && (shared.is_playing() || pending_start_play || producer.is_abandoned())
                 {
                     pending_start_play = false;
+                    shared.set_starting(false);
                     pending_drain_eof = None;
                     on_event(AudioEngineEvent::TrackEnded {
                         generation_id: eof_gen,

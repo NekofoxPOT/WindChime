@@ -23,6 +23,7 @@ pub fn remove_external_track(track_id: i64) -> Result<bool, ApiError> {
         library::delete_external_track(conn, track_id).map_err(|e| ApiError::storage(e.to_string()))
     })?;
     if removed {
+        runtime().prune_track_ids_from_queue(&[track_id]);
         runtime().emit_library_updated(vec![LibraryScopeDto::Tracks]);
     }
     Ok(removed)
@@ -128,6 +129,7 @@ pub fn remove_library_root(root_id: i64) -> Result<(), ApiError> {
             "library root {root_id} does not exist"
         )));
     }
+    runtime().sync_queue_with_db();
     runtime().emit_library_updated(vec![
         LibraryScopeDto::Roots,
         LibraryScopeDto::Tracks,
