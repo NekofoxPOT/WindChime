@@ -871,11 +871,9 @@ class _LibraryTabCardState extends ConsumerState<_LibraryTabCard>
   List<GroupSummaryDto> _groups = const [];
   List<PlaylistSummaryDto> _playlists = const [];
   final GlobalKey _cardStackKey = GlobalKey();
-  final GlobalKey _createPlaylistBtnKey = GlobalKey();
-  bool _showCreatePlaylistModal = false;
+  final GlobalKey _createPlaylistSlotKey = GlobalKey();
   bool _createPlaylistOverlayRendered = false;
   Rect? _createPlaylistOriginRect;
-  PlaylistSummaryDto? _selectedInternalPlaylist;
   FolderListingDto? _folderListing;
 
   @override
@@ -1189,25 +1187,52 @@ class _LibraryTabCardState extends ConsumerState<_LibraryTabCard>
               onClose: () =>
                   ref.read(shellNavigationProvider.notifier).closeModal(),
             ),
-            // W34 #7 / W42: Create / Import Playlist pill-to-card morph overlay
+            // W34 #7 / W42 / W43: Create / Import Playlist pill-to-card morph overlay
+            // Driven by ShellNavigationState so Android Back gesture dismisses cleanly!
             if (widget.tab == LibraryTabId.playlists)
-              WindChimeCreatePlaylistOverlay(
-                visible: _showCreatePlaylistModal,
-                originRect: _createPlaylistOriginRect,
-                onRenderedChanged: (rendered) {
-                  if (mounted && _createPlaylistOverlayRendered != rendered) {
-                    setState(() => _createPlaylistOverlayRendered = rendered);
-                  }
+              Consumer(
+                builder: (context, ref, _) {
+                  final visible = ref.watch(
+                    shellNavigationProvider.select(
+                      (s) => s.activeModal == ActiveModalKind.createPlaylist,
+                    ),
+                  );
+                  return WindChimeCreatePlaylistOverlay(
+                    visible: visible,
+                    originRect: _createPlaylistOriginRect,
+                    onRenderedChanged: (rendered) {
+                      if (mounted &&
+                          _createPlaylistOverlayRendered != rendered) {
+                        setState(
+                          () => _createPlaylistOverlayRendered = rendered,
+                        );
+                      }
+                    },
+                    onClose: () =>
+                        ref.read(shellNavigationProvider.notifier).closeModal(),
+                    onCreatedOrImported: () =>
+                        unawaited(_loadView(drill: drill)),
+                  );
                 },
-                onClose: () => setState(() => _showCreatePlaylistModal = false),
-                onCreatedOrImported: () => unawaited(_loadView(drill: drill)),
               ),
-            // W34 #7: Internal Playlist options overlay (Export / Rename / Delete)
+            // W34 #7 / W43: Internal Playlist options overlay (Export / Rename / Delete)
             if (widget.tab == LibraryTabId.playlists)
-              WindChimePlaylistDetailOverlay(
-                playlist: _selectedInternalPlaylist,
-                onClose: () => setState(() => _selectedInternalPlaylist = null),
-                onMutated: () => unawaited(_loadView(drill: drill)),
+              Consumer(
+                builder: (context, ref, _) {
+                  final selected = ref.watch(
+                    shellNavigationProvider.select(
+                      (s) => s.activeModal == ActiveModalKind.playlistDetail
+                          ? s.selectedPlaylist
+                          : null,
+                    ),
+                  );
+                  return WindChimePlaylistDetailOverlay(
+                    playlist: selected,
+                    onClose: () =>
+                        ref.read(shellNavigationProvider.notifier).closeModal(),
+                    onMutated: () => unawaited(_loadView(drill: drill)),
+                  );
+                },
               ),
           ],
         ),
@@ -1823,16 +1848,21 @@ class _LibraryTabCardState extends ConsumerState<_LibraryTabCard>
               ),
 
         // Floating frosted liquid-glass pill (`+ 创建播放列表`) hovering above the list flow.
-        // Hidden while morphing into the Create Playlist overlay so ONLY one glass shell renders!
+        // Key sits on the UNSCALED outer slot (outside WindChimeTactileButton's 0.95 press
+        // scale!) so measured originRect has 0.0px displacement, and backdrop blur is turned
+        // OFF while morphed out to prevent double-BackdropFilter Impeller artifacts!
         Positioned(
           left: 0,
           right: 0,
           bottom: bottomPad.clamp(14.0, 20.0),
-          child: IgnorePointer(
-            ignoring: _createPlaylistOverlayRendered,
-            child: Opacity(
-              opacity: _createPlaylistOverlayRendered ? 0.0 : 1.0,
-              child: Center(
+          child: Center(
+            child: KeyedSubtree(
+              key: _createPlaylistSlotKey,
+              child: Visibility(
+                visible: !_createPlaylistOverlayRendered,
+                maintainSize: true,
+                maintainAnimation: true,
+                maintainState: true,
                 child: WindChimeTactileButton(
                   key: const ValueKey<String>('create_playlist_button'),
                   height: 48,
@@ -1842,33 +1872,34 @@ class _LibraryTabCardState extends ConsumerState<_LibraryTabCard>
                   onTap: () {
                     WindChimeHaptics.tap();
                     Rect? originRect;
-                    final btnBox =
-                        _createPlaylistBtnKey.currentContext?.findRenderObject()
-                            as RenderBox?;
+                    final slotBox =
+                        _createPlaylistSlotKey.currentContext
+                            ?.findRenderObject() as RenderBox?;
                     final stackBox =
                         _cardStackKey.currentContext?.findRenderObject()
                             as RenderBox?;
-                    if (btnBox != null &&
+                    if (slotBox != null &&
                         stackBox != null &&
-                        btnBox.hasSize &&
+                        slotBox.hasSize &&
                         stackBox.hasSize) {
                       originRect =
-                          btnBox.localToGlobal(
+                          slotBox.localToGlobal(
                             Offset.zero,
                             ancestor: stackBox,
                           ) &
-                          btnBox.size;
+                          slotBox.size;
                     }
                     setState(() {
                       _createPlaylistOriginRect = originRect;
                       _createPlaylistOverlayRendered = true;
-                      _showCreatePlaylistModal = true;
                     });
+                    ref
+                        .read(shellNavigationProvider.notifier)
+                        .openCreatePlaylistModal();
                   },
                   builder: (_, fg, _) => WindChimeGlassContainer(
-                    key: _createPlaylistBtnKey,
                     height: 48,
-                    forceBackdropBlur: true,
+                    forceBackdropBlur: !_createPlaylistOverlayRendered,
                     backdropSigma: 10,
                     padding: const EdgeInsets.fromLTRB(7, 0, 20, 0),
                     borderRadius: BorderRadius.circular(24),
@@ -2033,7 +2064,9 @@ class _LibraryTabCardState extends ConsumerState<_LibraryTabCard>
                   semanticLabel: l10n.playlistDetailSemantic,
                   onTap: () {
                     WindChimeHaptics.tap();
-                    setState(() => _selectedInternalPlaylist = pl);
+                    ref
+                        .read(shellNavigationProvider.notifier)
+                        .openPlaylistDetailModal(pl);
                   },
                   builder: (_, fg, _) => Icon(
                     Icons.more_horiz_rounded,

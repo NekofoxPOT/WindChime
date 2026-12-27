@@ -1764,6 +1764,29 @@ void main() {
         expect(container.read(shellNavigationProvider).renderedModal, ActiveModalKind.audioPipeline);
         nav.setRenderedModal(ActiveModalKind.none);
         expect(container.read(shellNavigationProvider).renderedModal, ActiveModalKind.none);
+
+        // W43: Create Playlist & Playlist Detail overlays are consumed by Back gesture!
+        nav.setPage(ShellPageIndex.library);
+        nav.selectLibraryTab(LibraryTabId.playlists);
+        nav.openCreatePlaylistModal();
+        expect(container.read(shellNavigationProvider).activeModal, ActiveModalKind.createPlaylist);
+        expect(nav.consumeBack(), isTrue);
+        expect(container.read(shellNavigationProvider).activeModal, ActiveModalKind.none);
+        expect(container.read(shellNavigationProvider).activePage, ShellPageIndex.library);
+
+        nav.openPlaylistDetailModal(
+          const PlaylistSummaryDto(
+            id: 7,
+            name: 'My Mix',
+            kind: PlaylistKindDto.internal,
+            trackCount: 3,
+            updatedAtMs: 0,
+          ),
+        );
+        expect(container.read(shellNavigationProvider).activeModal, ActiveModalKind.playlistDetail);
+        expect(nav.consumeBack(), isTrue);
+        expect(container.read(shellNavigationProvider).activeModal, ActiveModalKind.none);
+        expect(container.read(shellNavigationProvider).selectedPlaylist, isNull);
       },
     );
   });

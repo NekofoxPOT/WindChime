@@ -59,8 +59,8 @@ class _WindChimeCreatePlaylistOverlayState
     super.initState();
     _animCtrl = AnimationController(
       vsync: this,
-      duration: const Duration(milliseconds: 380),
-      reverseDuration: const Duration(milliseconds: 320),
+      duration: WindChimeMotion.standard,
+      reverseDuration: const Duration(milliseconds: 240),
     )..addStatusListener(_handleAnimStatus);
 
     if (widget.visible) {
@@ -90,6 +90,7 @@ class _WindChimeCreatePlaylistOverlayState
       widget.onRenderedChanged?.call(true);
       _animCtrl.forward();
     } else if (!widget.visible && oldWidget.visible && _mountedLayer) {
+      FocusManager.instance.primaryFocus?.unfocus();
       _animCtrl.reverse();
     }
   }
@@ -287,9 +288,7 @@ class _WindChimeCreatePlaylistOverlayState
         child: GestureDetector(
           behavior: HitTestBehavior.opaque,
           onTap: widget.onClose,
-          child: ClipRRect(
-            borderRadius: BorderRadius.circular(25),
-            child: LayoutBuilder(
+          child: LayoutBuilder(
               builder: (context, constraints) {
                 final cardW = constraints.maxWidth;
                 final cardH = constraints.maxHeight;
@@ -315,48 +314,50 @@ class _WindChimeCreatePlaylistOverlayState
 
                     if (isReversing) {
                       final rev = 1.0 - rawT;
-                      posT =
-                          1.0 -
-                          const Cubic(0.28, 0.05, 0.16, 1.0).transform(rev);
-                      sigma = 10.0 * (1.0 - Curves.easeOutCubic.transform(rev));
+                      posT = 1.0 - WindChimeMotion.jelly.transform(rev);
+                      sigma = 10.0 * (1.0 - Curves.easeOut.transform(rev));
                       bodyAlpha = (1.0 -
                               Curves.easeOut.transform(
-                                (rev / 0.40).clamp(0.0, 1.0),
+                                (rev / 0.36).clamp(0.0, 1.0),
                               ))
                           .clamp(0.0, 1.0);
-                      pillAlpha = Curves.easeOutCubic.transform(
-                        ((rev - 0.52) / 0.42).clamp(0.0, 1.0),
+                      pillAlpha = Curves.easeOut.transform(
+                        ((rev - 0.50) / 0.42).clamp(0.0, 1.0),
                       );
                     } else {
-                      posT =
-                          const Cubic(0.20, 0.96, 0.28, 1.03).transform(rawT);
-                      sigma = 10.0 * Curves.easeOutCubic.transform(rawT);
+                      posT = WindChimeMotion.jelly.transform(rawT);
+                      sigma = 10.0 * Curves.easeOut.transform(rawT);
                       pillAlpha = (1.0 -
                               Curves.easeIn.transform(
                                 (rawT / 0.24).clamp(0.0, 1.0),
                               ))
                           .clamp(0.0, 1.0);
                       bodyAlpha = Curves.easeOut.transform(
-                        ((rawT - 0.22) / 0.48).clamp(0.0, 1.0),
+                        ((rawT - 0.22) / 0.46).clamp(0.0, 1.0),
                       );
                     }
 
                     // Standalone fallback (when no originRect measured, e.g. isolated widget test)
                     if (origin == null || origin.isEmpty) {
                       final scale =
-                          lerpDouble(0.88, 1.0, posT.clamp(0.0, 1.05)) ?? 1.0;
+                          lerpDouble(0.86, 1.0, posT.clamp(-0.08, 1.08)) ?? 1.0;
                       return Stack(
                         fit: StackFit.expand,
                         children: [
                           if (sigma > 0.05)
                             Positioned.fill(
-                              child: BackdropFilter(
-                                filter: ImageFilter.blur(
-                                  sigmaX: sigma,
-                                  sigmaY: sigma,
-                                ),
-                                child: const ColoredBox(
-                                  color: Colors.transparent,
+                              child: ClipRRect(
+                                borderRadius: BorderRadius.circular(25),
+                                child: BackdropFilter(
+                                  filter: ImageFilter.blur(
+                                    sigmaX: sigma,
+                                    sigmaY: sigma,
+                                  ),
+                                  child: ColoredBox(
+                                    color: Colors.black.withValues(
+                                      alpha: 0.02 * rawT,
+                                    ),
+                                  ),
                                 ),
                               ),
                             ),
@@ -397,11 +398,11 @@ class _WindChimeCreatePlaylistOverlayState
                     final curW =
                         (lerpDouble(origin.width, targetRect.width, posT) ??
                                 targetRect.width)
-                            .clamp(origin.width, cardW);
+                            .clamp(origin.width * 0.88, cardW * 1.04);
                     final curH =
                         (lerpDouble(origin.height, targetRect.height, posT) ??
                                 targetRect.height)
-                            .clamp(origin.height, cardH);
+                            .clamp(origin.height * 0.86, cardH * 1.04);
                     final curRect = Rect.fromCenter(
                       center: curCenter,
                       width: curW,
@@ -419,16 +420,22 @@ class _WindChimeCreatePlaylistOverlayState
                     return Stack(
                       fit: StackFit.expand,
                       children: [
-                        // Layer 1: Progressive card-scoped transparent Gaussian blur strictly behind morph
+                        // Layer 1: Isolated card-scoped blur with 0.02 alpha fill (prevents
+                        // Impeller transparent-backdrop tearing artifacts!)
                         if (sigma > 0.05)
                           Positioned.fill(
-                            child: BackdropFilter(
-                              filter: ImageFilter.blur(
-                                sigmaX: sigma,
-                                sigmaY: sigma,
-                              ),
-                              child: const ColoredBox(
-                                color: Colors.transparent,
+                            child: ClipRRect(
+                              borderRadius: BorderRadius.circular(25),
+                              child: BackdropFilter(
+                                filter: ImageFilter.blur(
+                                  sigmaX: sigma,
+                                  sigmaY: sigma,
+                                ),
+                                child: ColoredBox(
+                                  color: Colors.black.withValues(
+                                    alpha: 0.02 * rawT,
+                                  ),
+                                ),
                               ),
                             ),
                           ),
@@ -436,97 +443,105 @@ class _WindChimeCreatePlaylistOverlayState
                         // Layer 2: Floating `+ 创建播放列表` pill itself morphing smoothly into form card
                         Positioned.fromRect(
                           rect: curRect,
-                          child: GestureDetector(
-                            onTap: () {},
-                            child: WindChimeGlassContainer(
-                              borderRadius: BorderRadius.circular(curRadius),
-                              child: ClipRRect(
+                          child: RepaintBoundary(
+                            child: GestureDetector(
+                              onTap: () {},
+                              child: WindChimeGlassContainer(
                                 borderRadius: BorderRadius.circular(curRadius),
-                                child: Stack(
-                                  fit: StackFit.expand,
-                                  children: [
-                                    if (pillAlpha > 0.01)
-                                      Opacity(
-                                        opacity: pillAlpha,
-                                        child: Center(
+                                child: ClipRRect(
+                                  borderRadius:
+                                      BorderRadius.circular(curRadius),
+                                  child: Stack(
+                                    fit: StackFit.expand,
+                                    children: [
+                                      if (pillAlpha > 0.01)
+                                        Opacity(
+                                          opacity: pillAlpha,
                                           child: OverflowBox(
+                                            alignment: Alignment.center,
                                             minWidth: origin.width,
                                             maxWidth: origin.width,
                                             minHeight: origin.height,
                                             maxHeight: origin.height,
-                                            child: Padding(
-                                              padding:
-                                                  const EdgeInsets.fromLTRB(
-                                                    7,
-                                                    0,
-                                                    20,
-                                                    0,
-                                                  ),
-                                              child: Row(
-                                                mainAxisSize: MainAxisSize.min,
-                                                children: [
-                                                  WindChimeGlassContainer(
-                                                    width: 34,
-                                                    height: 34,
-                                                    borderRadius:
-                                                        BorderRadius.circular(
-                                                          17,
-                                                        ),
-                                                    alignment: Alignment.center,
-                                                    child: WindChimeIcon(
-                                                      WindChimeIconData.plus,
-                                                      size: 15,
-                                                      color: glass
-                                                          .foregroundStrongColor,
-                                                    ),
-                                                  ),
-                                                  const SizedBox(width: 12),
-                                                  Text(
-                                                    l10n.createPlaylistBtn,
-                                                    style: TextStyle(
-                                                      fontSize: 14,
-                                                      fontWeight:
-                                                          FontWeight.w700,
-                                                      color: glass
-                                                          .foregroundStrongColor,
-                                                    ),
-                                                  ),
-                                                ],
-                                              ),
-                                            ),
-                                          ),
-                                        ),
-                                      ),
-                                    if (bodyAlpha > 0.01)
-                                      Opacity(
-                                        opacity: bodyAlpha,
-                                        child: OverflowBox(
-                                          alignment: Alignment.center,
-                                          minWidth: targetW,
-                                          maxWidth: targetW,
-                                          minHeight: targetH,
-                                          maxHeight: targetH,
-                                          child: SizedBox(
-                                            width: targetW,
-                                            height: targetH,
-                                            child: Center(
-                                              child: SingleChildScrollView(
-                                                physics:
-                                                    const NeverScrollableScrollPhysics(),
+                                            child: SizedBox(
+                                              width: origin.width,
+                                              height: origin.height,
+                                              child: Padding(
                                                 padding:
                                                     const EdgeInsets.fromLTRB(
-                                                      18,
-                                                      18,
-                                                      18,
-                                                      16,
+                                                      7,
+                                                      0,
+                                                      20,
+                                                      0,
                                                     ),
-                                                child: formBody,
+                                                child: Row(
+                                                  mainAxisSize:
+                                                      MainAxisSize.min,
+                                                  children: [
+                                                    WindChimeGlassContainer(
+                                                      width: 34,
+                                                      height: 34,
+                                                      borderRadius:
+                                                          BorderRadius.circular(
+                                                            17,
+                                                          ),
+                                                      alignment:
+                                                          Alignment.center,
+                                                      child: WindChimeIcon(
+                                                        WindChimeIconData.plus,
+                                                        size: 15,
+                                                        color: glass
+                                                            .foregroundStrongColor,
+                                                      ),
+                                                    ),
+                                                    const SizedBox(width: 12),
+                                                    Text(
+                                                      l10n.createPlaylistBtn,
+                                                      style: TextStyle(
+                                                        fontSize: 14,
+                                                        fontWeight:
+                                                            FontWeight.w700,
+                                                        color: glass
+                                                            .foregroundStrongColor,
+                                                      ),
+                                                    ),
+                                                  ],
+                                                ),
                                               ),
                                             ),
                                           ),
                                         ),
-                                      ),
-                                  ],
+                                      if (bodyAlpha > 0.01)
+                                        Opacity(
+                                          opacity: bodyAlpha,
+                                          child: OverflowBox(
+                                            alignment: Alignment.center,
+                                            minWidth: targetW,
+                                            maxWidth: targetW,
+                                            minHeight: targetH,
+                                            maxHeight: targetH,
+                                            child: SizedBox(
+                                              width: targetW,
+                                              height: targetH,
+                                              child: Center(
+                                                child: SingleChildScrollView(
+                                                  physics:
+                                                      const NeverScrollableScrollPhysics(),
+                                                  padding:
+                                                      const EdgeInsets.fromLTRB(
+                                                        18,
+                                                        18,
+                                                        18,
+                                                        16,
+                                                      ),
+                                                  child: formBody,
+                                                ),
+                                              ),
+                                            ),
+                                          ),
+                                        ),
+                                    ],
+                                  ),
                                 ),
                               ),
                             ),
@@ -538,7 +553,6 @@ class _WindChimeCreatePlaylistOverlayState
                 );
               },
             ),
-          ),
         ),
       ),
     );
@@ -578,8 +592,8 @@ class _WindChimePlaylistDetailOverlayState
     super.initState();
     _animCtrl = AnimationController(
       vsync: this,
-      duration: const Duration(milliseconds: 320),
-      reverseDuration: const Duration(milliseconds: 260),
+      duration: WindChimeMotion.standard,
+      reverseDuration: const Duration(milliseconds: 240),
     )..addStatusListener((status) {
         if (status == AnimationStatus.dismissed &&
             widget.playlist == null &&
@@ -611,6 +625,7 @@ class _WindChimePlaylistDetailOverlayState
         _animCtrl.forward();
       }
     } else if (oldWidget.playlist != null && _cachedPlaylist != null) {
+      FocusManager.instance.primaryFocus?.unfocus();
       _animCtrl.reverse();
     }
   }
@@ -720,9 +735,7 @@ class _WindChimePlaylistDetailOverlayState
         child: GestureDetector(
           behavior: HitTestBehavior.opaque,
           onTap: widget.onClose,
-          child: ClipRRect(
-            borderRadius: BorderRadius.circular(25),
-            child: AnimatedBuilder(
+          child: AnimatedBuilder(
               animation: _animCtrl,
               builder: (context, child) {
                 final rawT = _animCtrl.value.clamp(0.0, 1.0);
@@ -732,26 +745,32 @@ class _WindChimePlaylistDetailOverlayState
                 final double sigma;
                 if (isReversing) {
                   final rev = 1.0 - rawT;
-                  eased =
-                      1.0 - const Cubic(0.28, 0.05, 0.16, 1.0).transform(rev);
-                  sigma = 10.0 * (1.0 - Curves.easeOutCubic.transform(rev));
+                  eased = 1.0 - WindChimeMotion.jelly.transform(rev);
+                  sigma = 10.0 * (1.0 - Curves.easeOut.transform(rev));
                 } else {
-                  eased = const Cubic(0.20, 0.96, 0.28, 1.03).transform(rawT);
-                  sigma = 10.0 * Curves.easeOutCubic.transform(rawT);
+                  eased = WindChimeMotion.jelly.transform(rawT);
+                  sigma = 10.0 * Curves.easeOut.transform(rawT);
                 }
-                final scale = lerpDouble(0.88, 1.0, eased) ?? 1.0;
+                final scale = lerpDouble(0.86, 1.0, eased) ?? 1.0;
 
                 return Stack(
                   fit: StackFit.expand,
                   children: [
                     if (sigma > 0.05)
                       Positioned.fill(
-                        child: BackdropFilter(
-                          filter: ImageFilter.blur(
-                            sigmaX: sigma,
-                            sigmaY: sigma,
+                        child: ClipRRect(
+                          borderRadius: BorderRadius.circular(25),
+                          child: BackdropFilter(
+                            filter: ImageFilter.blur(
+                              sigmaX: sigma,
+                              sigmaY: sigma,
+                            ),
+                            child: ColoredBox(
+                              color: Colors.black.withValues(
+                                alpha: 0.02 * rawT,
+                              ),
+                            ),
                           ),
-                          child: const ColoredBox(color: Colors.transparent),
                         ),
                       ),
                     Center(
@@ -783,7 +802,6 @@ class _WindChimePlaylistDetailOverlayState
                 ),
               ),
             ),
-          ),
         ),
       ),
     );
@@ -958,28 +976,21 @@ class _WindChimePlaylistDetailOverlayState
       borderRadius: BorderRadius.circular(20),
       pressedScale: 0.95,
       onTap: onTap,
-      builder: (_, fg, _) => DecoratedBox(
-        decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(20),
-          color: destructive
-              ? const Color(0xFFE05263).withValues(alpha: 0.12)
-              : Colors.transparent,
-        ),
-        child: Row(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Icon(icon, size: 16, color: destructive ? color : fg),
-            const SizedBox(width: 7),
-            Text(
-              label,
-              style: TextStyle(
-                fontSize: 13,
-                fontWeight: FontWeight.w600,
-                color: destructive ? color : fg,
-              ),
+      builder: (_, fg, _) => Row(
+        mainAxisAlignment: MainAxisAlignment.center,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(icon, size: 16, color: destructive ? color : fg),
+          const SizedBox(width: 7),
+          Text(
+            label,
+            style: TextStyle(
+              fontSize: 13,
+              fontWeight: FontWeight.w600,
+              color: destructive ? color : fg,
             ),
-          ],
-        ),
+          ),
+        ],
       ),
     );
   }

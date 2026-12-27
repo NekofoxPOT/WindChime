@@ -283,8 +283,8 @@ class _AnimatedModalHostState extends ConsumerState<_AnimatedModalHost>
     super.initState();
     _controller = AnimationController(
       vsync: this,
-      duration: const Duration(milliseconds: 420),
-      reverseDuration: const Duration(milliseconds: 380),
+      duration: WindChimeMotion.standard,
+      reverseDuration: const Duration(milliseconds: 240),
     )..addStatusListener(_onAnimStatus);
     _syncFromNav(widget.nav, animate: false);
   }

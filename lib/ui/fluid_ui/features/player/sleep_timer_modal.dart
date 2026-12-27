@@ -444,10 +444,8 @@ class _WindChimeSleepTimerModalState
               builder: (context, _) {
                 final rawT = anim.value.clamp(0.0, 1.0);
                 final isReversing = anim.status == AnimationStatus.reverse;
-                // True button-to-plate morph:
-                // - Open: smooth liquid bloom with a gentle 3.5% breath (never cartoonish bounce).
-                // - Close: apply graceful ease-in-out-decel to `rev = 1 - rawT` so shrinking back
-                //   into the 40×40 circle cushions softly instead of slamming at the end!
+                // True button-to-plate morph with WindChime's signature jelly elastic bounce
+                // on BOTH open and close (matching Volume Capsule & Library 4-dot menu!).
                 final double posT;
                 final double sigma;
                 final double iconAlpha;
@@ -456,43 +454,42 @@ class _WindChimeSleepTimerModalState
 
                 if (isReversing) {
                   final rev = 1.0 - rawT;
-                  final revEase =
-                      const Cubic(0.28, 0.05, 0.16, 1.0).transform(rev);
-                  posT = 1.0 - revEase;
-                  sigma = 14.0 * (1.0 - Curves.easeOutCubic.transform(rev));
-                  // Fade panel content out smoothly FIRST while container is still large
-                  bodyAlpha =
-                      (1.0 - Curves.easeOut.transform((rev / 0.42).clamp(0.0, 1.0)))
-                          .clamp(0.0, 1.0);
-                  // Glide stopwatch icon softly back in as the circle lands home
-                  final iconInT = ((rev - 0.52) / 0.40).clamp(0.0, 1.0);
-                  iconAlpha = Curves.easeOutCubic.transform(iconInT);
+                  posT = 1.0 - WindChimeMotion.jelly.transform(rev);
+                  sigma = 14.0 * (1.0 - Curves.easeOut.transform(rev));
+                  // Fade panel content out cleanly first while plate is still wide
+                  bodyAlpha = (1.0 -
+                          Curves.easeOut.transform((rev / 0.36).clamp(0.0, 1.0)))
+                      .clamp(0.0, 1.0);
+                  // Glide stopwatch icon smoothly back into the shrinking circle
+                  final iconInT = ((rev - 0.50) / 0.42).clamp(0.0, 1.0);
+                  iconAlpha = Curves.easeOut.transform(iconInT);
                   iconSlideDx =
-                      24.0 * (1.0 - Curves.easeOutCubic.transform(iconInT));
+                      26.0 * (1.0 - Curves.easeOutCubic.transform(iconInT));
                 } else {
-                  posT =
-                      const Cubic(0.20, 0.96, 0.28, 1.035).transform(rawT);
-                  sigma = 14.0 * Curves.easeOutCubic.transform(rawT);
-                  final iconExitT = (rawT / 0.26).clamp(0.0, 1.0);
+                  posT = WindChimeMotion.jelly.transform(rawT);
+                  sigma = 14.0 * Curves.easeOut.transform(rawT);
+                  final iconExitT = (rawT / 0.28).clamp(0.0, 1.0);
                   iconAlpha = (1.0 - Curves.easeIn.transform(iconExitT))
                       .clamp(0.0, 1.0);
                   iconSlideDx =
                       28.0 * Curves.easeInCubic.transform(iconExitT);
                   bodyAlpha = Curves.easeOut.transform(
-                    ((rawT - 0.24) / 0.50).clamp(0.0, 1.0),
+                    ((rawT - 0.22) / 0.46).clamp(0.0, 1.0),
                   );
                 }
 
+                // Allow subtle elastic jelly overshoot past targetRect on open AND gentle
+                // rebound cushion near origin on close (clamped safely so never collapses).
                 final curCenter =
                     Offset.lerp(origin.center, targetRect.center, posT) ??
                     targetRect.center;
                 final curW = (lerpDouble(origin.width, targetRect.width, posT) ??
                         targetRect.width)
-                    .clamp(origin.width, screenW);
+                    .clamp(origin.width * 0.86, screenW * 1.06);
                 final curH =
                     (lerpDouble(origin.height, targetRect.height, posT) ??
                             targetRect.height)
-                        .clamp(origin.height, screenH);
+                        .clamp(origin.height * 0.86, screenH * 1.06);
                 final curRect = Rect.fromCenter(
                   center: curCenter,
                   width: curW,
@@ -500,9 +497,13 @@ class _WindChimeSleepTimerModalState
                 );
 
                 final curRadius =
-                    (lerpDouble(origin.height * 0.5, 25.0, posT.clamp(0.0, 1.0)) ??
+                    (lerpDouble(
+                              origin.height * 0.5,
+                              25.0,
+                              posT.clamp(0.0, 1.0),
+                            ) ??
                             25.0)
-                        .clamp(16.0, curH * 0.5);
+                        .clamp(14.0, curH * 0.5);
 
                 return Stack(
                   fit: StackFit.expand,

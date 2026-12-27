@@ -250,9 +250,8 @@ class WindChimeAudioPipelineModal extends ConsumerWidget {
               final rawT = anim.value.clamp(0.0, 1.0);
               final isReversing = anim.status == AnimationStatus.reverse;
 
-              // UNIFIED single motion curve shared by BOTH the backing plate and the progress bar
-              // so their speed & trajectory match 100% on every frame (zero decoupling!).
-              // Reverse applies graceful ease-in-out-decel to `rev = 1 - rawT` for a pillow-soft landing!
+              // UNIFIED jelly elastic motion curve shared by BOTH the backing plate and the
+              // progress bar so their speed, arc, and bounce match 100% on every frame!
               final double posT;
               final double sigma;
               final double plateActivationAlpha;
@@ -261,16 +260,13 @@ class WindChimeAudioPipelineModal extends ConsumerWidget {
 
               if (isReversing) {
                 final rev = 1.0 - rawT;
-                final revEase =
-                    const Cubic(0.28, 0.05, 0.16, 1.0).transform(rev);
-                posT = 1.0 - revEase;
-                sigma = 12.0 * (1.0 - Curves.easeOutCubic.transform(rev));
-                // Fade stages & title out smoothly first, then keep backing plate solid until landing
+                posT = 1.0 - WindChimeMotion.jelly.transform(rev);
+                sigma = 12.0 * (1.0 - Curves.easeOut.transform(rev));
                 bodyAlpha = (1.0 -
-                        Curves.easeOut.transform((rev / 0.38).clamp(0.0, 1.0)))
+                        Curves.easeOut.transform((rev / 0.36).clamp(0.0, 1.0)))
                     .clamp(0.0, 1.0);
                 titleAlpha = (1.0 -
-                        Curves.easeOut.transform((rev / 0.34).clamp(0.0, 1.0)))
+                        Curves.easeOut.transform((rev / 0.32).clamp(0.0, 1.0)))
                     .clamp(0.0, 1.0);
                 plateActivationAlpha = (1.0 -
                         Curves.easeIn.transform(
@@ -278,9 +274,8 @@ class WindChimeAudioPipelineModal extends ConsumerWidget {
                         ))
                     .clamp(0.0, 1.0);
               } else {
-                posT =
-                    const Cubic(0.20, 0.96, 0.28, 1.03).transform(rawT);
-                sigma = 12.0 * Curves.easeOutCubic.transform(rawT);
+                posT = WindChimeMotion.jelly.transform(rawT);
+                sigma = 12.0 * Curves.easeOut.transform(rawT);
                 plateActivationAlpha = Curves.easeOut.transform(
                   (rawT / 0.14).clamp(0.0, 1.0),
                 );
@@ -288,23 +283,23 @@ class WindChimeAudioPipelineModal extends ConsumerWidget {
                   ((rawT - 0.22) / 0.42).clamp(0.0, 1.0),
                 );
                 bodyAlpha = Curves.easeOut.transform(
-                  ((rawT - 0.28) / 0.48).clamp(0.0, 1.0),
+                  ((rawT - 0.26) / 0.46).clamp(0.0, 1.0),
                 );
               }
 
               // Layer A: Backing plate starts identically sized behind the progress bar at `origin`,
-              // activates and expands smoothly into `cardRect`.
+              // activates and expands with elastic jelly bounce into `cardRect`.
               final plateCenter =
                   Offset.lerp(origin.center, cardRect.center, posT) ??
                   cardRect.center;
               final plateW =
                   (lerpDouble(origin.width, cardRect.width, posT) ??
                           cardRect.width)
-                      .clamp(origin.width, screenW);
+                      .clamp(origin.width * 0.92, screenW * 1.05);
               final plateH =
                   (lerpDouble(origin.height, cardRect.height, posT) ??
                           cardRect.height)
-                      .clamp(origin.height, screenH);
+                      .clamp(origin.height * 0.84, screenH * 1.05);
               final plateRect = Rect.fromCenter(
                 center: plateCenter,
                 width: plateW,

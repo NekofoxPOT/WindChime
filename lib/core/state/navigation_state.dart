@@ -2,6 +2,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:windchime/core/platform/platform_bridge.dart';
 import 'package:windchime/core/state/windchime_state.dart';
+import 'package:windchime/src/rust/api/dto.dart';
 
 /// Four horizontal screens (Page 1 Player is the default landing page, doc/03 §1.1).
 abstract final class ShellPageIndex {
@@ -42,6 +43,8 @@ enum ActiveModalKind {
   audioPipeline,
   colorPicker,
   trackDetail,
+  createPlaylist,
+  playlistDetail,
   confirmDialog,
   avatarCrop,
   libraryMenu,
@@ -106,6 +109,7 @@ class ShellNavigationState {
     this.playerLyricsDirection = 1,
     this.fullscreenScrubActive = false,
     this.detailTrackId,
+    this.selectedPlaylist,
     this.confirmDialog,
     this.avatarCropSource,
     this.modalOriginRect,
@@ -131,6 +135,7 @@ class ShellNavigationState {
   final int playerLyricsDirection;
   final bool fullscreenScrubActive;
   final int? detailTrackId;
+  final PlaylistSummaryDto? selectedPlaylist;
   final ConfirmDialogPayload? confirmDialog;
   final AvatarSourceImage? avatarCropSource;
   final Rect? modalOriginRect;
@@ -188,6 +193,8 @@ class ShellNavigationState {
     bool? fullscreenScrubActive,
     int? detailTrackId,
     bool clearDetailTrackId = false,
+    PlaylistSummaryDto? selectedPlaylist,
+    bool clearSelectedPlaylist = false,
     ConfirmDialogPayload? confirmDialog,
     bool clearConfirmDialog = false,
     AvatarSourceImage? avatarCropSource,
@@ -219,6 +226,9 @@ class ShellNavigationState {
       detailTrackId: clearDetailTrackId
           ? null
           : (detailTrackId ?? this.detailTrackId),
+      selectedPlaylist: clearSelectedPlaylist
+          ? null
+          : (selectedPlaylist ?? this.selectedPlaylist),
       confirmDialog: clearConfirmDialog
           ? null
           : (confirmDialog ?? this.confirmDialog),
@@ -258,6 +268,7 @@ class ShellNavigationNotifier extends Notifier<ShellNavigationState> {
           clamped == ShellPageIndex.library ? state.librarySearchOpen : false,
       librarySearchQuery:
           clamped == ShellPageIndex.library ? state.librarySearchQuery : '',
+      clearSelectedPlaylist: true,
       clearConfirmDialog: true,
       clearAvatarCropSource: true,
       clearModalOriginRect: true,
@@ -285,6 +296,7 @@ class ShellNavigationNotifier extends Notifier<ShellNavigationState> {
       librarySearchQuery: '',
       clearLibraryDrillDown: true,
       activeModal: ActiveModalKind.none,
+      clearSelectedPlaylist: true,
     );
   }
 
@@ -414,6 +426,20 @@ class ShellNavigationNotifier extends Notifier<ShellNavigationState> {
     );
   }
 
+  void openCreatePlaylistModal() {
+    state = state.copyWith(
+      activeModal: ActiveModalKind.createPlaylist,
+      clearSelectedPlaylist: true,
+    );
+  }
+
+  void openPlaylistDetailModal(PlaylistSummaryDto playlist) {
+    state = state.copyWith(
+      activeModal: ActiveModalKind.playlistDetail,
+      selectedPlaylist: playlist,
+    );
+  }
+
   void openConfirmDialog(ConfirmDialogPayload payload) {
     state = state.copyWith(
       activeModal: ActiveModalKind.confirmDialog,
@@ -432,6 +458,7 @@ class ShellNavigationNotifier extends Notifier<ShellNavigationState> {
     state = state.copyWith(
       activeModal: ActiveModalKind.none,
       clearDetailTrackId: true,
+      clearSelectedPlaylist: true,
       clearConfirmDialog: true,
       clearAvatarCropSource: true,
       clearModalOriginRect: true,
@@ -465,6 +492,8 @@ class ShellNavigationNotifier extends Notifier<ShellNavigationState> {
         state.activeModal == ActiveModalKind.sleepTimer ||
         state.activeModal == ActiveModalKind.audioPipeline ||
         state.activeModal == ActiveModalKind.trackDetail ||
+        state.activeModal == ActiveModalKind.createPlaylist ||
+        state.activeModal == ActiveModalKind.playlistDetail ||
         state.activeModal == ActiveModalKind.libraryMenu ||
         state.activeModal == ActiveModalKind.onboarding) {
       closeModal();
