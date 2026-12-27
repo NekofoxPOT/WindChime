@@ -250,8 +250,9 @@ class WindChimeAudioPipelineModal extends ConsumerWidget {
               final rawT = anim.value.clamp(0.0, 1.0);
               final isReversing = anim.status == AnimationStatus.reverse;
 
-              // UNIFIED jelly elastic motion curve shared by BOTH the backing plate and the
-              // progress bar so their speed, arc, and bounce match 100% on every frame!
+              // UNIFIED zero-overshoot deceleration curve shared by BOTH the backing plate
+              // and the progress bar: crisp glide in/out with strictly monotonic [0..1]
+              // trajectory (no elastic rebound on the progress bar!).
               final double posT;
               final double sigma;
               final double plateActivationAlpha;
@@ -260,7 +261,7 @@ class WindChimeAudioPipelineModal extends ConsumerWidget {
 
               if (isReversing) {
                 final rev = 1.0 - rawT;
-                posT = 1.0 - WindChimeMotion.jelly.transform(rev);
+                posT = (1.0 - Curves.easeOutCubic.transform(rev)).clamp(0.0, 1.0);
                 sigma = 12.0 * (1.0 - Curves.easeOut.transform(rev));
                 bodyAlpha = (1.0 -
                         Curves.easeOut.transform((rev / 0.36).clamp(0.0, 1.0)))
@@ -274,7 +275,7 @@ class WindChimeAudioPipelineModal extends ConsumerWidget {
                         ))
                     .clamp(0.0, 1.0);
               } else {
-                posT = WindChimeMotion.jelly.transform(rawT);
+                posT = Curves.easeOutCubic.transform(rawT).clamp(0.0, 1.0);
                 sigma = 12.0 * Curves.easeOut.transform(rawT);
                 plateActivationAlpha = Curves.easeOut.transform(
                   (rawT / 0.14).clamp(0.0, 1.0),
@@ -287,30 +288,11 @@ class WindChimeAudioPipelineModal extends ConsumerWidget {
                 );
               }
 
-              // Layer A: Backing plate starts identically sized behind the progress bar at `origin`,
-              // activates and expands with elastic jelly bounce into `cardRect`.
-              // Dampen negative rebound slightly so the progress bar cushions cleanly (~9dp)
-              // into its slot without colliding with the bottom Taskbar, and keep `plateH >= origin.height`
-              // + `plateRadius <= plateH * 0.5` so `.clamp()` can NEVER throw `ArgumentError`!
-              final centerT = posT < 0.0 ? posT * 0.28 : posT;
-              final plateCenter =
-                  Offset.lerp(origin.center, cardRect.center, centerT) ??
-                  cardRect.center;
-              final plateW =
-                  (lerpDouble(origin.width, cardRect.width, posT) ??
-                          cardRect.width)
-                      .clamp(origin.width * 0.96, screenW * 1.05);
-              final plateH =
-                  (lerpDouble(origin.height, cardRect.height, posT) ??
-                          cardRect.height)
-                      .clamp(origin.height, screenH * 1.05);
-              final plateRect = Rect.fromCenter(
-                center: plateCenter,
-                width: plateW,
-                height: plateH,
-              );
-              final k = posT.clamp(0.0, 1.0);
-              final maxPlateRadius = math.max(0.0, plateH * 0.5);
+              // Layer A: Backing plate expands/contracts smoothly between `origin` and `cardRect`
+              // with strictly zero overshoot or bounce.
+              final plateRect = Rect.lerp(origin, cardRect, posT) ?? cardRect;
+              final k = posT;
+              final maxPlateRadius = math.max(0.0, plateRect.height * 0.5);
               final plateRadius =
                   (lerpDouble(origin.height * 0.5, 24.0, k) ?? 24.0)
                       .clamp(0.0, maxPlateRadius);
