@@ -1784,9 +1784,61 @@ void main() {
           ),
         );
         expect(container.read(shellNavigationProvider).activeModal, ActiveModalKind.playlistDetail);
+        expect(container.read(shellNavigationProvider).playlistRenaming, isFalse);
+
+        // Entering Rename steps Back up to Detail Menu first, NOT straight out to Playlists!
+        nav.setPlaylistRenaming(true);
+        expect(container.read(shellNavigationProvider).playlistRenaming, isTrue);
+        expect(nav.consumeBack(), isTrue);
+        expect(container.read(shellNavigationProvider).activeModal, ActiveModalKind.playlistDetail);
+        expect(container.read(shellNavigationProvider).playlistRenaming, isFalse);
+        expect(container.read(shellNavigationProvider).selectedPlaylist?.id, 7);
+
+        // Second Back closes Playlist Detail cleanly back to Playlists list.
         expect(nav.consumeBack(), isTrue);
         expect(container.read(shellNavigationProvider).activeModal, ActiveModalKind.none);
         expect(container.read(shellNavigationProvider).selectedPlaylist, isNull);
+      },
+    );
+
+    testWidgets(
+      'AudioPipeline reverse jelly morph completes 1.0 -> 0.0 without clamp ArgumentError',
+      (tester) async {
+        final ctrl = AnimationController(
+          vsync: tester,
+          duration: const Duration(milliseconds: 300),
+          reverseDuration: const Duration(milliseconds: 240),
+          value: 1.0,
+        );
+        addTearDown(ctrl.dispose);
+
+        await tester.pumpWidget(
+          ProviderScope(
+            child: MaterialApp(
+              theme: buildWindChimeThemeData(WindChimeGlassTheme.fromState()),
+              home: Scaffold(
+                body: SizedBox(
+                  width: 390,
+                  height: 844,
+                  child: WindChimeAudioPipelineModal(
+                    animation: ctrl,
+                    originRect: const Rect.fromLTWH(20, 720, 350, 25),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pump();
+        expect(tester.takeException(), isNull);
+
+        // Step across every ~16ms frame during reverse (including rev 0.45..0.95 jelly overshoot)
+        ctrl.reverse();
+        for (var i = 0; i < 20; i++) {
+          await tester.pump(const Duration(milliseconds: 16));
+          expect(tester.takeException(), isNull);
+        }
+        expect(ctrl.status, AnimationStatus.dismissed);
       },
     );
   });

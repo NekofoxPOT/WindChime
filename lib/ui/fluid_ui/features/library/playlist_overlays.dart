@@ -408,6 +408,7 @@ class _WindChimeCreatePlaylistOverlayState
                       width: curW,
                       height: curH,
                     );
+                    final maxRadius = math.max(0.0, curH * 0.5);
                     final curRadius =
                         (lerpDouble(
                                   origin.height * 0.5,
@@ -415,7 +416,7 @@ class _WindChimeCreatePlaylistOverlayState
                                   posT.clamp(0.0, 1.0),
                                 ) ??
                                 20.0)
-                            .clamp(16.0, curH * 0.5);
+                            .clamp(0.0, maxRadius);
 
                     return Stack(
                       fit: StackFit.expand,
@@ -585,7 +586,7 @@ class _WindChimePlaylistDetailOverlayState
   final TextEditingController _renameCtrl = TextEditingController();
   late final AnimationController _animCtrl;
   PlaylistSummaryDto? _cachedPlaylist;
-  bool _renaming = false;
+  bool _lastRenaming = false;
 
   @override
   void initState() {
@@ -600,7 +601,7 @@ class _WindChimePlaylistDetailOverlayState
             mounted) {
           setState(() {
             _cachedPlaylist = null;
-            _renaming = false;
+            _lastRenaming = false;
           });
         }
       });
@@ -617,7 +618,6 @@ class _WindChimePlaylistDetailOverlayState
     super.didUpdateWidget(oldWidget);
     if (widget.playlist != null) {
       if (widget.playlist!.id != oldWidget.playlist?.id) {
-        _renaming = false;
         _renameCtrl.text = widget.playlist!.name;
       }
       _cachedPlaylist = widget.playlist;
@@ -728,6 +728,22 @@ class _WindChimePlaylistDetailOverlayState
     if (pl == null) return const SizedBox.shrink();
     final glass = WindChimeGlassTheme.of(context);
     final l10n = ref.watch(windChimeL10nProvider);
+    final bool liveRenaming = ref.watch(
+      shellNavigationProvider.select(
+        (s) =>
+            s.activeModal == ActiveModalKind.playlistDetail &&
+            s.playlistRenaming,
+      ),
+    );
+    // Freeze last visible body while closing so the closing fade doesn't abruptly swap
+    // back to the menu mid-shrink; unfocus keyboard when stepping back from rename.
+    final bool renaming = widget.playlist != null ? liveRenaming : _lastRenaming;
+    if (widget.playlist != null) {
+      if (_lastRenaming && !liveRenaming) {
+        FocusManager.instance.primaryFocus?.unfocus();
+      }
+      _lastRenaming = liveRenaming;
+    }
 
     return Positioned.fill(
       child: IgnorePointer(
@@ -795,9 +811,25 @@ class _WindChimePlaylistDetailOverlayState
                   child: WindChimeGlassContainer(
                     borderRadius: BorderRadius.circular(20),
                     padding: const EdgeInsets.fromLTRB(18, 20, 18, 18),
-                    child: _renaming
-                        ? _buildRenameBody(pl, glass, l10n)
-                        : _buildMenuBody(pl, glass, l10n),
+                    child: AnimatedSize(
+                      duration: const Duration(milliseconds: 220),
+                      curve: WindChimeMotion.jelly,
+                      alignment: Alignment.center,
+                      child: AnimatedSwitcher(
+                        duration: const Duration(milliseconds: 180),
+                        switchInCurve: Curves.easeOut,
+                        switchOutCurve: Curves.easeIn,
+                        child: renaming
+                            ? KeyedSubtree(
+                                key: const ValueKey<String>('pl_rename_body'),
+                                child: _buildRenameBody(pl, glass, l10n),
+                              )
+                            : KeyedSubtree(
+                                key: const ValueKey<String>('pl_menu_body'),
+                                child: _buildMenuBody(pl, glass, l10n),
+                              ),
+                      ),
+                    ),
                   ),
                 ),
               ),
@@ -849,10 +881,10 @@ class _WindChimePlaylistDetailOverlayState
           glass: glass,
           onTap: () {
             WindChimeHaptics.tap();
-            setState(() {
-              _renameCtrl.text = pl.name;
-              _renaming = true;
-            });
+            _renameCtrl.text = pl.name;
+            ref
+                .read(shellNavigationProvider.notifier)
+                .setPlaylistRenaming(true);
           },
         ),
         const SizedBox(height: 10),
@@ -887,7 +919,13 @@ class _WindChimePlaylistDetailOverlayState
               circularHitTest: true,
               borderRadius: BorderRadius.circular(15),
               pressedScale: WindChimeMotion.scaleButtonPress,
-              onTap: () => setState(() => _renaming = false),
+              onTap: () {
+                WindChimeHaptics.tap();
+                FocusManager.instance.primaryFocus?.unfocus();
+                ref
+                    .read(shellNavigationProvider.notifier)
+                    .setPlaylistRenaming(false);
+              },
               builder: (_, fg, _) => WindChimeIcon(
                 WindChimeIconData.chevronBack,
                 size: 16,

@@ -496,6 +496,7 @@ class _WindChimeSleepTimerModalState
                   height: curH,
                 );
 
+                final maxRadius = math.max(0.0, curH * 0.5);
                 final curRadius =
                     (lerpDouble(
                               origin.height * 0.5,
@@ -503,7 +504,7 @@ class _WindChimeSleepTimerModalState
                               posT.clamp(0.0, 1.0),
                             ) ??
                             25.0)
-                        .clamp(14.0, curH * 0.5);
+                        .clamp(0.0, maxRadius);
 
                 return Stack(
                   fit: StackFit.expand,

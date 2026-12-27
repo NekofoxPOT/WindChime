@@ -110,6 +110,7 @@ class ShellNavigationState {
     this.fullscreenScrubActive = false,
     this.detailTrackId,
     this.selectedPlaylist,
+    this.playlistRenaming = false,
     this.confirmDialog,
     this.avatarCropSource,
     this.modalOriginRect,
@@ -136,6 +137,7 @@ class ShellNavigationState {
   final bool fullscreenScrubActive;
   final int? detailTrackId;
   final PlaylistSummaryDto? selectedPlaylist;
+  final bool playlistRenaming;
   final ConfirmDialogPayload? confirmDialog;
   final AvatarSourceImage? avatarCropSource;
   final Rect? modalOriginRect;
@@ -195,6 +197,7 @@ class ShellNavigationState {
     bool clearDetailTrackId = false,
     PlaylistSummaryDto? selectedPlaylist,
     bool clearSelectedPlaylist = false,
+    bool? playlistRenaming,
     ConfirmDialogPayload? confirmDialog,
     bool clearConfirmDialog = false,
     AvatarSourceImage? avatarCropSource,
@@ -229,6 +232,9 @@ class ShellNavigationState {
       selectedPlaylist: clearSelectedPlaylist
           ? null
           : (selectedPlaylist ?? this.selectedPlaylist),
+      playlistRenaming: clearSelectedPlaylist
+          ? false
+          : (playlistRenaming ?? this.playlistRenaming),
       confirmDialog: clearConfirmDialog
           ? null
           : (confirmDialog ?? this.confirmDialog),
@@ -437,7 +443,14 @@ class ShellNavigationNotifier extends Notifier<ShellNavigationState> {
     state = state.copyWith(
       activeModal: ActiveModalKind.playlistDetail,
       selectedPlaylist: playlist,
+      playlistRenaming: false,
     );
+  }
+
+  void setPlaylistRenaming(bool renaming) {
+    if (state.activeModal != ActiveModalKind.playlistDetail) return;
+    if (state.playlistRenaming == renaming) return;
+    state = state.copyWith(playlistRenaming: renaming);
   }
 
   void openConfirmDialog(ConfirmDialogPayload payload) {
@@ -484,6 +497,12 @@ class ShellNavigationNotifier extends Notifier<ShellNavigationState> {
     if (state.activeModal == ActiveModalKind.tabEditor) {
       // Exact original flow: Back from List Options returns cleanly to the small 4-dot menu!
       state = state.copyWith(activeModal: ActiveModalKind.libraryMenu);
+      return true;
+    }
+    if (state.activeModal == ActiveModalKind.playlistDetail &&
+        state.playlistRenaming) {
+      // Back from Rename Playlist returns one level up to Playlist Detail actions!
+      state = state.copyWith(playlistRenaming: false);
       return true;
     }
     if (state.activeModal == ActiveModalKind.confirmDialog ||

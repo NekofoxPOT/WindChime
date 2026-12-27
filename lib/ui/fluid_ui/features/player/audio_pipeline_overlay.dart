@@ -289,26 +289,31 @@ class WindChimeAudioPipelineModal extends ConsumerWidget {
 
               // Layer A: Backing plate starts identically sized behind the progress bar at `origin`,
               // activates and expands with elastic jelly bounce into `cardRect`.
+              // Dampen negative rebound slightly so the progress bar cushions cleanly (~9dp)
+              // into its slot without colliding with the bottom Taskbar, and keep `plateH >= origin.height`
+              // + `plateRadius <= plateH * 0.5` so `.clamp()` can NEVER throw `ArgumentError`!
+              final centerT = posT < 0.0 ? posT * 0.28 : posT;
               final plateCenter =
-                  Offset.lerp(origin.center, cardRect.center, posT) ??
+                  Offset.lerp(origin.center, cardRect.center, centerT) ??
                   cardRect.center;
               final plateW =
                   (lerpDouble(origin.width, cardRect.width, posT) ??
                           cardRect.width)
-                      .clamp(origin.width * 0.92, screenW * 1.05);
+                      .clamp(origin.width * 0.96, screenW * 1.05);
               final plateH =
                   (lerpDouble(origin.height, cardRect.height, posT) ??
                           cardRect.height)
-                      .clamp(origin.height * 0.84, screenH * 1.05);
+                      .clamp(origin.height, screenH * 1.05);
               final plateRect = Rect.fromCenter(
                 center: plateCenter,
                 width: plateW,
                 height: plateH,
               );
               final k = posT.clamp(0.0, 1.0);
+              final maxPlateRadius = math.max(0.0, plateH * 0.5);
               final plateRadius =
                   (lerpDouble(origin.height * 0.5, 24.0, k) ?? 24.0)
-                      .clamp(12.5, plateH * 0.5);
+                      .clamp(0.0, maxPlateRadius);
 
               // Layer B: Progress Bar rides strictly LOCKED inside the live `plateRect` trajectory:
               // - At k = 0: exact `origin` rect (inset 0, height 25).
