@@ -360,10 +360,13 @@ class _WindChimePlayerPageState extends ConsumerState<WindChimePlayerPage> {
     );
   }
 
-  /// Exact `player_controller_title` layout (`title.css`, `vol_control.css`, `sleep_timer.css`):
-  /// Left stacked `fit-content` (`max-width: 50%`) borderless-glow title & subtitle with
-  /// continuous `8s linear` marquee; right-aligned volume morph capsule (`top: 40, right: 50`)
-  /// and circular sleep timer button (`top: 40, right: 0`).
+  /// Exact `player_controller_title` layout (`title.css`, `vol_control.css`, `sleep_timer.css`)
+  /// upgraded with screen-width & text-length adaptive sizing (`computePlayerHeaderLayout`):
+  /// - Title sits at `top: 0..40` cleanly 5px above Volume/Sleep (`top: 45..85`, centered with
+  ///   Artist `top: 50..80`), preventing any vertical glass-border collision.
+  /// - Artist pill and expanded Volume capsule dynamically negotiate width based on measured
+  ///   artist length and screen width with strict tablet upper caps and narrow-phone minimums,
+  ///   guaranteeing zero overlap even during peak `jelly` overshoot!
   Widget _buildTitleAndToolsRow({
     required WindChimeGlassTheme glass,
     required WindChimeL10n l10n,
@@ -373,19 +376,55 @@ class _WindChimePlayerPageState extends ConsumerState<WindChimePlayerPage> {
     required bool volumeExpanded,
     required bool sleepActive,
   }) {
-    // Title sits at top 0..40 above volume (40..80), so title keeps full 50% cap (`title.css:6`).
-    final maxTitleW = contentWidth * 0.50;
-    final maxSubW = contentWidth * (volumeExpanded ? 0.42 : 0.50);
+    final textScaler = MediaQuery.textScalerOf(context);
+    final textDirection = Directionality.of(context);
+    final defaultStyle = DefaultTextStyle.of(context).style;
+    final titleStyle = TextStyle(
+      fontSize: 16,
+      fontWeight: FontWeight.w700,
+      color: glass.foregroundStrongColor,
+    );
+    final artistStyle = TextStyle(
+      fontSize: 12,
+      fontWeight: FontWeight.w600,
+      color: glass.foregroundColor,
+    );
+
+    final naturalTitleW =
+        _measureSingleLineWidth(
+          text: title,
+          style: defaultStyle.merge(titleStyle),
+          textScaler: textScaler,
+          textDirection: textDirection,
+        ) +
+        28.0;
+    final naturalArtistW =
+        _measureSingleLineWidth(
+          text: artist,
+          style: defaultStyle.merge(artistStyle),
+          textScaler: textScaler,
+          textDirection: textDirection,
+        ) +
+        28.0;
+
+    final layout = computePlayerHeaderLayout(
+      contentWidth: contentWidth,
+      naturalTitlePillWidth: naturalTitleW,
+      naturalArtistPillWidth: naturalArtistW,
+      volumeExpanded: volumeExpanded,
+    );
 
     return Stack(
       clipBehavior: Clip.none,
       children: [
-        // Top-left compact fit-content Title capsule (`top: 0, height: 40, padding: 0 12.5`)
+        // Top-left adaptive fit-content Title capsule (`top: 0, height: 40, padding: 0 12.5`)
         Positioned(
           top: 0,
           left: 0,
-          child: ConstrainedBox(
-            constraints: BoxConstraints(maxWidth: maxTitleW),
+          child: AnimatedContainer(
+            duration: WindChimeMotion.standard,
+            curve: Curves.easeOutCubic,
+            constraints: BoxConstraints(maxWidth: layout.titleMaxWidth),
             child: WindChimeTactileButton(
               useGlassContainer: true,
               material: WindChimeGlassMaterial.borderlessGlow,
@@ -400,22 +439,22 @@ class _WindChimePlayerPageState extends ConsumerState<WindChimePlayerPage> {
               builder: (_, _, _) => WindChimeMarqueeText(
                 text: title,
                 featherPreset: WindChimeFeatherPreset.horizontal30,
-                style: TextStyle(
-                  fontSize: 16,
-                  fontWeight: FontWeight.w700,
-                  color: glass.foregroundStrongColor,
-                ),
+                style: titleStyle,
               ),
             ),
           ),
         ),
 
-        // Below title: compact fit-content Artist capsule (`top: 50, height: 30, padding: 0 12.5`)
+        // Below title: adaptive fit-content Artist capsule (`top: 50, height: 30, padding: 0 12.5`).
+        // Smoothly yields ahead of the expanding volume bar (`Curves.easeOutQuart`) so long
+        // artist names never collide with the volume slider on any screen width!
         Positioned(
           top: 50,
           left: 0,
-          child: ConstrainedBox(
-            constraints: BoxConstraints(maxWidth: maxSubW),
+          child: AnimatedContainer(
+            duration: WindChimeMotion.standard,
+            curve: Curves.easeOutQuart,
+            constraints: BoxConstraints(maxWidth: layout.artistMaxWidth),
             child: WindChimeTactileButton(
               useGlassContainer: true,
               material: WindChimeGlassMaterial.borderlessGlow,
@@ -430,30 +469,27 @@ class _WindChimePlayerPageState extends ConsumerState<WindChimePlayerPage> {
               builder: (_, _, _) => WindChimeMarqueeText(
                 text: artist,
                 featherPreset: WindChimeFeatherPreset.horizontal30,
-                style: TextStyle(
-                  fontSize: 12,
-                  fontWeight: FontWeight.w600,
-                  color: glass.foregroundColor,
-                ),
+                style: artistStyle,
               ),
             ),
           ),
         ),
 
-        // Right (`top: 40, right: 50`): Smooth Sliding Morph Volume Capsule
+        // Right (`top: 45, right: 50`): Adaptive Sliding Morph Volume Capsule
         Positioned(
-          top: 40,
+          top: 45,
           right: 50,
           child: _buildMorphingVolumeCapsule(
             glass: glass,
             expanded: volumeExpanded,
+            expandedWidth: layout.volumeExpandedWidth,
           ),
         ),
 
-        // Far-right (`top: 40, right: 0`): Circular Sleep Timer Button (original stopwatch SVG).
+        // Far-right (`top: 45, right: 0`): Circular Sleep Timer Button (centered vertically with Artist)
         // Hidden throughout the one-shot button-to-panel morph so ONLY the morphing glass shell renders.
         Positioned(
-          top: 40,
+          top: 45,
           right: 0,
           child: Consumer(
             builder: (context, ref, child) {
@@ -504,7 +540,7 @@ class _WindChimePlayerPageState extends ConsumerState<WindChimePlayerPage> {
 
   /// Clean single-curve morphing volume capsule (`vol_control.css`) with ZERO secondary
   /// leftward bounce:
-  /// - Outer glass capsule springs `40px -> 150px` (`300ms jelly`).
+  /// - Outer glass capsule springs `40px -> expandedWidth` (`300ms jelly`).
   /// - Fill bar (`AnimatedFractionallySizedBox`) + volume number are pinned via `Positioned.fill`
   ///   so they track the exact live capsule width in 100% lockstep (zero left gap on overshoot,
   ///   zero conflicting inner `AnimatedPositioned` width oscillation!).
@@ -512,9 +548,10 @@ class _WindChimePlayerPageState extends ConsumerState<WindChimePlayerPage> {
   Widget _buildMorphingVolumeCapsule({
     required WindChimeGlassTheme glass,
     required bool expanded,
+    required double expandedWidth,
   }) {
     const double collapsedW = 40.0;
-    const double expandedW = 150.0;
+    final double expandedW = expandedWidth;
     const double capsuleH = 40.0;
 
     // Honor the exact OEM-reported [min..max] volume scale (e.g. 0..15 AOSP, 0..30,
@@ -1073,4 +1110,109 @@ class _PlayModeFlyCarouselState extends State<_PlayModeFlyCarousel>
       ),
     );
   }
+}
+
+/// Adaptive width metrics for the Player's Title, Artist, and Volume controls.
+@immutable
+class PlayerHeaderLayout {
+  const PlayerHeaderLayout({
+    required this.titleMaxWidth,
+    required this.artistMaxWidth,
+    required this.volumeExpandedWidth,
+  });
+
+  final double titleMaxWidth;
+  final double artistMaxWidth;
+  final double volumeExpandedWidth;
+}
+
+/// Solves adaptive widths for Title, Artist, and Volume Capsule from screen width
+/// (`contentWidth`) and measured pill text widths (`naturalTitlePillWidth`,
+/// `naturalArtistPillWidth`), ensuring:
+/// - **Zero overlap** between Artist and expanded Volume across narrow phones (`280dp`+),
+///   standard phones (`350dp`), and tablets (`520dp`), including `jelly` overshoot headroom (`16px`).
+/// - **Bounded ergonomics**: never cramped below usable slider width on narrow phones and
+///   never stretched excessively wide on tablets.
+PlayerHeaderLayout computePlayerHeaderLayout({
+  required double contentWidth,
+  required double naturalTitlePillWidth,
+  required double naturalArtistPillWidth,
+  required bool volumeExpanded,
+}) {
+  const double sleepReserved = 50.0; // 40px sleep button + 10px gap
+  const double volumeCollapsedW = 40.0;
+  const double collapsedGap = 12.0;
+  const double expandedGap = 16.0; // Leaves >=6px air even at peak jelly overshoot
+
+  // 1. Title cap (sits on row 0..40, cleanly 5px above Volume/Sleep 45..85):
+  //    Short/medium titles hug fit-content naturally; long titles cap between
+  //    [190, 320] (<= contentWidth) so narrow phones aren't cramped and tablets
+  //    never stretch excessively wide.
+  final double titleMaxWidth = math.min(
+    contentWidth,
+    (contentWidth * 0.78).clamp(190.0, 320.0),
+  );
+
+  // 2. Row 2 budget shared between Artist + gap + Volume (left of 50px Sleep button).
+  final double row2Budget = math.max(140.0, contentWidth - sleepReserved);
+  final double usableExpanded = math.max(100.0, row2Budget - expandedGap);
+
+  // Volume expanded bounds: usable floor on narrow phones, capped ceiling on tablets.
+  final double volMinW = math.min(
+    usableExpanded * 0.50,
+    (contentWidth * 0.32).clamp(100.0, 118.0),
+  );
+  final double volPreferredW = (contentWidth * 0.42).clamp(112.0, 170.0);
+  const double volMaxW = 180.0;
+
+  // Artist bounds: cap on wide/tablet displays so pill stays visually balanced.
+  final double collapsedArtistMax = math
+      .min(row2Budget - volumeCollapsedW - collapsedGap, 260.0)
+      .clamp(72.0, 260.0);
+  const double expandedArtistCap = 240.0;
+  final double artistDesired = naturalArtistPillWidth.clamp(
+    48.0,
+    expandedArtistCap,
+  );
+
+  // Adaptive Volume width negotiation:
+  // - When Artist is short/medium and leaves extra room, Volume grows comfortably up to `volMaxW`.
+  // - When Artist is long and would collide, Volume gracefully yields down to `volMinW` so
+  //   long artist names stay as readable as possible, then Artist caps at `usableExpanded - volW`.
+  final double remainingForVol = usableExpanded - artistDesired;
+  final double volumeExpandedWidth;
+  if (remainingForVol >= volPreferredW) {
+    volumeExpandedWidth = math
+        .min(volMaxW, math.min(remainingForVol, volPreferredW + 16.0))
+        .clamp(volMinW, volMaxW);
+  } else {
+    volumeExpandedWidth = remainingForVol.clamp(volMinW, volPreferredW);
+  }
+
+  final double expandedArtistMax = math
+      .min(usableExpanded - volumeExpandedWidth, expandedArtistCap)
+      .clamp(48.0, collapsedArtistMax);
+
+  return PlayerHeaderLayout(
+    titleMaxWidth: titleMaxWidth,
+    artistMaxWidth: volumeExpanded ? expandedArtistMax : collapsedArtistMax,
+    volumeExpandedWidth: volumeExpandedWidth,
+  );
+}
+
+double _measureSingleLineWidth({
+  required String text,
+  required TextStyle style,
+  required TextScaler textScaler,
+  required TextDirection textDirection,
+}) {
+  final painter = TextPainter(
+    text: TextSpan(text: text, style: style),
+    maxLines: 1,
+    textDirection: textDirection,
+    textScaler: textScaler,
+  )..layout();
+  final width = painter.width;
+  painter.dispose();
+  return width;
 }

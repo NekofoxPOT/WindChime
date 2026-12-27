@@ -1841,5 +1841,75 @@ void main() {
         expect(ctrl.status, AnimationStatus.dismissed);
       },
     );
+
+    test(
+      'computePlayerHeaderLayout adapts to artist length & screen width with zero jelly overlap and tablet caps',
+      () {
+        const sleepReserved = 50.0;
+        const widths = [280.0, 324.0, 353.0, 387.0, 520.0];
+        const artistLens = [62.0, 128.0, 185.0, 320.0];
+
+        for (final cw in widths) {
+          for (final aLen in artistLens) {
+            final collapsed = computePlayerHeaderLayout(
+              contentWidth: cw,
+              naturalTitlePillWidth: 260.0,
+              naturalArtistPillWidth: aLen,
+              volumeExpanded: false,
+            );
+            final expanded = computePlayerHeaderLayout(
+              contentWidth: cw,
+              naturalTitlePillWidth: 260.0,
+              naturalArtistPillWidth: aLen,
+              volumeExpanded: true,
+            );
+
+            // Never exceed tablet caps or collapse below usable floors
+            expect(collapsed.titleMaxWidth, inInclusiveRange(190.0, 320.0));
+            expect(collapsed.titleMaxWidth, lessThanOrEqualTo(cw));
+            expect(collapsed.artistMaxWidth, lessThanOrEqualTo(260.0));
+            expect(expanded.artistMaxWidth, lessThanOrEqualTo(240.0));
+            expect(expanded.volumeExpandedWidth, inInclusiveRange(100.0, 180.0));
+
+            // Strict zero-overlap invariant in collapsed state (>= 12px gap)
+            expect(
+              collapsed.artistMaxWidth + 12.0 + 40.0 + sleepReserved,
+              lessThanOrEqualTo(cw + 0.01),
+            );
+
+            // Strict zero-overlap invariant in expanded state EVEN AT PEAK JELLY OVERSHOOT (1.08x)!
+            final peakVolW =
+                40.0 + (expanded.volumeExpandedWidth - 40.0) * 1.08;
+            expect(
+              expanded.artistMaxWidth + peakVolW + sleepReserved,
+              lessThan(cw),
+              reason:
+                  'Overlap detected on contentWidth=$cw, artistLen=$aLen: '
+                  'artist=${expanded.artistMaxWidth}, peakVol=$peakVolW',
+            );
+          }
+        }
+
+        // Long artist on standard phone (353dp) yields volume width so artist stays readable,
+        // whereas short artist lets volume expand comfortably wider.
+        final k20Short = computePlayerHeaderLayout(
+          contentWidth: 353.0,
+          naturalTitlePillWidth: 140.0,
+          naturalArtistPillWidth: 64.0,
+          volumeExpanded: true,
+        );
+        final k20Long = computePlayerHeaderLayout(
+          contentWidth: 353.0,
+          naturalTitlePillWidth: 140.0,
+          naturalArtistPillWidth: 180.0,
+          volumeExpanded: true,
+        );
+        expect(
+          k20Long.volumeExpandedWidth,
+          lessThan(k20Short.volumeExpandedWidth),
+        );
+        expect(k20Long.artistMaxWidth, greaterThanOrEqualTo(170.0));
+      },
+    );
   });
 }
