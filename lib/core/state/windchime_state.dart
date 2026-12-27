@@ -1,5 +1,7 @@
 import 'dart:async';
+import 'dart:io';
 
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path_provider/path_provider.dart';
@@ -1863,6 +1865,86 @@ final audioOutputRouteProvider =
       AudioOutputRouteNotifier.new,
     );
 
+/// Live Android system / OEM theme font family state dynamically hot-loaded via
+/// `FontLoader` so switching system fonts in MIUI/HyperOS/HarmonyOS/ColorOS/OriginOS
+/// updates WindChime immediately without restarting the app or interrupting playback.
+@immutable
+class SystemFontState {
+  const SystemFontState({
+    this.familyName,
+    this.signature = 'default',
+    this.generation = 0,
+  });
+
+  final String? familyName;
+  final String signature;
+  final int generation;
+}
+
+class SystemFontNotifier extends Notifier<SystemFontState> {
+  int _loadEpoch = 0;
+
+  @override
+  SystemFontState build() => const SystemFontState();
+
+  Future<void> applyPlatformFont(SystemFontInfo info) async {
+    if (info.signature == state.signature) return;
+
+    final epoch = ++_loadEpoch;
+    if (!info.isCustomThemeFont || info.paths.isEmpty) {
+      state = SystemFontState(
+        familyName: null,
+        signature: info.signature,
+        generation: state.generation + 1,
+      );
+      return;
+    }
+
+    try {
+      final loadedBuffers = <ByteData>[];
+      for (final path in info.paths) {
+        final file = File(path);
+        if (!await file.exists()) continue;
+        final bytes = await file.readAsBytes();
+        if (bytes.length < 16384) continue;
+        loadedBuffers.add(ByteData.sublistView(bytes));
+      }
+      if (epoch != _loadEpoch) return;
+
+      if (loadedBuffers.isEmpty) {
+        state = SystemFontState(
+          familyName: null,
+          signature: info.signature,
+          generation: state.generation + 1,
+        );
+        return;
+      }
+
+      final nextGen = state.generation + 1;
+      final nextFamily = 'WindChimeSysFont_$nextGen';
+      final loader = FontLoader(nextFamily);
+      for (final buf in loadedBuffers) {
+        loader.addFont(Future<ByteData>.value(buf));
+      }
+      await loader.load();
+      if (epoch != _loadEpoch) return;
+
+      state = SystemFontState(
+        familyName: nextFamily,
+        signature: info.signature,
+        generation: nextGen,
+      );
+    } catch (_) {
+      // Fall back cleanly to platform sans-serif if font file is unreadable or mid-swap
+    }
+  }
+}
+
+final systemFontProvider =
+    NotifierProvider<SystemFontNotifier, SystemFontState>(
+      SystemFontNotifier.new,
+    );
+
 /// Derived O(1) Liquid Glass theme combining persisted UI prefs + active cover luminance
 /// (D17 high-contrast WCAG engine + cover auto-accent with default `CD.png` fallback).
 final windChimeGlassThemeProvider = Provider<WindChimeGlassTheme>((ref) {
@@ -1935,12 +2017,24 @@ class WindChimeEngineController {
         _ref.read(audioOutputRouteProvider.notifier).update(info);
       }),
     );
+    _subs.add(
+      WindChimePlatformBridge.instance.systemFontChanges.listen((info) {
+        unawaited(_ref.read(systemFontProvider.notifier).applyPlatformFont(info));
+      }),
+    );
     unawaited(
       WindChimePlatformBridge.instance
           .getAudioOutputRouteInfo()
           .then((info) => _ref.read(audioOutputRouteProvider.notifier).update(info))
           .catchError((_) {}),
     );
+    final initialFontFuture = WindChimePlatformBridge.instance
+        .getSystemFontInfo()
+        .then(
+          (info) =>
+              _ref.read(systemFontProvider.notifier).applyPlatformFont(info),
+        )
+        .catchError((_) {});
 
     try {
       final caps = await WindChimePlatformBridge.instance
@@ -1980,6 +2074,14 @@ class WindChimeEngineController {
         diag = await rust_app.getAudioDiagnostics();
       } catch (_) {
         diag = null;
+      }
+
+      // Wait briefly (<= 400ms) for initial OEM system font hydration so Frame 1
+      // already paints with the user's active system font on cold start too.
+      try {
+        await initialFontFuture.timeout(const Duration(milliseconds: 400));
+      } catch (_) {
+        // Continue immediately; font will still hot-apply once I/O completes.
       }
 
       _subscribeStreams();

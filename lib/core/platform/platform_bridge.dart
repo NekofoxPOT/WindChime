@@ -96,6 +96,25 @@ class AudioOutputRouteInfo {
   );
 }
 
+/// Active Android system / OEM custom theme font file metadata reported by the host.
+class SystemFontInfo {
+  const SystemFontInfo({
+    required this.signature,
+    required this.paths,
+    required this.isCustomThemeFont,
+  });
+
+  final String signature;
+  final List<String> paths;
+  final bool isCustomThemeFont;
+
+  static const SystemFontInfo systemDefault = SystemFontInfo(
+    signature: 'default',
+    paths: <String>[],
+    isCustomThemeFont: false,
+  );
+}
+
 /// Hardware media volume step snapshot normalized to authentic discrete device levels
 /// (e.g. `0..15` with `stepUnit = 10` on HyperOS/MIUI 150-step ROMs, or `0..15`/`0..30` with `stepUnit = 1`).
 class HardwareVolumeSnapshot {
@@ -165,6 +184,8 @@ class WindChimePlatformBridge {
       StreamController<HardwareVolumeSnapshot>.broadcast();
   final StreamController<AudioOutputRouteInfo> _audioOutputRouteController =
       StreamController<AudioOutputRouteInfo>.broadcast();
+  final StreamController<SystemFontInfo> _systemFontController =
+      StreamController<SystemFontInfo>.broadcast();
 
   bool _attached = false;
 
@@ -183,6 +204,8 @@ class WindChimePlatformBridge {
 
   Stream<AudioOutputRouteInfo> get audioOutputRouteChanges =>
       _audioOutputRouteController.stream;
+
+  Stream<SystemFontInfo> get systemFontChanges => _systemFontController.stream;
 
   void attach() {
     if (_attached) return;
@@ -223,6 +246,42 @@ class WindChimePlatformBridge {
       case 'onAudioOutputRouteChanged':
         _audioOutputRouteController.add(_parseAudioRoute(args));
         break;
+      case 'onSystemFontChanged':
+        _systemFontController.add(_parseSystemFontInfo(args));
+        break;
+    }
+  }
+
+  SystemFontInfo _parseSystemFontInfo(Map<String, dynamic> map) {
+    final signature = (map['signature'] as String?)?.trim() ?? 'default';
+    final rawPaths = map['paths'];
+    final paths = rawPaths is List
+        ? rawPaths
+              .whereType<String>()
+              .map((p) => p.trim())
+              .where((p) => p.isNotEmpty)
+              .toList(growable: false)
+        : const <String>[];
+    final isCustom = (map['isCustomThemeFont'] as bool?) ?? paths.isNotEmpty;
+    return SystemFontInfo(
+      signature: signature.isNotEmpty ? signature : 'default',
+      paths: paths,
+      isCustomThemeFont: isCustom && paths.isNotEmpty,
+    );
+  }
+
+  Future<SystemFontInfo> getSystemFontInfo() async {
+    if (!isAndroidHost) return SystemFontInfo.systemDefault;
+    try {
+      final res = await _channel.invokeMapMethod<String, dynamic>(
+        'getSystemFontInfo',
+      );
+      if (res == null) return SystemFontInfo.systemDefault;
+      return _parseSystemFontInfo(res);
+    } on MissingPluginException {
+      return SystemFontInfo.systemDefault;
+    } catch (_) {
+      return SystemFontInfo.systemDefault;
     }
   }
 

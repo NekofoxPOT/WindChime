@@ -8,11 +8,13 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.database.ContentObserver
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.graphics.Matrix
+import android.graphics.fonts.SystemFonts
 import android.media.AudioAttributes
 import android.media.AudioDeviceCallback
 import android.media.AudioDeviceInfo
@@ -33,6 +35,7 @@ import android.provider.DocumentsContract
 import android.provider.MediaStore
 import android.provider.OpenableColumns
 import android.provider.Settings
+import android.system.Os
 import android.webkit.MimeTypeMap
 import androidx.core.content.FileProvider
 import android.view.KeyEvent
@@ -77,6 +80,12 @@ class MainActivity : FlutterActivity() {
     private var lastEmittedVolumeKey: Triple<Int, Int, Int>? = null
     private val observedStepUnitsBySpan = HashMap<Int, Int>()
     private val isMiuiOrHyperOs: Boolean by lazy { detectMiuiOrHyperOs() }
+    @Volatile
+    private var initialSystemFontSignature: String? = null
+    @Volatile
+    private var initialHadCustomThemeFont: Boolean = false
+    @Volatile
+    private var lastEmittedSystemFontSignature: String? = null
 
     private var pendingPermissionResult: MethodChannel.Result? = null
     private var pendingDirectoryResult: MethodChannel.Result? = null
@@ -165,6 +174,19 @@ class MainActivity : FlutterActivity() {
         if (volumeObservationEnabled) {
             platformChannel?.invokeMethod("onHardwareVolumeChanged", readHardwareVolumeMap())
         }
+        checkAndEmitSystemFontChange()
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        checkAndEmitSystemFontChange()
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) {
+            checkAndEmitSystemFontChange()
+        }
     }
 
     override fun onDestroy() {
@@ -246,6 +268,24 @@ class MainActivity : FlutterActivity() {
             }
             "getAudioOutputRouteInfo" -> {
                 result.success(readAudioOutputRouteMap())
+            }
+            "getSystemFontInfo" -> {
+                if (ioExecutor.isShutdown) {
+                    result.success(
+                        mapOf(
+                            "signature" to "default",
+                            "paths" to emptyList<String>(),
+                            "isCustomThemeFont" to false,
+                        ),
+                    )
+                } else {
+                    ioExecutor.execute {
+                        val info = readSystemFontInfoMap()
+                        val sig = info["signature"] as? String ?: "default"
+                        lastEmittedSystemFontSignature = sig
+                        mainHandler.post { result.success(info) }
+                    }
+                }
             }
             "triggerHaptic" -> {
                 val durationMs = (call.argument<Number>("durationMs")?.toLong() ?: 16L).coerceIn(5L, 80L)
@@ -1300,6 +1340,166 @@ class MainActivity : FlutterActivity() {
                     pending?.success(null)
                 }
             }
+        }
+    }
+
+    private fun checkAndEmitSystemFontChange() {
+        val channel = platformChannel ?: return
+        if (ioExecutor.isShutdown) return
+        try {
+            ioExecutor.execute {
+                val info = readSystemFontInfoMap()
+                val sig = info["signature"] as? String ?: "default"
+                if (sig != lastEmittedSystemFontSignature) {
+                    lastEmittedSystemFontSignature = sig
+                    mainHandler.post {
+                        if (platformChannel === channel) {
+                            channel.invokeMethod("onSystemFontChanged", info)
+                        }
+                    }
+                }
+            }
+        } catch (_: Throwable) {
+            // Ignore shutdown races
+        }
+    }
+
+    /// Discovers readable active OEM custom theme fonts (Xiaomi HyperOS/MIUI, Huawei
+    /// HarmonyOS/EMUI, Honor MagicOS, OPPO/OnePlus ColorOS, vivo OriginOS, Android 12+
+    /// FontManager) using strictly read-only file checks so Flutter follows system fonts
+    /// on both cold start and live theme-store font switches without restarting the app.
+    private fun readSystemFontInfoMap(): Map<String, Any?> {
+        val seenCanonical = LinkedHashSet<String>()
+        val resolvedPaths = ArrayList<String>()
+        val sigParts = ArrayList<String>()
+
+        fun tryAddFont(path: String, requireOutsideSystemDir: Boolean = false) {
+            if (resolvedPaths.size >= 4) return
+            try {
+                val f = File(path)
+                if (!f.exists() || !f.canRead()) return
+                val canonical = f.canonicalFile
+                if (!canonical.isFile || !canonical.canRead()) return
+                val canonPath = canonical.absolutePath
+                if (requireOutsideSystemDir &&
+                    (canonPath.startsWith("/system/fonts/") ||
+                        canonPath.startsWith("/product/fonts/"))
+                ) {
+                    return
+                }
+                val len = canonical.length()
+                if (len < 16_384L || len > 64L * 1024L * 1024L) return
+                if (!seenCanonical.add(canonPath)) return
+                if (!hasValidFontMagic(canonical)) {
+                    seenCanonical.remove(canonPath)
+                    return
+                }
+                val inode = try {
+                    Os.stat(canonPath).st_ino
+                } catch (_: Throwable) {
+                    0L
+                }
+                resolvedPaths.add(canonPath)
+                sigParts.add("$canonPath:$len:${canonical.lastModified()}:$inode")
+            } catch (_: Throwable) {
+                // Unreadable or restricted OEM path — skip cleanly
+            }
+        }
+
+        // 1. Xiaomi HyperOS / MIUI theme fonts
+        tryAddFont("/data/system/theme/fonts/Roboto-Regular.ttf")
+        tryAddFont("/data/system/theme/fonts/Roboto-Bold.ttf")
+        tryAddFont("/data/system/theme/fonts/Miui-Regular.ttf")
+        tryAddFont("/data/system/theme/fonts/Miui-Bold.ttf")
+        tryAddFont("/data/system/fonts/theme_webview/Roboto-Regular.ttf")
+        tryAddFont("/system/fonts/MiSansVF_Overlay.ttf", requireOutsideSystemDir = true)
+
+        // 2. Huawei HarmonyOS / EMUI & Honor MagicOS theme fonts
+        tryAddFont("/data/skin/fonts/DroidSansChinese.ttf")
+        tryAddFont("/data/skin/fonts/Roboto-Regular.ttf")
+        tryAddFont("/data/skin/fonts/Roboto-Bold.ttf")
+        tryAddFont("/data/themes/0/fonts/DroidSansChinese.ttf")
+        tryAddFont("/data/themes/0/fonts/Roboto-Regular.ttf")
+
+        // 3. OPPO / OnePlus / Realme ColorOS theme fonts
+        tryAddFont("/data/format_unclear/font/ColorOSUI-VF.ttf")
+        tryAddFont("/data/system/font/ColorOS-Regular.ttf")
+        tryAddFont("/data/theme/applying/font/ColorOSUI-VF.ttf")
+
+        // 4. vivo / iQOO OriginOS / FuntouchOS theme fonts
+        tryAddFont("/data/vfonts/DroidSansFallbackMonster.ttf")
+        tryAddFont("/data/vfonts/Roboto-Regular.ttf")
+
+        // 5. Android 12+ official SystemFonts API for FontManager-updated user fonts
+        if (resolvedPaths.isEmpty() && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            try {
+                for (font in SystemFonts.getAvailableFonts()) {
+                    val file = font.file ?: continue
+                    val p = file.absolutePath
+                    if (!p.startsWith("/data/fonts/files/")) continue
+                    val lower = file.name.lowercase()
+                    if (lower.contains("emoji") || lower.contains("symbol")) continue
+                    tryAddFont(p)
+                }
+            } catch (_: Throwable) {
+                // Safe fallback
+            }
+        }
+
+        val hasCustomNow = resolvedPaths.isNotEmpty()
+        if (initialSystemFontSignature == null) {
+            initialHadCustomThemeFont = hasCustomNow
+            initialSystemFontSignature = if (hasCustomNow) sigParts.joinToString("|") else "default"
+        }
+
+        // If the app launched while a custom theme font was active (so Skia cached the old
+        // deleted inode in `sans-serif`) and the user later reverted to stock system font,
+        // load the stock primary system font dynamically so the revert takes effect live!
+        if (!hasCustomNow && initialHadCustomThemeFont) {
+            val stockCandidates = listOf(
+                "/product/fonts/MiSansVF.ttf",
+                "/system/fonts/MiSansVF.ttf",
+                "/system/fonts/HarmonyOS_Sans_SC_Regular.ttf",
+                "/system/fonts/RobotoFlex-Regular.ttf",
+                "/system/fonts/Roboto-Regular.ttf",
+            )
+            for (candidate in stockCandidates) {
+                tryAddFont(candidate)
+                if (resolvedPaths.isNotEmpty()) break
+            }
+            if (resolvedPaths.isNotEmpty()) {
+                return mapOf(
+                    "signature" to "reverted:${sigParts.joinToString("|")}",
+                    "paths" to resolvedPaths,
+                    "isCustomThemeFont" to true,
+                )
+            }
+        }
+
+        return mapOf(
+            "signature" to if (hasCustomNow) sigParts.joinToString("|") else "default",
+            "paths" to resolvedPaths,
+            "isCustomThemeFont" to hasCustomNow,
+        )
+    }
+
+    private fun hasValidFontMagic(file: File): Boolean {
+        return try {
+            val header = ByteArray(4)
+            file.inputStream().use { inp ->
+                if (inp.read(header) != 4) return false
+            }
+            val b0 = header[0].toInt() and 0xFF
+            val b1 = header[1].toInt() and 0xFF
+            val b2 = header[2].toInt() and 0xFF
+            val b3 = header[3].toInt() and 0xFF
+            // TrueType (00 01 00 00 / 'true'), OpenType CFF ('OTTO'), TrueType Collection ('ttcf')
+            (b0 == 0x00 && b1 == 0x01 && b2 == 0x00 && b3 == 0x00) ||
+                (b0 == 0x4F && b1 == 0x54 && b2 == 0x54 && b3 == 0x4F) ||
+                (b0 == 0x74 && b1 == 0x72 && b2 == 0x75 && b3 == 0x65) ||
+                (b0 == 0x74 && b1 == 0x74 && b2 == 0x63 && b3 == 0x66)
+        } catch (_: Throwable) {
+            false
         }
     }
 }

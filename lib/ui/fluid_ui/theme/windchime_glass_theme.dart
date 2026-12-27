@@ -1,6 +1,7 @@
 import 'dart:ui';
 
 import 'package:material_ui/material_ui.dart';
+import 'package:windchime/core/platform/platform_bridge.dart';
 import 'package:windchime/src/rust/api/dto.dart';
 
 /// Brand signature color: WindChime Sakura Pink (#F4C6CE, doc/01 §3.1).
@@ -294,14 +295,30 @@ Color resolveCoverAutoAccentColor({
   return hsl.withLightness(clampedLightness).toColor();
 }
 
-/// Builds a complete Flutter `ThemeData` embedding [WindChimeGlassTheme] with O(1) transitions.
-ThemeData buildWindChimeThemeData(WindChimeGlassTheme glass) {
+/// Builds a complete Flutter `ThemeData` embedding [WindChimeGlassTheme] with O(1) transitions
+/// and system / OEM custom theme font binding (falling back to Android `sans-serif` instead of
+/// Material 3's hardcoded `Roboto` so OEM system fonts always take effect).
+ThemeData buildWindChimeThemeData(
+  WindChimeGlassTheme glass, {
+  String? systemFontFamily,
+}) {
   final brightness = glass.isLightCover ? Brightness.light : Brightness.dark;
   final shadows =
       glass.adaptiveTextShadows.isNotEmpty ? glass.adaptiveTextShadows : null;
+  final bool hasCustomFamily =
+      systemFontFamily != null && systemFontFamily.isNotEmpty;
+  final String? resolvedFontFamily = hasCustomFamily
+      ? systemFontFamily
+      : (WindChimePlatformBridge.instance.isAndroidHost ? 'sans-serif' : null);
+  final List<String>? resolvedFontFallback = hasCustomFamily
+      ? const <String>['sans-serif']
+      : null;
+
   return ThemeData(
     useMaterial3: true,
     brightness: brightness,
+    fontFamily: resolvedFontFamily,
+    fontFamilyFallback: resolvedFontFallback,
     colorScheme: ColorScheme.fromSeed(
       seedColor: glass.accentColor,
       brightness: brightness,

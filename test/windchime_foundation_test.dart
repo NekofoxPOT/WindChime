@@ -1911,5 +1911,41 @@ void main() {
         expect(k20Long.artistMaxWidth, greaterThanOrEqualTo(170.0));
       },
     );
+
+    test(
+      'buildWindChimeThemeData binds live systemFontFamily with sans-serif fallback & SystemFontNotifier resets cleanly',
+      () async {
+        final customTheme = buildWindChimeThemeData(
+          WindChimeGlassTheme.fromState(),
+          systemFontFamily: 'WindChimeSysFont_1',
+        );
+        expect(customTheme.textTheme.bodyMedium?.fontFamily, 'WindChimeSysFont_1');
+        expect(customTheme.textTheme.titleLarge?.fontFamily, 'WindChimeSysFont_1');
+        expect(
+          customTheme.textTheme.bodyMedium?.fontFamilyFallback,
+          contains('sans-serif'),
+        );
+
+        final container = ProviderContainer();
+        addTearDown(container.dispose);
+        final notifier = container.read(systemFontProvider.notifier);
+
+        // Same signature ('default') is a no-op
+        await notifier.applyPlatformFont(SystemFontInfo.systemDefault);
+        expect(container.read(systemFontProvider).generation, 0);
+        expect(container.read(systemFontProvider).familyName, isNull);
+
+        // Missing file path falls back gracefully without throwing
+        await notifier.applyPlatformFont(
+          const SystemFontInfo(
+            signature: 'missing:1',
+            paths: ['/nonexistent/windchime_test_font.ttf'],
+            isCustomThemeFont: true,
+          ),
+        );
+        expect(container.read(systemFontProvider).familyName, isNull);
+        expect(container.read(systemFontProvider).signature, 'missing:1');
+      },
+    );
   });
 }

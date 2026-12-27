@@ -35,8 +35,14 @@ class _WindChimeThemedRoot extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final glassTheme = ref.watch(windChimeGlassThemeProvider);
+    final systemFontFamily = ref.watch(
+      systemFontProvider.select((s) => s.familyName),
+    );
     final l10n = ref.watch(windChimeL10nProvider);
-    final themeData = buildWindChimeThemeData(glassTheme);
+    final themeData = buildWindChimeThemeData(
+      glassTheme,
+      systemFontFamily: systemFontFamily,
+    );
 
     return MaterialApp(
       title: l10n.appName,
