@@ -7,7 +7,7 @@
 enum WindChimeUiMode {
   fluid('fluid_ui', isImplemented: true, isWebThemeContainer: false),
   simple('simple_ui', isImplemented: true, isWebThemeContainer: false),
-  agile('agile_ui', isImplemented: false, isWebThemeContainer: false),
+  agile('agile_ui', isImplemented: true, isWebThemeContainer: false),
   web('web_ui', isImplemented: false, isWebThemeContainer: true);
 
   const WindChimeUiMode(

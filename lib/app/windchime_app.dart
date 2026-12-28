@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:windchime/core/state/windchime_state.dart';
 import 'package:windchime/core/l10n/windchime_l10n.dart';
 import 'package:windchime/core/ui_host/windchime_ui_mode.dart';
+import 'package:windchime/ui/agile_ui/agile_ui_theme.dart';
 import 'package:windchime/ui/fluid_ui/theme/windchime_glass_theme.dart';
 import 'package:windchime/ui/fluid_ui/theme/windchime_motion.dart';
 import 'package:windchime/ui/simple_ui/simple_ui_theme.dart';
@@ -52,6 +53,13 @@ class _WindChimeThemedRoot extends ConsumerWidget {
         systemFontFamily: systemFontFamily,
       );
       themeAnimDuration = const Duration(milliseconds: 160);
+    } else if (uiMode == WindChimeUiMode.agile) {
+      final accent = ref.watch(uiPrefsProvider.select((s) => s.accentColor));
+      themeData = buildAgileUiThemeData(
+        accentColor: accent,
+        systemFontFamily: systemFontFamily,
+      );
+      themeAnimDuration = const Duration(milliseconds: 180);
     } else {
       final glassTheme = ref.watch(windChimeGlassThemeProvider);
       themeData = buildWindChimeThemeData(

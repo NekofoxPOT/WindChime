@@ -289,6 +289,7 @@ void main() {
       expect(WindChimeUiRegistry.entryFor(WindChimeUiMode.fluid).isImplemented, isTrue);
       expect(WindChimeUiRegistry.entryFor(WindChimeUiMode.simple).isImplemented, isTrue);
       expect(WindChimeUiRegistry.entryFor(WindChimeUiMode.simple).supportsGlassBlur, isFalse);
+      expect(WindChimeUiRegistry.entryFor(WindChimeUiMode.agile).isImplemented, isTrue);
       expect(WindChimeUiRegistry.entryFor(WindChimeUiMode.web).isImplemented, isFalse);
 
       final container = ProviderContainer();
@@ -2000,6 +2001,58 @@ void main() {
         expect(container.read(shellNavigationProvider).activePage, ShellPageIndex.settings);
         expect(find.byKey(const ValueKey<String>('simple_theme_mode_fluid_ui')), findsOneWidget);
         expect(find.byType(BackdropFilter), findsNothing);
+      },
+    );
+
+    testWidgets(
+      'agile_ui renders split floating pill dock + circular mini disc, zooms Player overlay & switches pages cleanly',
+      (tester) async {
+        tester.view.physicalSize = const Size(412, 915);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.reset);
+
+        final container = ProviderContainer();
+        addTearDown(container.dispose);
+        container.read(uiPrefsProvider.notifier).hydrateFromSettings(const [
+          SettingEntryDto(key: 'ui.theme_mode', value: 'agile_ui'),
+          SettingEntryDto(key: 'ui.language', value: 'zh'),
+          SettingEntryDto(key: 'app.onboarding_done', value: 'true'),
+        ]);
+
+        await tester.pumpWidget(
+          WindChimeApp(container: container, autoStartEngine: false),
+        );
+        await tester.pumpAndSettle();
+
+        expect(find.byKey(const ValueKey<String>('agile_nav_pill')), findsOneWidget);
+        expect(find.byKey(const ValueKey<String>('agile_mini_disc')), findsOneWidget);
+        expect(find.byType(BackdropFilter), findsNothing);
+
+        // Tap circular mini_disc -> blooms fullscreen Player overlay
+        await tester.tap(find.byKey(const ValueKey<String>('agile_mini_disc')));
+        await tester.pumpAndSettle();
+        expect(find.byKey(const ValueKey<String>('agile_player_close')), findsOneWidget);
+
+        // Tap top-left collapse chevron -> shrinks back to mini_disc
+        await tester.tap(find.byKey(const ValueKey<String>('agile_player_close')));
+        await tester.pumpAndSettle();
+        expect(find.byKey(const ValueKey<String>('agile_player_close')), findsNothing);
+
+        // Switch pill tabs: 播放列表 -> 设置 -> confirm theme switcher present
+        await tester.tap(find.descendant(
+          of: find.byKey(const ValueKey<String>('agile_nav_pill')),
+          matching: find.text('播放列表'),
+        ));
+        await tester.pumpAndSettle();
+        expect(container.read(shellNavigationProvider).activePage, ShellPageIndex.queue);
+
+        await tester.tap(find.descendant(
+          of: find.byKey(const ValueKey<String>('agile_nav_pill')),
+          matching: find.text('设置'),
+        ));
+        await tester.pumpAndSettle();
+        expect(container.read(shellNavigationProvider).activePage, ShellPageIndex.settings);
+        expect(find.byKey(const ValueKey<String>('agile_theme_mode_fluid_ui')), findsOneWidget);
       },
     );
   });
