@@ -6,7 +6,7 @@
 /// - [web] (`web_ui`): 个性化 HTML 主题容器（预留契约与目录边界，本期**零 WebView 依赖**）。
 enum WindChimeUiMode {
   fluid('fluid_ui', isImplemented: true, isWebThemeContainer: false),
-  simple('simple_ui', isImplemented: false, isWebThemeContainer: false),
+  simple('simple_ui', isImplemented: true, isWebThemeContainer: false),
   agile('agile_ui', isImplemented: false, isWebThemeContainer: false),
   web('web_ui', isImplemented: false, isWebThemeContainer: true);
 

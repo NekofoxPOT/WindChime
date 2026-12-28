@@ -1,9 +1,10 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:windchime/core/ui_host/windchime_ui_contract.dart';
 import 'package:windchime/core/ui_host/windchime_ui_mode.dart';
-import 'package:windchime/ui/shared/theme_placeholder_scaffold.dart';
+import 'package:windchime/ui/simple_ui/simple_ui_shell.dart';
 
-/// Reserved slot for the future minimalist pure-native theme (`simple_ui`, D14).
+/// Lightweight pure-black native Material 3 UI (`simple_ui`, D14) engineered for
+/// low-end & legacy Android devices (zero BackdropFilter, zero blur, simple slide/fade).
 class SimpleUiEntry implements WindChimeThemeEntry {
   const SimpleUiEntry();
 
@@ -11,7 +12,7 @@ class SimpleUiEntry implements WindChimeThemeEntry {
   WindChimeUiMode get mode => WindChimeUiMode.simple;
 
   @override
-  bool get isImplemented => false;
+  bool get isImplemented => true;
 
   @override
   bool get supportsGlassBlur => false;
@@ -21,6 +22,6 @@ class SimpleUiEntry implements WindChimeThemeEntry {
 
   @override
   Widget buildRoot(BuildContext context, {required bool autoStartEngine}) {
-    return const WindChimeThemePlaceholderScaffold(mode: WindChimeUiMode.simple);
+    return WindChimeSimpleShellPage(autoStartEngine: autoStartEngine);
   }
 }

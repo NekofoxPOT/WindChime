@@ -3,6 +3,7 @@ import 'dart:typed_data';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:windchime/app/windchime_app.dart';
 import 'package:windchime/core/platform/platform_bridge.dart';
 import 'package:windchime/core/state/navigation_state.dart';
 import 'package:windchime/core/state/windchime_state.dart';
@@ -286,6 +287,8 @@ void main() {
         ],
       );
       expect(WindChimeUiRegistry.entryFor(WindChimeUiMode.fluid).isImplemented, isTrue);
+      expect(WindChimeUiRegistry.entryFor(WindChimeUiMode.simple).isImplemented, isTrue);
+      expect(WindChimeUiRegistry.entryFor(WindChimeUiMode.simple).supportsGlassBlur, isFalse);
       expect(WindChimeUiRegistry.entryFor(WindChimeUiMode.web).isImplemented, isFalse);
 
       final container = ProviderContainer();
@@ -1945,6 +1948,58 @@ void main() {
         );
         expect(container.read(systemFontProvider).familyName, isNull);
         expect(container.read(systemFontProvider).signature, 'missing:1');
+      },
+    );
+
+    testWidgets(
+      'simple_ui renders pure-black native 4-tab NavigationBar with zero BackdropFilter and switches tabs & themes',
+      (tester) async {
+        tester.view.physicalSize = const Size(412, 915);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.reset);
+
+        final container = ProviderContainer();
+        addTearDown(container.dispose);
+        container.read(uiPrefsProvider.notifier).hydrateFromSettings(const [
+          SettingEntryDto(key: 'ui.theme_mode', value: 'simple_ui'),
+          SettingEntryDto(key: 'ui.language', value: 'zh'),
+          SettingEntryDto(key: 'app.onboarding_done', value: 'true'),
+        ]);
+
+        await tester.pumpWidget(
+          WindChimeApp(container: container, autoStartEngine: false),
+        );
+        await tester.pumpAndSettle();
+
+        // Strictly zero BackdropFilter anywhere in simple_ui!
+        expect(find.byType(BackdropFilter), findsNothing);
+        // Native Android Material 3 NavigationBar with 4 destinations
+        expect(find.byType(NavigationBar), findsOneWidget);
+        expect(find.text('列表'), findsOneWidget);
+        expect(find.text('播放'), findsOneWidget);
+        expect(find.text('文件浏览'), findsOneWidget);
+        expect(find.text('设置'), findsOneWidget);
+
+        // Pure black Scaffold background
+        final scaffold = tester.widget<Scaffold>(find.byType(Scaffold).first);
+        expect(scaffold.backgroundColor, const Color(0xFF000000));
+
+        // Navigate across Queue -> Library -> Settings -> switch back to Fluid
+        await tester.tap(find.text('列表'));
+        await tester.pumpAndSettle();
+        expect(container.read(shellNavigationProvider).activePage, ShellPageIndex.queue);
+        expect(find.byType(BackdropFilter), findsNothing);
+
+        await tester.tap(find.text('文件浏览'));
+        await tester.pumpAndSettle();
+        expect(container.read(shellNavigationProvider).activePage, ShellPageIndex.library);
+        expect(find.byType(BackdropFilter), findsNothing);
+
+        await tester.tap(find.text('设置'));
+        await tester.pumpAndSettle();
+        expect(container.read(shellNavigationProvider).activePage, ShellPageIndex.settings);
+        expect(find.byKey(const ValueKey<String>('simple_theme_mode_fluid_ui')), findsOneWidget);
+        expect(find.byType(BackdropFilter), findsNothing);
       },
     );
   });
