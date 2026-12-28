@@ -444,52 +444,57 @@ class _WindChimeSleepTimerModalState
               builder: (context, _) {
                 final rawT = anim.value.clamp(0.0, 1.0);
                 final isReversing = anim.status == AnimationStatus.reverse;
-                // True button-to-plate morph with WindChime's signature jelly elastic bounce
-                // on BOTH open and close (matching Volume Capsule & Library 4-dot menu!).
-                final double posT;
+                // Refined button-to-plate morph:
+                // - Center trajectory uses zero-overshoot `easeOutCubic` so closing NEVER
+                //   yanks the button/icon past its resting slot!
+                // - Size uses a gentle, restrained liquid-glass bloom (`~2.5%` on open,
+                //   soft `<= 3%` in-place cushion on close) instead of violent 8% jelly swing.
+                const Cubic gentleOpenBounce = Cubic(0.20, 0.96, 0.34, 1.04);
+                const Cubic gentleCloseSettle = Cubic(0.22, 0.96, 0.36, 1.015);
+                final double centerT;
+                final double sizeT;
                 final double sigma;
                 final double iconAlpha;
-                final double iconSlideDx;
                 final double bodyAlpha;
 
                 if (isReversing) {
                   final rev = 1.0 - rawT;
-                  posT = 1.0 - WindChimeMotion.jelly.transform(rev);
+                  centerT = (1.0 - Curves.easeOutCubic.transform(rev)).clamp(
+                    0.0,
+                    1.0,
+                  );
+                  sizeT = 1.0 - gentleCloseSettle.transform(rev);
                   sigma = 14.0 * (1.0 - Curves.easeOut.transform(rev));
                   // Fade panel content out cleanly first while plate is still wide
                   bodyAlpha = (1.0 -
-                          Curves.easeOut.transform((rev / 0.36).clamp(0.0, 1.0)))
+                          Curves.easeOut.transform((rev / 0.34).clamp(0.0, 1.0)))
                       .clamp(0.0, 1.0);
-                  // Glide stopwatch icon smoothly back into the shrinking circle
-                  final iconInT = ((rev - 0.50) / 0.42).clamp(0.0, 1.0);
+                  // Fade centered stopwatch icon cleanly back in as circle reaches rest
+                  final iconInT = ((rev - 0.62) / 0.34).clamp(0.0, 1.0);
                   iconAlpha = Curves.easeOut.transform(iconInT);
-                  iconSlideDx =
-                      26.0 * (1.0 - Curves.easeOutCubic.transform(iconInT));
                 } else {
-                  posT = WindChimeMotion.jelly.transform(rawT);
+                  centerT = Curves.easeOutCubic.transform(rawT).clamp(0.0, 1.0);
+                  sizeT = gentleOpenBounce.transform(rawT);
                   sigma = 14.0 * Curves.easeOut.transform(rawT);
-                  final iconExitT = (rawT / 0.28).clamp(0.0, 1.0);
+                  final iconExitT = (rawT / 0.22).clamp(0.0, 1.0);
                   iconAlpha = (1.0 - Curves.easeIn.transform(iconExitT))
                       .clamp(0.0, 1.0);
-                  iconSlideDx =
-                      28.0 * Curves.easeInCubic.transform(iconExitT);
                   bodyAlpha = Curves.easeOut.transform(
-                    ((rawT - 0.22) / 0.46).clamp(0.0, 1.0),
+                    ((rawT - 0.20) / 0.44).clamp(0.0, 1.0),
                   );
                 }
 
-                // Allow subtle elastic jelly overshoot past targetRect on open AND gentle
-                // rebound cushion near origin on close (clamped safely so never collapses).
                 final curCenter =
-                    Offset.lerp(origin.center, targetRect.center, posT) ??
+                    Offset.lerp(origin.center, targetRect.center, centerT) ??
                     targetRect.center;
-                final curW = (lerpDouble(origin.width, targetRect.width, posT) ??
-                        targetRect.width)
-                    .clamp(origin.width * 0.86, screenW * 1.06);
+                final curW =
+                    (lerpDouble(origin.width, targetRect.width, sizeT) ??
+                            targetRect.width)
+                        .clamp(origin.width * 0.96, targetRect.width * 1.03);
                 final curH =
-                    (lerpDouble(origin.height, targetRect.height, posT) ??
+                    (lerpDouble(origin.height, targetRect.height, sizeT) ??
                             targetRect.height)
-                        .clamp(origin.height * 0.86, screenH * 1.06);
+                        .clamp(origin.height * 0.96, targetRect.height * 1.03);
                 final curRect = Rect.fromCenter(
                   center: curCenter,
                   width: curW,
@@ -501,7 +506,7 @@ class _WindChimeSleepTimerModalState
                     (lerpDouble(
                               origin.height * 0.5,
                               25.0,
-                              posT.clamp(0.0, 1.0),
+                              centerT,
                             ) ??
                             25.0)
                         .clamp(0.0, maxRadius);
@@ -524,24 +529,20 @@ class _WindChimeSleepTimerModalState
                     // Layer 2: The single circular Sleep Timer button morphing directly into the panel
                     Positioned.fromRect(
                       rect: curRect,
-                      child: GestureDetector(
-                        onTap: () {},
-                        child: WindChimeGlassContainer(
-                          borderRadius: BorderRadius.circular(curRadius),
-                          child: ClipRRect(
+                      child: RepaintBoundary(
+                        child: GestureDetector(
+                          onTap: () {},
+                          child: WindChimeGlassContainer(
                             borderRadius: BorderRadius.circular(curRadius),
-                            child: Stack(
-                              fit: StackFit.expand,
-                              children: [
-                                if (iconAlpha > 0.01)
-                                  Positioned(
-                                    right: -iconSlideDx,
-                                    top: 0,
-                                    width: origin.width,
-                                    height: origin.height,
-                                    child: Opacity(
-                                      opacity: iconAlpha,
-                                      child: Center(
+                            child: ClipRRect(
+                              borderRadius: BorderRadius.circular(curRadius),
+                              child: Stack(
+                                fit: StackFit.expand,
+                                children: [
+                                  if (iconAlpha > 0.01)
+                                    Center(
+                                      child: Opacity(
+                                        opacity: iconAlpha,
                                         child: WindChimeIcon(
                                           WindChimeIconData.sleepTimer,
                                           size: 20,
@@ -551,34 +552,35 @@ class _WindChimeSleepTimerModalState
                                         ),
                                       ),
                                     ),
-                                  ),
-                                if (bodyAlpha > 0.01)
-                                  Opacity(
-                                    opacity: bodyAlpha,
-                                    child: OverflowBox(
-                                      alignment: Alignment.center,
-                                      minWidth: targetW,
-                                      maxWidth: targetW,
-                                      minHeight: targetH,
-                                      maxHeight: targetH,
-                                      child: SizedBox(
-                                        width: targetW,
-                                        height: targetH,
-                                        child: Center(
-                                          child: SingleChildScrollView(
-                                            physics:
-                                                const NeverScrollableScrollPhysics(),
-                                            padding: const EdgeInsets.symmetric(
-                                              horizontal: 22,
-                                              vertical: 24,
+                                  if (bodyAlpha > 0.01)
+                                    Opacity(
+                                      opacity: bodyAlpha,
+                                      child: OverflowBox(
+                                        alignment: Alignment.center,
+                                        minWidth: targetW,
+                                        maxWidth: targetW,
+                                        minHeight: targetH,
+                                        maxHeight: targetH,
+                                        child: SizedBox(
+                                          width: targetW,
+                                          height: targetH,
+                                          child: Center(
+                                            child: SingleChildScrollView(
+                                              physics:
+                                                  const NeverScrollableScrollPhysics(),
+                                              padding:
+                                                  const EdgeInsets.symmetric(
+                                                    horizontal: 22,
+                                                    vertical: 24,
+                                                  ),
+                                              child: cardContent,
                                             ),
-                                            child: cardContent,
                                           ),
                                         ),
                                       ),
                                     ),
-                                  ),
-                              ],
+                                ],
+                              ),
                             ),
                           ),
                         ),
