@@ -74,7 +74,7 @@ class RustLib extends BaseEntrypoint<RustLibApi, RustLibApiImpl, RustLibWire> {
   String get codegenVersion => '2.13.0';
 
   @override
-  int get rustContentHash => -2084568314;
+  int get rustContentHash => 928461928;
 
   static const kDefaultExternalLibraryLoaderConfig =
       ExternalLibraryLoaderConfig(
@@ -124,9 +124,11 @@ abstract class RustLibApi extends BaseApi {
     String? avatarPath,
   });
 
-  Future<int> crateApiCommandsLibraryExportPlaylistM3U8({
+  Future<int> crateApiCommandsLibraryExportPlaylistM3U({
     required PlatformInt64 playlistId,
     required String destPath,
+    required bool relativePaths,
+    String? baseDir,
   });
 
   Future<List<SettingEntryDto>> crateApiCommandsSettingsGetAllSettings();
@@ -645,9 +647,11 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
-  Future<int> crateApiCommandsLibraryExportPlaylistM3U8({
+  Future<int> crateApiCommandsLibraryExportPlaylistM3U({
     required PlatformInt64 playlistId,
     required String destPath,
+    required bool relativePaths,
+    String? baseDir,
   }) {
     return handler.executeNormal(
       NormalTask(
@@ -655,6 +659,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           final serializer = SseSerializer(generalizedFrbRustBinding);
           sse_encode_i_64(playlistId, serializer);
           sse_encode_String(destPath, serializer);
+          sse_encode_bool(relativePaths, serializer);
+          sse_encode_opt_String(baseDir, serializer);
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
@@ -666,17 +672,17 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeSuccessData: sse_decode_u_32,
           decodeErrorData: sse_decode_api_error,
         ),
-        constMeta: kCrateApiCommandsLibraryExportPlaylistM3U8ConstMeta,
-        argValues: [playlistId, destPath],
+        constMeta: kCrateApiCommandsLibraryExportPlaylistM3UConstMeta,
+        argValues: [playlistId, destPath, relativePaths, baseDir],
         apiImpl: this,
       ),
     );
   }
 
-  TaskConstMeta get kCrateApiCommandsLibraryExportPlaylistM3U8ConstMeta =>
+  TaskConstMeta get kCrateApiCommandsLibraryExportPlaylistM3UConstMeta =>
       const TaskConstMeta(
-        debugName: "export_playlist_m3u8",
-        argNames: ["playlistId", "destPath"],
+        debugName: "export_playlist_m3u",
+        argNames: ["playlistId", "destPath", "relativePaths", "baseDir"],
       );
 
   @override
@@ -3266,8 +3272,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   PlaylistSummaryDto dco_decode_playlist_summary_dto(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 7)
-      throw Exception('unexpected arr length: expect 7 but see ${arr.length}');
+    if (arr.length != 8)
+      throw Exception('unexpected arr length: expect 8 but see ${arr.length}');
     return PlaylistSummaryDto(
       id: dco_decode_i_64(arr[0]),
       name: dco_decode_String(arr[1]),
@@ -3276,6 +3282,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       sourcePath: dco_decode_opt_String(arr[4]),
       trackCount: dco_decode_u_32(arr[5]),
       updatedAtMs: dco_decode_i_64(arr[6]),
+      coverPaths: dco_decode_list_String(arr[7]),
     );
   }
 
@@ -4625,6 +4632,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_sourcePath = sse_decode_opt_String(deserializer);
     var var_trackCount = sse_decode_u_32(deserializer);
     var var_updatedAtMs = sse_decode_i_64(deserializer);
+    var var_coverPaths = sse_decode_list_String(deserializer);
     return PlaylistSummaryDto(
       id: var_id,
       name: var_name,
@@ -4633,6 +4641,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       sourcePath: var_sourcePath,
       trackCount: var_trackCount,
       updatedAtMs: var_updatedAtMs,
+      coverPaths: var_coverPaths,
     );
   }
 
@@ -5989,6 +5998,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_opt_String(self.sourcePath, serializer);
     sse_encode_u_32(self.trackCount, serializer);
     sse_encode_i_64(self.updatedAtMs, serializer);
+    sse_encode_list_String(self.coverPaths, serializer);
   }
 
   @protected

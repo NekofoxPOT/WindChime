@@ -879,6 +879,7 @@ class PlaylistSummaryDto {
   final String? sourcePath;
   final int trackCount;
   final PlatformInt64 updatedAtMs;
+  final List<String> coverPaths;
 
   const PlaylistSummaryDto({
     required this.id,
@@ -888,6 +889,7 @@ class PlaylistSummaryDto {
     this.sourcePath,
     required this.trackCount,
     required this.updatedAtMs,
+    required this.coverPaths,
   });
 
   @override
@@ -898,7 +900,8 @@ class PlaylistSummaryDto {
       sourceLabel.hashCode ^
       sourcePath.hashCode ^
       trackCount.hashCode ^
-      updatedAtMs.hashCode;
+      updatedAtMs.hashCode ^
+      coverPaths.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -911,7 +914,8 @@ class PlaylistSummaryDto {
           sourceLabel == other.sourceLabel &&
           sourcePath == other.sourcePath &&
           trackCount == other.trackCount &&
-          updatedAtMs == other.updatedAtMs;
+          updatedAtMs == other.updatedAtMs &&
+          coverPaths == other.coverPaths;
 }
 
 /// Stream 3: Playback position (200ms while playing; immediate frame on seek).

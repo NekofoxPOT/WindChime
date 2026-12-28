@@ -210,11 +210,17 @@ pub fn import_m3u_as_internal(
     })
 }
 
-/// Exports a playlist's ordered tracks to a UTF-8 `.m3u8` file with `#EXTM3U` / `#EXTINF` metadata.
-pub fn export_playlist_m3u8(
+/// Exports a playlist's ordered tracks to a UTF-8 `.m3u` file with `#EXTM3U` / `#EXTINF` metadata.
+///
+/// When `relative_paths` is `true`, track locations are serialized relative to `base_dir`
+/// (or to `dest_path`'s parent directory when sharing a meaningful directory root, otherwise
+/// falling back to the longest common directory prefix of the exported tracks).
+pub fn export_playlist_m3u(
     conn: &Connection,
     playlist_id: i64,
     dest_path: &Path,
+    relative_paths: bool,
+    base_dir: Option<&Path>,
 ) -> Result<u32, LibraryError> {
     let mut stmt = conn.prepare(
         "SELECT t.path, t.title, t.artist_display, t.duration_ms
@@ -232,13 +238,25 @@ pub fn export_playlist_m3u8(
         ))
     })?;
 
-    let mut content = String::from("#EXTM3U\n");
-    let mut count: u32 = 0;
+    let mut entries = Vec::new();
     for row in rows {
-        let (path, title, artist, duration_ms) = row?;
+        entries.push(row?);
+    }
+
+    let anchor = if relative_paths {
+        resolve_relative_anchor(&entries, dest_path, base_dir)
+    } else {
+        None
+    };
+
+    let mut content = String::from("#EXTM3U\n");
+    for (path, title, artist, duration_ms) in &entries {
         let secs = duration_ms / 1000;
-        content.push_str(&format!("#EXTINF:{secs},{artist} - {title}\n{path}\n"));
-        count += 1;
+        let out_path = match &anchor {
+            Some(base) => compute_relative_path(path, base).unwrap_or_else(|| path.clone()),
+            None => path.clone(),
+        };
+        content.push_str(&format!("#EXTINF:{secs},{artist} - {title}\n{out_path}\n"));
     }
 
     if let Some(parent) = dest_path.parent() {
@@ -247,7 +265,136 @@ pub fn export_playlist_m3u8(
         }
     }
     std::fs::write(dest_path, content.as_bytes())?;
-    Ok(count)
+    Ok(entries.len() as u32)
+}
+
+fn split_normalized_segments(raw: &str) -> (String, Vec<String>) {
+    let norm = raw.replace('\\', "/");
+    if norm.len() >= 2 && norm.as_bytes()[1] == b':' {
+        let drive = norm[..2].to_ascii_uppercase();
+        let rest = norm[2..].trim_start_matches('/');
+        let segs = rest
+            .split('/')
+            .filter(|s| !s.is_empty() && *s != ".")
+            .map(str::to_string)
+            .collect();
+        (drive, segs)
+    } else if norm.starts_with('/') {
+        let segs = norm
+            .trim_start_matches('/')
+            .split('/')
+            .filter(|s| !s.is_empty() && *s != ".")
+            .map(str::to_string)
+            .collect();
+        ("/".to_string(), segs)
+    } else {
+        let segs = norm
+            .split('/')
+            .filter(|s| !s.is_empty() && *s != ".")
+            .map(str::to_string)
+            .collect();
+        (String::new(), segs)
+    }
+}
+
+fn resolve_relative_anchor(
+    entries: &[(String, String, String, u64)],
+    dest_path: &Path,
+    base_dir: Option<&Path>,
+) -> Option<String> {
+    if let Some(base) = base_dir {
+        let s = base.to_string_lossy().trim().to_string();
+        if !s.is_empty() {
+            return Some(s);
+        }
+    }
+    if let Some(parent) = dest_path.parent() {
+        let parent_str = parent.to_string_lossy().trim().to_string();
+        if !parent_str.is_empty() {
+            if let Some((first_path, _, _, _)) = entries.first() {
+                let (p_root, p_segs) = split_normalized_segments(&parent_str);
+                let (t_root, t_segs) = split_normalized_segments(first_path);
+                let shared = p_segs
+                    .iter()
+                    .zip(t_segs.iter())
+                    .take_while(|(a, b)| a == b)
+                    .count();
+                // Use dest_path's parent when it lives under the same storage volume
+                // (not Android's private /data/user/0/.../cache staging directory).
+                if p_root == t_root && (!p_root.is_empty() && (shared >= 1 || p_root != "/")) {
+                    return Some(parent_str);
+                }
+            }
+        }
+    }
+    // Fallback: longest common directory across all playlist tracks.
+    let mut common_root: Option<String> = None;
+    let mut common_segs: Option<Vec<String>> = None;
+    for (path, _, _, _) in entries {
+        let (root, mut segs) = split_normalized_segments(path);
+        // Strip filename to get directory segments.
+        if !segs.is_empty() {
+            segs.pop();
+        }
+        match (&common_root, &mut common_segs) {
+            (None, None) => {
+                common_root = Some(root);
+                common_segs = Some(segs);
+            }
+            (Some(r), Some(cur)) => {
+                if r != &root {
+                    return None;
+                }
+                let keep = cur.iter().zip(segs.iter()).take_while(|(a, b)| a == b).count();
+                cur.truncate(keep);
+            }
+            _ => {}
+        }
+    }
+    let root = common_root?;
+    let segs = common_segs?;
+    if root == "/" {
+        Some(format!("/{}", segs.join("/")))
+    } else if !root.is_empty() {
+        if segs.is_empty() {
+            Some(format!("{root}/"))
+        } else {
+            Some(format!("{root}/{}", segs.join("/")))
+        }
+    } else if !segs.is_empty() {
+        Some(segs.join("/"))
+    } else {
+        None
+    }
+}
+
+fn compute_relative_path(track_path: &str, base_dir: &str) -> Option<String> {
+    let (t_root, t_segs) = split_normalized_segments(track_path);
+    let (b_root, b_segs) = split_normalized_segments(base_dir);
+    if t_root != b_root {
+        return None;
+    }
+    let common = t_segs
+        .iter()
+        .zip(b_segs.iter())
+        .take_while(|(a, b)| a == b)
+        .count();
+    // Avoid generating absurd cross-partition paths on Android (e.g. /data/... vs /storage/...).
+    if t_root == "/" && common == 0 {
+        return None;
+    }
+    let mut rel_parts: Vec<String> = Vec::new();
+    for _ in common..b_segs.len() {
+        rel_parts.push("..".to_string());
+    }
+    for seg in &t_segs[common..] {
+        rel_parts.push(seg.clone());
+    }
+    if rel_parts.is_empty() {
+        None
+    } else {
+        Some(rel_parts.join("/"))
+    }
 }
 
 fn decode_playlist_text(raw: &[u8]) -> String {

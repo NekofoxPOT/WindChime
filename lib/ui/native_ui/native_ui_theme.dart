@@ -4,12 +4,12 @@ import 'package:material_ui/material_ui.dart';
 import 'package:windchime/core/platform/platform_bridge.dart';
 import 'package:windchime/ui/fluid_ui/theme/windchime_glass_theme.dart';
 
-/// Pure-black high-contrast OLED palette & zero-blur helpers for `simple_ui` (简约).
+/// Pure-black high-contrast OLED palette & official Android Material 3 theme
+/// tokens for `native_ui` (简约).
 ///
-/// Built specifically for legacy and low-end Android devices:
-/// - Zero `BackdropFilter`, zero `ShaderMask`, zero heavy blur passes, zero spinning tickers.
-/// - True `#000000` black canvas with crisp `#FFFFFF` typography and user accent tint.
-abstract final class SimpleUiColors {
+/// Built specifically for legacy and low-end Android devices using standard
+/// Material 3 Android widgets: zero `BackdropFilter`, zero `ShaderMask`, zero blur passes.
+abstract final class NativeUiColors {
   static const Color background = Color(0xFF000000);
   static const Color surface = Color(0xFF101010);
   static const Color surfaceElevated = Color(0xFF1A1A1A);
@@ -22,9 +22,9 @@ abstract final class SimpleUiColors {
   static const Color danger = Color(0xFFE56A78);
 }
 
-/// Builds a lightweight pure-black Material 3 native Android `ThemeData` for `simple_ui`,
+/// Builds a lightweight pure-black Material 3 native Android `ThemeData` for `native_ui`,
 /// honoring the user's accent color and live Android system / OEM theme font.
-ThemeData buildSimpleUiThemeData({
+ThemeData buildNativeUiThemeData({
   required Color accentColor,
   String? systemFontFamily,
 }) {
@@ -44,19 +44,23 @@ ThemeData buildSimpleUiThemeData({
   final colorScheme = ColorScheme.dark(
     primary: accentColor,
     onPrimary: onAccent,
+    primaryContainer: accentColor.withValues(alpha: 0.22),
+    onPrimaryContainer: NativeUiColors.textPrimary,
     secondary: accentColor,
     onSecondary: onAccent,
-    surface: SimpleUiColors.background,
-    onSurface: SimpleUiColors.textPrimary,
-    surfaceContainerLowest: SimpleUiColors.background,
-    surfaceContainerLow: SimpleUiColors.surface,
-    surfaceContainer: SimpleUiColors.surface,
-    surfaceContainerHigh: SimpleUiColors.surfaceElevated,
-    surfaceContainerHighest: SimpleUiColors.surfaceHighlight,
-    onSurfaceVariant: SimpleUiColors.textSecondary,
-    outline: SimpleUiColors.divider,
-    outlineVariant: SimpleUiColors.divider,
-    error: SimpleUiColors.danger,
+    secondaryContainer: NativeUiColors.surfaceElevated,
+    onSecondaryContainer: NativeUiColors.textPrimary,
+    surface: NativeUiColors.background,
+    onSurface: NativeUiColors.textPrimary,
+    surfaceContainerLowest: NativeUiColors.background,
+    surfaceContainerLow: NativeUiColors.surface,
+    surfaceContainer: NativeUiColors.surface,
+    surfaceContainerHigh: NativeUiColors.surfaceElevated,
+    surfaceContainerHighest: NativeUiColors.surfaceHighlight,
+    onSurfaceVariant: NativeUiColors.textSecondary,
+    outline: NativeUiColors.divider,
+    outlineVariant: NativeUiColors.divider,
+    error: NativeUiColors.danger,
   );
 
   return ThemeData(
@@ -65,12 +69,22 @@ ThemeData buildSimpleUiThemeData({
     colorScheme: colorScheme,
     fontFamily: resolvedFontFamily,
     fontFamilyFallback: resolvedFontFallback,
-    scaffoldBackgroundColor: SimpleUiColors.background,
-    canvasColor: SimpleUiColors.background,
-    dividerColor: SimpleUiColors.divider,
+    scaffoldBackgroundColor: NativeUiColors.background,
+    canvasColor: NativeUiColors.background,
+    dividerColor: NativeUiColors.divider,
+    cardTheme: CardThemeData(
+      color: NativeUiColors.surface,
+      surfaceTintColor: Colors.transparent,
+      elevation: 0,
+      margin: EdgeInsets.zero,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(14),
+        side: const BorderSide(color: NativeUiColors.divider, width: 0.8),
+      ),
+    ),
     appBarTheme: const AppBarTheme(
-      backgroundColor: SimpleUiColors.background,
-      foregroundColor: SimpleUiColors.textPrimary,
+      backgroundColor: NativeUiColors.background,
+      foregroundColor: NativeUiColors.textPrimary,
       surfaceTintColor: Colors.transparent,
       elevation: 0,
       scrolledUnderElevation: 0,
@@ -78,11 +92,11 @@ ThemeData buildSimpleUiThemeData({
       titleTextStyle: TextStyle(
         fontSize: 19,
         fontWeight: FontWeight.w700,
-        color: SimpleUiColors.textPrimary,
+        color: NativeUiColors.textPrimary,
       ),
     ),
     navigationBarTheme: NavigationBarThemeData(
-      backgroundColor: SimpleUiColors.surface,
+      backgroundColor: NativeUiColors.surface,
       surfaceTintColor: Colors.transparent,
       indicatorColor: accentColor.withValues(alpha: 0.20),
       height: 64,
@@ -91,7 +105,7 @@ ThemeData buildSimpleUiThemeData({
         final selected = states.contains(WidgetState.selected);
         return IconThemeData(
           size: 22,
-          color: selected ? accentColor : SimpleUiColors.textSecondary,
+          color: selected ? accentColor : NativeUiColors.textSecondary,
         );
       }),
       labelTextStyle: WidgetStateProperty.resolveWith((states) {
@@ -99,14 +113,14 @@ ThemeData buildSimpleUiThemeData({
         return TextStyle(
           fontSize: 11.5,
           fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
-          color: selected ? accentColor : SimpleUiColors.textSecondary,
+          color: selected ? accentColor : NativeUiColors.textSecondary,
         );
       }),
     ),
     sliderTheme: SliderThemeData(
       activeTrackColor: accentColor,
-      inactiveTrackColor: SimpleUiColors.surfaceHighlight,
-      thumbColor: SimpleUiColors.textPrimary,
+      inactiveTrackColor: NativeUiColors.surfaceHighlight,
+      thumbColor: NativeUiColors.textPrimary,
       overlayColor: accentColor.withValues(alpha: 0.16),
       trackHeight: 3.5,
       thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 6.5),
@@ -115,51 +129,50 @@ ThemeData buildSimpleUiThemeData({
     switchTheme: SwitchThemeData(
       thumbColor: WidgetStateProperty.resolveWith((states) {
         if (states.contains(WidgetState.selected)) return onAccent;
-        return SimpleUiColors.textSecondary;
+        return NativeUiColors.textSecondary;
       }),
       trackColor: WidgetStateProperty.resolveWith((states) {
         if (states.contains(WidgetState.selected)) return accentColor;
-        return SimpleUiColors.surfaceHighlight;
+        return NativeUiColors.surfaceHighlight;
       }),
       trackOutlineColor: WidgetStateProperty.all(Colors.transparent),
     ),
     chipTheme: ChipThemeData(
-      backgroundColor: SimpleUiColors.surfaceElevated,
+      backgroundColor: NativeUiColors.surfaceElevated,
       selectedColor: accentColor.withValues(alpha: 0.22),
       labelStyle: const TextStyle(
         fontSize: 13,
-        color: SimpleUiColors.textPrimary,
+        color: NativeUiColors.textPrimary,
       ),
-      side: const BorderSide(color: SimpleUiColors.divider, width: 0.8),
+      side: const BorderSide(color: NativeUiColors.divider, width: 0.8),
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
     ),
     dialogTheme: DialogThemeData(
-      backgroundColor: SimpleUiColors.surfaceElevated,
+      backgroundColor: NativeUiColors.surfaceElevated,
       surfaceTintColor: Colors.transparent,
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
       titleTextStyle: const TextStyle(
         fontSize: 17,
         fontWeight: FontWeight.w700,
-        color: SimpleUiColors.textPrimary,
+        color: NativeUiColors.textPrimary,
       ),
       contentTextStyle: const TextStyle(
         fontSize: 14,
-        color: SimpleUiColors.textSecondary,
+        color: NativeUiColors.textSecondary,
       ),
     ),
     bottomSheetTheme: const BottomSheetThemeData(
-      backgroundColor: SimpleUiColors.surfaceElevated,
+      backgroundColor: NativeUiColors.surfaceElevated,
       surfaceTintColor: Colors.transparent,
+      showDragHandle: true,
       shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(18)),
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
       ),
     ),
     listTileTheme: const ListTileThemeData(
-      iconColor: SimpleUiColors.textSecondary,
-      textColor: SimpleUiColors.textPrimary,
+      iconColor: NativeUiColors.textSecondary,
+      textColor: NativeUiColors.textPrimary,
     ),
-    // Keep a lightweight WindChimeGlassTheme extension attached so any shared
-    // utility calling `WindChimeGlassTheme.of(context)` never falls back wrongly.
     extensions: [
       WindChimeGlassTheme.fromState(
         accentColor: accentColor,
@@ -171,9 +184,9 @@ ThemeData buildSimpleUiThemeData({
   );
 }
 
-/// Zero-overhead cached artwork widget for `simple_ui` (never calls `File.existsSync()` on build!).
-class SimpleCoverArt extends StatelessWidget {
-  const SimpleCoverArt({
+/// Zero-overhead cached artwork widget for `native_ui` (never calls `File.existsSync()` on build!).
+class NativeCoverArt extends StatelessWidget {
+  const NativeCoverArt({
     super.key,
     required this.coverPath,
     required this.size,
@@ -208,7 +221,7 @@ class SimpleCoverArt extends StatelessWidget {
         width: size,
         height: size,
         child: DecoratedBox(
-          decoration: const BoxDecoration(color: SimpleUiColors.surfaceElevated),
+          decoration: const BoxDecoration(color: NativeUiColors.surfaceElevated),
           child: image,
         ),
       ),
@@ -228,8 +241,8 @@ class SimpleCoverArt extends StatelessWidget {
   }
 }
 
-/// Formats compact single-line audio spec badge for `simple_ui` lists (`44.1kHz · 16bit · FLAC`).
-String formatSimpleAudioTag({
+/// Formats compact single-line audio spec badge for `native_ui` lists (`44.1kHz · 16bit · FLAC`).
+String formatNativeAudioTag({
   required int sampleRateHz,
   required int bitDepth,
   required String formatName,

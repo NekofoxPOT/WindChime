@@ -11,23 +11,23 @@ import 'package:windchime/core/state/windchime_state.dart';
 import 'package:windchime/src/rust/api/commands/playback.dart' as rust_pb;
 import 'package:windchime/src/rust/api/dto.dart';
 import 'package:windchime/ui/fluid_ui/theme/windchime_motion.dart';
-import 'package:windchime/ui/simple_ui/simple_ui_theme.dart';
+import 'package:windchime/ui/native_ui/native_ui_theme.dart';
 
-/// Tab 1 (`播放页` / Player) for `simple_ui` (简约):
+/// Tab 1 (`播放页` / Player) for `native_ui` (简约):
 ///
 /// - Pure `#000000` black canvas, zero blur, zero spinning vinyl ticker.
 /// - Clean top utility row (audio format pill -> pipeline sheet, lyrics toggle, sleep timer).
 /// - Simple 200ms fade/slide `AnimatedSwitcher` between static rounded album art and
 ///   lightweight synced lyrics list.
 /// - Isolated 5Hz native Material 3 `Slider` progress bar + 5-key transport + volume sheet.
-class SimplePlayerPage extends ConsumerStatefulWidget {
-  const SimplePlayerPage({super.key});
+class NativePlayerPage extends ConsumerStatefulWidget {
+  const NativePlayerPage({super.key});
 
   @override
-  ConsumerState<SimplePlayerPage> createState() => _SimplePlayerPageState();
+  ConsumerState<NativePlayerPage> createState() => _NativePlayerPageState();
 }
 
-class _SimplePlayerPageState extends ConsumerState<SimplePlayerPage>
+class _NativePlayerPageState extends ConsumerState<NativePlayerPage>
     with AutomaticKeepAliveClientMixin {
   @override
   bool get wantKeepAlive => true;
@@ -58,7 +58,7 @@ class _SimplePlayerPageState extends ConsumerState<SimplePlayerPage>
     showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
-      builder: (_) => const _SimpleAudioPipelineSheet(),
+      builder: (_) => const _NativeAudioPipelineSheet(),
     );
   }
 
@@ -66,7 +66,7 @@ class _SimplePlayerPageState extends ConsumerState<SimplePlayerPage>
     WindChimeHaptics.tap();
     showModalBottomSheet<void>(
       context: context,
-      builder: (_) => const _SimpleSleepTimerSheet(),
+      builder: (_) => const _NativeSleepTimerSheet(),
     );
   }
 
@@ -74,7 +74,7 @@ class _SimplePlayerPageState extends ConsumerState<SimplePlayerPage>
     WindChimeHaptics.tap();
     showModalBottomSheet<void>(
       context: context,
-      builder: (_) => const _SimpleVolumeSheet(),
+      builder: (_) => const _NativeVolumeSheet(),
     );
   }
 
@@ -102,7 +102,7 @@ class _SimplePlayerPageState extends ConsumerState<SimplePlayerPage>
         ? l10n.localizeArtist(track.artistDisplay)
         : l10n.unknownArtist;
     final formatTag = track != null
-        ? formatSimpleAudioTag(
+        ? formatNativeAudioTag(
             sampleRateHz: track.sampleRateHz,
             bitDepth: track.bitDepth,
             formatName: track.codec.isNotEmpty
@@ -123,32 +123,18 @@ class _SimplePlayerPageState extends ConsumerState<SimplePlayerPage>
               child: Row(
                 children: [
                   if (formatTag.isNotEmpty)
-                    InkWell(
-                      borderRadius: BorderRadius.circular(14),
-                      onTap: () => _showAudioPipelineSheet(context),
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 10,
-                          vertical: 5,
-                        ),
-                        decoration: BoxDecoration(
-                          color: SimpleUiColors.surfaceElevated,
-                          borderRadius: BorderRadius.circular(14),
-                          border: Border.all(
-                            color: SimpleUiColors.divider,
-                            width: 0.8,
-                          ),
-                        ),
-                        child: Text(
-                          formatTag,
-                          style: const TextStyle(
-                            fontSize: 11.5,
-                            fontWeight: FontWeight.w600,
-                            color: SimpleUiColors.textSecondary,
-                            fontFeatures: [FontFeature.tabularFigures()],
-                          ),
+                    ActionChip(
+                      visualDensity: VisualDensity.compact,
+                      avatar: const Icon(Icons.graphic_eq_rounded, size: 15),
+                      label: Text(
+                        formatTag,
+                        style: const TextStyle(
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w600,
+                          fontFeatures: [FontFeature.tabularFigures()],
                         ),
                       ),
+                      onPressed: () => _showAudioPipelineSheet(context),
                     )
                   else
                     Text(
@@ -156,7 +142,7 @@ class _SimplePlayerPageState extends ConsumerState<SimplePlayerPage>
                       style: const TextStyle(
                         fontSize: 16,
                         fontWeight: FontWeight.w700,
-                        color: SimpleUiColors.textPrimary,
+                        color: NativeUiColors.textPrimary,
                       ),
                     ),
                   const Spacer(),
@@ -173,7 +159,7 @@ class _SimplePlayerPageState extends ConsumerState<SimplePlayerPage>
                       size: 22,
                       color: showLyrics
                           ? accent
-                          : SimpleUiColors.textSecondary,
+                          : NativeUiColors.textSecondary,
                     ),
                   ),
                   IconButton(
@@ -186,7 +172,7 @@ class _SimplePlayerPageState extends ConsumerState<SimplePlayerPage>
                       size: 22,
                       color: sleepState.active
                           ? accent
-                          : SimpleUiColors.textSecondary,
+                          : NativeUiColors.textSecondary,
                     ),
                   ),
                   IconButton(
@@ -195,7 +181,7 @@ class _SimplePlayerPageState extends ConsumerState<SimplePlayerPage>
                     icon: const Icon(
                       Icons.volume_up_rounded,
                       size: 22,
-                      color: SimpleUiColors.textSecondary,
+                      color: NativeUiColors.textSecondary,
                     ),
                   ),
                 ],
@@ -214,11 +200,11 @@ class _SimplePlayerPageState extends ConsumerState<SimplePlayerPage>
                     switchInCurve: Curves.easeOut,
                     switchOutCurve: Curves.easeIn,
                     child: showLyrics
-                        ? const _SimpleLyricsPane(
-                            key: ValueKey<String>('simple_lyrics_pane'),
+                        ? const _NativeLyricsPane(
+                            key: ValueKey<String>('native_lyrics_pane'),
                           )
                         : Center(
-                            key: const ValueKey<String>('simple_cover_pane'),
+                            key: const ValueKey<String>('native_cover_pane'),
                             child: GestureDetector(
                               onTap: () {
                                 WindChimeHaptics.tap();
@@ -226,7 +212,7 @@ class _SimplePlayerPageState extends ConsumerState<SimplePlayerPage>
                                     .read(shellNavigationProvider.notifier)
                                     .setPlayerLyricsVisible(true);
                               },
-                              child: SimpleCoverArt(
+                              child: NativeCoverArt(
                                 coverPath: coverPath,
                                 size: artSize,
                                 borderRadius: 16,
@@ -263,7 +249,7 @@ class _SimplePlayerPageState extends ConsumerState<SimplePlayerPage>
                           style: const TextStyle(
                             fontSize: 20,
                             fontWeight: FontWeight.w700,
-                            color: SimpleUiColors.textPrimary,
+                            color: NativeUiColors.textPrimary,
                           ),
                         ),
                         const SizedBox(height: 3),
@@ -273,7 +259,7 @@ class _SimplePlayerPageState extends ConsumerState<SimplePlayerPage>
                           overflow: TextOverflow.ellipsis,
                           style: const TextStyle(
                             fontSize: 13.5,
-                            color: SimpleUiColors.textSecondary,
+                            color: NativeUiColors.textSecondary,
                           ),
                         ),
                       ],
@@ -298,7 +284,7 @@ class _SimplePlayerPageState extends ConsumerState<SimplePlayerPage>
                         ? Icons.favorite_rounded
                         : Icons.favorite_border_rounded,
                     size: 26,
-                    color: isFavorite ? accent : SimpleUiColors.textSecondary,
+                    color: isFavorite ? accent : NativeUiColors.textSecondary,
                   ),
                 ),
               ],
@@ -307,7 +293,7 @@ class _SimplePlayerPageState extends ConsumerState<SimplePlayerPage>
             const SizedBox(height: 8),
 
             // 4. Isolated 5Hz native Material 3 Slider progress bar
-            _SimpleProgressSection(
+            _NativeProgressSection(
               onTapAudioBrief: () => _showAudioPipelineSheet(context),
             ),
 
@@ -323,11 +309,17 @@ class _SimplePlayerPageState extends ConsumerState<SimplePlayerPage>
                   icon: Icon(
                     _playModeIcon(playMode),
                     size: 24,
-                    color: SimpleUiColors.textSecondary,
+                    color: NativeUiColors.textSecondary,
                   ),
                 ),
-                IconButton(
+                IconButton.filledTonal(
                   tooltip: l10n.prevTrack,
+                  iconSize: 28,
+                  style: IconButton.styleFrom(
+                    minimumSize: const Size(48, 48),
+                    backgroundColor: NativeUiColors.surfaceElevated,
+                    foregroundColor: NativeUiColors.textPrimary,
+                  ),
                   onPressed: !hasTrack
                       ? null
                       : () {
@@ -337,38 +329,36 @@ class _SimplePlayerPageState extends ConsumerState<SimplePlayerPage>
                               .hintTrackSwitchDirection(-1);
                           unawaited(rust_pb.prevTrack());
                         },
-                  icon: const Icon(
-                    Icons.skip_previous_rounded,
-                    size: 34,
-                    color: SimpleUiColors.textPrimary,
+                  icon: const Icon(Icons.skip_previous_rounded),
+                ),
+                IconButton.filled(
+                  tooltip: isPlaying ? l10n.pause : l10n.play,
+                  iconSize: 36,
+                  style: IconButton.styleFrom(
+                    minimumSize: const Size(64, 64),
+                    backgroundColor: accent,
+                    foregroundColor: onAccent,
+                  ),
+                  onPressed: !hasTrack
+                      ? null
+                      : () {
+                          WindChimeHaptics.impact();
+                          unawaited(rust_pb.togglePlayPause());
+                        },
+                  icon: Icon(
+                    isPlaying
+                        ? Icons.pause_rounded
+                        : Icons.play_arrow_rounded,
                   ),
                 ),
-                SizedBox(
-                  width: 64,
-                  height: 64,
-                  child: FilledButton(
-                    style: FilledButton.styleFrom(
-                      backgroundColor: accent,
-                      foregroundColor: onAccent,
-                      shape: const CircleBorder(),
-                      padding: EdgeInsets.zero,
-                    ),
-                    onPressed: !hasTrack
-                        ? null
-                        : () {
-                            WindChimeHaptics.impact();
-                            unawaited(rust_pb.togglePlayPause());
-                          },
-                    child: Icon(
-                      isPlaying
-                          ? Icons.pause_rounded
-                          : Icons.play_arrow_rounded,
-                      size: 36,
-                    ),
-                  ),
-                ),
-                IconButton(
+                IconButton.filledTonal(
                   tooltip: l10n.nextTrack,
+                  iconSize: 28,
+                  style: IconButton.styleFrom(
+                    minimumSize: const Size(48, 48),
+                    backgroundColor: NativeUiColors.surfaceElevated,
+                    foregroundColor: NativeUiColors.textPrimary,
+                  ),
                   onPressed: !hasTrack
                       ? null
                       : () {
@@ -378,11 +368,7 @@ class _SimplePlayerPageState extends ConsumerState<SimplePlayerPage>
                               .hintTrackSwitchDirection(1);
                           unawaited(rust_pb.nextTrack());
                         },
-                  icon: const Icon(
-                    Icons.skip_next_rounded,
-                    size: 34,
-                    color: SimpleUiColors.textPrimary,
-                  ),
+                  icon: const Icon(Icons.skip_next_rounded),
                 ),
                 IconButton(
                   tooltip: l10n.playlistHeaderTitle,
@@ -395,7 +381,7 @@ class _SimplePlayerPageState extends ConsumerState<SimplePlayerPage>
                   icon: const Icon(
                     Icons.queue_music_rounded,
                     size: 24,
-                    color: SimpleUiColors.textSecondary,
+                    color: NativeUiColors.textSecondary,
                   ),
                 ),
               ],
@@ -408,18 +394,18 @@ class _SimplePlayerPageState extends ConsumerState<SimplePlayerPage>
 }
 
 /// Isolated 5Hz progress consumer so 200ms position ticks NEVER rebuild the cover or buttons!
-class _SimpleProgressSection extends ConsumerStatefulWidget {
-  const _SimpleProgressSection({required this.onTapAudioBrief});
+class _NativeProgressSection extends ConsumerStatefulWidget {
+  const _NativeProgressSection({required this.onTapAudioBrief});
 
   final VoidCallback onTapAudioBrief;
 
   @override
-  ConsumerState<_SimpleProgressSection> createState() =>
-      _SimpleProgressSectionState();
+  ConsumerState<_NativeProgressSection> createState() =>
+      _NativeProgressSectionState();
 }
 
-class _SimpleProgressSectionState
-    extends ConsumerState<_SimpleProgressSection> {
+class _NativeProgressSectionState
+    extends ConsumerState<_NativeProgressSection> {
   double? _dragMs;
 
   @override
@@ -499,7 +485,7 @@ class _SimpleProgressSectionState
                 formatDurationMs(valueMs.round()),
                 style: const TextStyle(
                   fontSize: 11.5,
-                  color: SimpleUiColors.textSecondary,
+                  color: NativeUiColors.textSecondary,
                   fontFeatures: [FontFeature.tabularFigures()],
                 ),
               ),
@@ -516,7 +502,7 @@ class _SimpleProgressSectionState
                         textAlign: TextAlign.center,
                         style: const TextStyle(
                           fontSize: 11,
-                          color: SimpleUiColors.textMuted,
+                          color: NativeUiColors.textMuted,
                         ),
                       ),
                     ),
@@ -528,7 +514,7 @@ class _SimpleProgressSectionState
                 formatDurationMs(dur),
                 style: const TextStyle(
                   fontSize: 11.5,
-                  color: SimpleUiColors.textSecondary,
+                  color: NativeUiColors.textSecondary,
                   fontFeatures: [FontFeature.tabularFigures()],
                 ),
               ),
@@ -540,15 +526,15 @@ class _SimpleProgressSectionState
   }
 }
 
-/// Lightweight zero-blur synced lyrics pane for `simple_ui`.
-class _SimpleLyricsPane extends ConsumerStatefulWidget {
-  const _SimpleLyricsPane({super.key});
+/// Lightweight zero-blur synced lyrics pane for `native_ui`.
+class _NativeLyricsPane extends ConsumerStatefulWidget {
+  const _NativeLyricsPane({super.key});
 
   @override
-  ConsumerState<_SimpleLyricsPane> createState() => _SimpleLyricsPaneState();
+  ConsumerState<_NativeLyricsPane> createState() => _NativeLyricsPaneState();
 }
 
-class _SimpleLyricsPaneState extends ConsumerState<_SimpleLyricsPane> {
+class _NativeLyricsPaneState extends ConsumerState<_NativeLyricsPane> {
   final ScrollController _scrollController = ScrollController();
   int _lastActiveIdx = -1;
 
@@ -647,7 +633,7 @@ class _SimpleLyricsPaneState extends ConsumerState<_SimpleLyricsPane> {
               '${fontSize.round()}',
               style: const TextStyle(
                 fontSize: 12,
-                color: SimpleUiColors.textSecondary,
+                color: NativeUiColors.textSecondary,
                 fontFeatures: [FontFeature.tabularFigures()],
               ),
             ),
@@ -680,7 +666,7 @@ class _SimpleLyricsPaneState extends ConsumerState<_SimpleLyricsPane> {
                       textAlign: TextAlign.center,
                       style: TextStyle(
                         fontSize: fontSize.clamp(14.0, 22.0),
-                        color: SimpleUiColors.textSecondary,
+                        color: NativeUiColors.textSecondary,
                       ),
                     ),
                   ),
@@ -721,7 +707,7 @@ class _SimpleLyricsPaneState extends ConsumerState<_SimpleLyricsPane> {
                                     : FontWeight.w400,
                                 color: isActive
                                     ? accent
-                                    : SimpleUiColors.textSecondary,
+                                    : NativeUiColors.textSecondary,
                               ),
                             ),
                             if (line.translation != null &&
@@ -733,8 +719,8 @@ class _SimpleLyricsPaneState extends ConsumerState<_SimpleLyricsPane> {
                                 style: TextStyle(
                                   fontSize: math.max(11.0, fontSize - 2.5),
                                   color: isActive
-                                      ? SimpleUiColors.textPrimary
-                                      : SimpleUiColors.textMuted,
+                                      ? NativeUiColors.textPrimary
+                                      : NativeUiColors.textMuted,
                                 ),
                               ),
                             ],
@@ -750,16 +736,16 @@ class _SimpleLyricsPaneState extends ConsumerState<_SimpleLyricsPane> {
   }
 }
 
-class _SimpleSleepTimerSheet extends ConsumerStatefulWidget {
-  const _SimpleSleepTimerSheet();
+class _NativeSleepTimerSheet extends ConsumerStatefulWidget {
+  const _NativeSleepTimerSheet();
 
   @override
-  ConsumerState<_SimpleSleepTimerSheet> createState() =>
-      _SimpleSleepTimerSheetState();
+  ConsumerState<_NativeSleepTimerSheet> createState() =>
+      _NativeSleepTimerSheetState();
 }
 
-class _SimpleSleepTimerSheetState
-    extends ConsumerState<_SimpleSleepTimerSheet> {
+class _NativeSleepTimerSheetState
+    extends ConsumerState<_NativeSleepTimerSheet> {
   static const List<int> _presets = [10, 15, 30, 45, 60, 90];
   int _selectedMinutes = 30;
 
@@ -784,7 +770,7 @@ class _SimpleSleepTimerSheetState
               style: const TextStyle(
                 fontSize: 17,
                 fontWeight: FontWeight.w700,
-                color: SimpleUiColors.textPrimary,
+                color: NativeUiColors.textPrimary,
               ),
             ),
             if (timerState.active) ...[
@@ -877,8 +863,8 @@ class _SimpleSleepTimerSheetState
   }
 }
 
-class _SimpleAudioPipelineSheet extends ConsumerWidget {
-  const _SimpleAudioPipelineSheet();
+class _NativeAudioPipelineSheet extends ConsumerWidget {
+  const _NativeAudioPipelineSheet();
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -891,7 +877,7 @@ class _SimpleAudioPipelineSheet extends ConsumerWidget {
 
     final audioInfo = track != null
         ? '${track.codec.isNotEmpty ? track.codec.toUpperCase() : track.format.name.toUpperCase()} · '
-              '${formatSimpleAudioTag(sampleRateHz: track.sampleRateHz, bitDepth: track.bitDepth, formatName: '')} · '
+              '${formatNativeAudioTag(sampleRateHz: track.sampleRateHz, bitDepth: track.bitDepth, formatName: '')} · '
               '${track.channels}ch'
         : l10n.unknownTrack;
 
@@ -929,9 +915,9 @@ class _SimpleAudioPipelineSheet extends ConsumerWidget {
         margin: const EdgeInsets.only(bottom: 8),
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
         decoration: BoxDecoration(
-          color: SimpleUiColors.surface,
+          color: NativeUiColors.surface,
           borderRadius: BorderRadius.circular(10),
-          border: Border.all(color: SimpleUiColors.divider, width: 0.8),
+          border: Border.all(color: NativeUiColors.divider, width: 0.8),
         ),
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -941,7 +927,7 @@ class _SimpleAudioPipelineSheet extends ConsumerWidget {
               style: const TextStyle(
                 fontSize: 12.5,
                 fontWeight: FontWeight.w700,
-                color: SimpleUiColors.textSecondary,
+                color: NativeUiColors.textSecondary,
               ),
             ),
             const SizedBox(width: 8),
@@ -954,7 +940,7 @@ class _SimpleAudioPipelineSheet extends ConsumerWidget {
                     style: const TextStyle(
                       fontSize: 13,
                       fontWeight: FontWeight.w700,
-                      color: SimpleUiColors.textPrimary,
+                      color: NativeUiColors.textPrimary,
                     ),
                   ),
                   const SizedBox(height: 2),
@@ -962,7 +948,7 @@ class _SimpleAudioPipelineSheet extends ConsumerWidget {
                     detail,
                     style: const TextStyle(
                       fontSize: 12,
-                      color: SimpleUiColors.textSecondary,
+                      color: NativeUiColors.textSecondary,
                     ),
                   ),
                 ],
@@ -985,7 +971,7 @@ class _SimpleAudioPipelineSheet extends ConsumerWidget {
               style: const TextStyle(
                 fontSize: 17,
                 fontWeight: FontWeight.w700,
-                color: SimpleUiColors.textPrimary,
+                color: NativeUiColors.textPrimary,
               ),
             ),
             const SizedBox(height: 14),
@@ -1000,14 +986,14 @@ class _SimpleAudioPipelineSheet extends ConsumerWidget {
   }
 }
 
-class _SimpleVolumeSheet extends ConsumerStatefulWidget {
-  const _SimpleVolumeSheet();
+class _NativeVolumeSheet extends ConsumerStatefulWidget {
+  const _NativeVolumeSheet();
 
   @override
-  ConsumerState<_SimpleVolumeSheet> createState() => _SimpleVolumeSheetState();
+  ConsumerState<_NativeVolumeSheet> createState() => _NativeVolumeSheetState();
 }
 
-class _SimpleVolumeSheetState extends ConsumerState<_SimpleVolumeSheet> {
+class _NativeVolumeSheetState extends ConsumerState<_NativeVolumeSheet> {
   HardwareVolumeSnapshot _vol = const HardwareVolumeSnapshot(
     min: 0,
     current: 8,
@@ -1046,7 +1032,7 @@ class _SimpleVolumeSheetState extends ConsumerState<_SimpleVolumeSheet> {
                   style: const TextStyle(
                     fontSize: 16,
                     fontWeight: FontWeight.w700,
-                    color: SimpleUiColors.textPrimary,
+                    color: NativeUiColors.textPrimary,
                   ),
                 ),
                 const Spacer(),
@@ -1054,7 +1040,7 @@ class _SimpleVolumeSheetState extends ConsumerState<_SimpleVolumeSheet> {
                   '${_vol.current} / ${_vol.max}',
                   style: const TextStyle(
                     fontSize: 13,
-                    color: SimpleUiColors.textSecondary,
+                    color: NativeUiColors.textSecondary,
                     fontFeatures: [FontFeature.tabularFigures()],
                   ),
                 ),

@@ -49,7 +49,7 @@ class WindChimeL10n {
   String uiThemeModeLabel(WindChimeUiMode mode) {
     return switch (mode) {
       WindChimeUiMode.fluid => isEn ? 'Fluid' : '液态',
-      WindChimeUiMode.simple => isEn ? 'Simple' : '简约',
+      WindChimeUiMode.native => isEn ? 'Native' : '简约',
       WindChimeUiMode.agile => isEn ? 'Agile' : '灵动',
       WindChimeUiMode.web => isEn ? 'Custom HTML' : '个性化',
     };
@@ -62,6 +62,8 @@ class WindChimeL10n {
       ? 'Personalized HTML theme host is reserved and not yet enabled in this version.'
       : '个性化 HTML 主题容器已预留接口与目录规范，当前版本尚未启用 WebView 运行时。';
   String get uiThemeReturnFluidBtn => isEn ? 'Back to Fluid UI' : '返回液态主题';
+  String get confirmSwitchThemeBtn => isEn ? 'Confirm Switch' : '确认切换主题';
+  String get themeAlreadyActiveBtn => isEn ? 'Current Theme' : '当前已启用';
 
   // Navigation & Semantics
   String get navQueue => isEn ? 'Queue' : '播放队列';
@@ -316,6 +318,12 @@ class WindChimeL10n {
       : '已导入「$name」（匹配 $matched 首）';
   String get playlistDetailSemantic => isEn ? 'Playlist options' : '播放列表详情';
   String get exportPlaylistBtn => isEn ? 'Export Playlist' : '导出播放列表';
+  String get exportPlaylistModeTitle =>
+      isEn ? 'Export Format (.m3u)' : '导出播放列表 (.m3u)';
+  String get exportPlaylistRelativeBtn =>
+      isEn ? 'Relative Paths (.m3u)' : '相对路径 (.m3u)';
+  String get exportPlaylistAbsoluteBtn =>
+      isEn ? 'Absolute Paths (.m3u)' : '绝对路径 (.m3u)';
   String get renamePlaylistBtn => isEn ? 'Rename Playlist' : '重命名播放列表';
   String get deletePlaylistBtn => isEn ? 'Delete Playlist' : '删除播放列表';
   String get saveBtn => isEn ? 'Save' : '保存';

@@ -17,6 +17,7 @@ import 'package:windchime/ui/fluid_ui/widgets/glass_scrollbar.dart';
 import 'package:windchime/ui/fluid_ui/widgets/marquee_text.dart';
 import 'package:windchime/ui/fluid_ui/widgets/tactile_glass_button.dart';
 import 'package:windchime/ui/fluid_ui/widgets/windchime_icons.dart';
+import 'package:windchime/ui/shared/playlist_cover_collage.dart';
 import 'package:windchime/ui/fluid_ui/features/library/library_search_card.dart';
 import 'package:windchime/ui/fluid_ui/features/library/playlist_overlays.dart';
 import 'package:windchime/ui/fluid_ui/features/library/tab_editor_modal.dart';
@@ -1986,24 +1987,27 @@ class _LibraryTabCardState extends ConsumerState<_LibraryTabCard>
                   padding: const EdgeInsets.only(left: 10, right: 6),
                   child: Row(
                     children: [
-                      Container(
-                        width: 28,
-                        height: 28,
-                        decoration: BoxDecoration(
+                      WindChimePlaylistCoverCollage(
+                        coverPaths: pl.coverPaths,
+                        size: 38,
+                        borderRadius: 10,
+                        dividerColor: glass.isLightCover
+                            ? const Color.fromRGBO(0, 0, 0, 0.10)
+                            : const Color.fromRGBO(255, 255, 255, 0.14),
+                        fallback: Container(
                           color: isInternal
                               ? glass.accentColor.withValues(alpha: 0.28)
                               : (glass.isLightCover
                                     ? const Color.fromRGBO(115, 115, 120, 0.85)
                                     : const Color.fromRGBO(255, 255, 255, 0.25)),
-                          shape: BoxShape.circle,
-                        ),
-                        alignment: Alignment.center,
-                        child: WindChimeIcon(
-                          WindChimeIconData.queue,
-                          size: 14,
-                          color: isInternal
-                              ? glass.accentColor
-                              : Colors.white.withValues(alpha: 0.92),
+                          alignment: Alignment.center,
+                          child: WindChimeIcon(
+                            WindChimeIconData.queue,
+                            size: 16,
+                            color: isInternal
+                                ? glass.accentColor
+                                : Colors.white.withValues(alpha: 0.92),
+                          ),
                         ),
                       ),
                       const SizedBox(width: 12.5),

@@ -10,6 +10,7 @@ import 'package:windchime/core/platform/windchime_haptics.dart';
 import 'package:windchime/core/state/navigation_state.dart';
 import 'package:windchime/core/state/windchime_state.dart';
 import 'package:windchime/core/l10n/windchime_copywriting.dart';
+import 'package:windchime/core/ui_host/theme_transition_controller.dart';
 import 'package:windchime/core/ui_host/windchime_ui_mode.dart';
 import 'package:windchime/ui/fluid_ui/theme/windchime_glass_theme.dart';
 import 'package:windchime/core/l10n/windchime_l10n.dart';
@@ -54,6 +55,7 @@ class WindChimeSettingsPage extends ConsumerStatefulWidget {
 class _WindChimeSettingsPageState extends ConsumerState<WindChimeSettingsPage> {
   List<LibraryRootStatsDto> _rootStats = const [];
   bool _backupBusy = false;
+  WindChimeUiMode? _pendingThemeMode;
 
   SettingsSubPage _activeLevel2 = SettingsSubPage.uiAppearance;
   ProviderSubscription<SettingsSubPage>? _subPageSub;
@@ -784,96 +786,132 @@ class _WindChimeSettingsPageState extends ConsumerState<WindChimeSettingsPage> {
     double bottomPad,
   ) {
     final prefs = ref.watch(uiPrefsProvider);
+    final selectedThemeMode = _pendingThemeMode ?? prefs.uiMode;
+    final canConfirmThemeSwitch = selectedThemeMode != prefs.uiMode;
 
     return Column(
       key: const ValueKey<SettingsSubPage>(SettingsSubPage.uiAppearance),
       children: [
         _subPageHeader(l10n.uiAppearanceTitle, glass, l10n),
-        const SizedBox(height: 14),
+        const SizedBox(height: 6),
         Expanded(
-          child: ListView(
-            physics: const BouncingScrollPhysics(),
-            padding: EdgeInsets.only(bottom: bottomPad),
-            children: [
-              // 1. Switch Theme (`液态 / 简约 / 灵动 / 个性化`)
-              WindChimeGlassContainer(
-                borderRadius: BorderRadius.circular(22),
-                padding: const EdgeInsets.fromLTRB(16, 13, 16, 13),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      children: [
-                        Icon(
-                          Icons.layers_outlined,
-                          size: 20,
-                          color: glass.foregroundColor,
-                        ),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                l10n.switchThemeTitle,
-                                style: TextStyle(
-                                  fontSize: 14.5,
-                                  fontWeight: FontWeight.w700,
-                                  color: glass.foregroundStrongColor,
-                                ),
-                              ),
-                              Text(
-                                l10n.switchThemeSubtitle,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
-                                  fontSize: 11.5,
-                                  color: glass.foregroundMutedColor,
-                                ),
-                              ),
-                            ],
+          child: WindChimeFeatherMask(
+            preset: WindChimeFeatherPreset.vertical25,
+            child: ListView(
+              physics: const BouncingScrollPhysics(
+                parent: AlwaysScrollableScrollPhysics(),
+              ),
+              padding: EdgeInsets.only(top: 10, bottom: bottomPad),
+              children: [
+                // 1. Switch Theme (`液态 / 简约 / 灵动 / 个性化`) + Confirm Button (White Fade)
+                WindChimeGlassContainer(
+                  borderRadius: BorderRadius.circular(22),
+                  padding: const EdgeInsets.fromLTRB(16, 13, 16, 13),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Icon(
+                            Icons.layers_outlined,
+                            size: 20,
+                            color: glass.foregroundColor,
                           ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 10),
-                    Wrap(
-                      spacing: 8,
-                      runSpacing: 8,
-                      children: [
-                        for (final mode in WindChimeUiMode.values)
-                          WindChimeTactileButton(
-                            useGlassContainer: true,
-                            height: 34,
-                            minTouchSize: 34,
-                            padding: const EdgeInsets.symmetric(horizontal: 13),
-                            borderRadius: BorderRadius.circular(17),
-                            isActive: prefs.uiMode == mode,
-                            pressedScale: WindChimeMotion.scaleButtonPress,
-                            onTap: () {
-                              WindChimeHaptics.tap();
-                              unawaited(
-                                ref
-                                    .read(uiPrefsProvider.notifier)
-                                    .setUiMode(mode),
-                              );
-                            },
-                            builder: (_, fg, _) => Text(
-                              l10n.uiThemeModeLabel(mode),
-                              style: TextStyle(
-                                fontSize: 12.5,
-                                fontWeight: FontWeight.w700,
-                                color: prefs.uiMode == mode
-                                    ? glass.accentColor
-                                    : fg,
-                              ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  l10n.switchThemeTitle,
+                                  style: TextStyle(
+                                    fontSize: 14.5,
+                                    fontWeight: FontWeight.w700,
+                                    color: glass.foregroundStrongColor,
+                                  ),
+                                ),
+                                Text(
+                                  l10n.switchThemeSubtitle,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontSize: 11.5,
+                                    color: glass.foregroundMutedColor,
+                                  ),
+                                ),
+                              ],
                             ),
                           ),
-                      ],
-                    ),
-                  ],
+                        ],
+                      ),
+                      const SizedBox(height: 10),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        children: [
+                          for (final mode in WindChimeUiMode.values)
+                            WindChimeTactileButton(
+                              useGlassContainer: true,
+                              height: 34,
+                              minTouchSize: 34,
+                              padding: const EdgeInsets.symmetric(horizontal: 13),
+                              borderRadius: BorderRadius.circular(17),
+                              isActive: selectedThemeMode == mode,
+                              pressedScale: WindChimeMotion.scaleButtonPress,
+                              onTap: () {
+                                WindChimeHaptics.tap();
+                                setState(() => _pendingThemeMode = mode);
+                              },
+                              builder: (_, fg, _) => Text(
+                                l10n.uiThemeModeLabel(mode),
+                                style: TextStyle(
+                                  fontSize: 12.5,
+                                  fontWeight: FontWeight.w700,
+                                  color: selectedThemeMode == mode
+                                      ? glass.accentColor
+                                      : fg,
+                                ),
+                              ),
+                            ),
+                        ],
+                      ),
+                      const SizedBox(height: 12),
+                      Opacity(
+                        opacity: canConfirmThemeSwitch ? 1.0 : 0.48,
+                        child: WindChimeTactileButton(
+                          key: const ValueKey<String>('fluid_confirm_theme_btn'),
+                          useGlassContainer: true,
+                          width: double.infinity,
+                          height: 38,
+                          minTouchSize: 38,
+                          borderRadius: BorderRadius.circular(19),
+                          isActive: canConfirmThemeSwitch,
+                          pressedScale: WindChimeMotion.scaleButtonPress,
+                          onTap: canConfirmThemeSwitch
+                              ? () {
+                                  WindChimeHaptics.impact();
+                                  ref
+                                      .read(themeTransitionProvider.notifier)
+                                      .requestSwitch(selectedThemeMode);
+                                }
+                              : null,
+                          builder: (_, fg, _) => Text(
+                            canConfirmThemeSwitch
+                                ? l10n.confirmSwitchThemeBtn
+                                : l10n.themeAlreadyActiveBtn,
+                            style: TextStyle(
+                              fontSize: 13,
+                              fontWeight: FontWeight.w700,
+                              color: canConfirmThemeSwitch
+                                  ? glass.accentColor
+                                  : fg,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
-              ),
               const SizedBox(height: 12),
 
               // 2. Flattened Theme Color & Visual Controls (W40 #9: direct access without submenu)
@@ -1329,6 +1367,7 @@ class _WindChimeSettingsPageState extends ConsumerState<WindChimeSettingsPage> {
                 ),
               ),
             ],
+          ),
           ),
         ),
       ],
@@ -1872,12 +1911,16 @@ class _WindChimeSettingsPageState extends ConsumerState<WindChimeSettingsPage> {
       key: const ValueKey<SettingsSubPage>(SettingsSubPage.audioDiagnostics),
       children: [
         _subPageHeader(l10n.audioDiagnosticsTitle, glass, l10n),
-        const SizedBox(height: 12),
+        const SizedBox(height: 6),
         Expanded(
-          child: ListView(
-            physics: const BouncingScrollPhysics(),
-            padding: EdgeInsets.only(bottom: bottomPad),
-            children: [
+          child: WindChimeFeatherMask(
+            preset: WindChimeFeatherPreset.vertical25,
+            child: ListView(
+              physics: const BouncingScrollPhysics(
+                parent: AlwaysScrollableScrollPhysics(),
+              ),
+              padding: EdgeInsets.only(top: 10, bottom: bottomPad),
+              children: [
               // 1. Audio Output Interface (`AAudio` / `OpenSL ES`)
               WindChimeGlassContainer(
                 borderRadius: BorderRadius.circular(22),
@@ -2520,6 +2563,7 @@ class _WindChimeSettingsPageState extends ConsumerState<WindChimeSettingsPage> {
               ),
             ],
           ),
+          ),
         ),
       ],
     );
@@ -2543,12 +2587,16 @@ class _WindChimeSettingsPageState extends ConsumerState<WindChimeSettingsPage> {
       key: const ValueKey<SettingsSubPage>(SettingsSubPage.folderManager),
       children: [
         _subPageHeader(l10n.folderManagerTitle, glass, l10n),
-        const SizedBox(height: 12),
+        const SizedBox(height: 6),
         Expanded(
-          child: ListView(
-            physics: const BouncingScrollPhysics(),
-            padding: EdgeInsets.only(bottom: bottomPad),
-            children: [
+          child: WindChimeFeatherMask(
+            preset: WindChimeFeatherPreset.vertical25,
+            child: ListView(
+              physics: const BouncingScrollPhysics(
+                parent: AlwaysScrollableScrollPhysics(),
+              ),
+              padding: EdgeInsets.only(top: 10, bottom: bottomPad),
+              children: [
               // Quick Scan on Launch Toggle
               WindChimeGlassContainer(
                 borderRadius: BorderRadius.circular(22),
@@ -2845,6 +2893,7 @@ class _WindChimeSettingsPageState extends ConsumerState<WindChimeSettingsPage> {
                 ],
             ],
           ),
+          ),
         ),
       ],
     );
@@ -2863,12 +2912,16 @@ class _WindChimeSettingsPageState extends ConsumerState<WindChimeSettingsPage> {
       key: const ValueKey<SettingsSubPage>(SettingsSubPage.softwareSettings),
       children: [
         _subPageHeader(l10n.softwareSettingsTitle, glass, l10n),
-        const SizedBox(height: 14),
+        const SizedBox(height: 6),
         Expanded(
-          child: ListView(
-            physics: const BouncingScrollPhysics(),
-            padding: EdgeInsets.only(bottom: bottomPad),
-            children: [
+          child: WindChimeFeatherMask(
+            preset: WindChimeFeatherPreset.vertical25,
+            child: ListView(
+              physics: const BouncingScrollPhysics(
+                parent: AlwaysScrollableScrollPhysics(),
+              ),
+              padding: EdgeInsets.only(top: 10, bottom: bottomPad),
+              children: [
               _settingsRow(
                 glass: glass,
                 icon: Icons.file_upload_outlined,
@@ -2916,6 +2969,7 @@ class _WindChimeSettingsPageState extends ConsumerState<WindChimeSettingsPage> {
               ),
             ],
           ),
+          ),
         ),
       ],
     );
@@ -2934,12 +2988,16 @@ class _WindChimeSettingsPageState extends ConsumerState<WindChimeSettingsPage> {
       key: const ValueKey<SettingsSubPage>(SettingsSubPage.about),
       children: [
         _subPageHeader(l10n.aboutTitle, glass, l10n),
-        const SizedBox(height: 18),
+        const SizedBox(height: 10),
         Expanded(
-          child: SingleChildScrollView(
-            physics: const BouncingScrollPhysics(),
-            padding: EdgeInsets.only(bottom: bottomPad),
-            child: Column(
+          child: WindChimeFeatherMask(
+            preset: WindChimeFeatherPreset.vertical25,
+            child: SingleChildScrollView(
+              physics: const BouncingScrollPhysics(
+                parent: AlwaysScrollableScrollPhysics(),
+              ),
+              padding: EdgeInsets.only(top: 10, bottom: bottomPad),
+              child: Column(
               children: [
                 WindChimeGlassContainer(
                   width: double.infinity,
@@ -3076,6 +3134,7 @@ class _WindChimeSettingsPageState extends ConsumerState<WindChimeSettingsPage> {
                   },
                 ),
               ],
+            ),
             ),
           ),
         ),

@@ -29,4 +29,5 @@ flutter:
   assets:
     - assets/images/CD.png
     - assets/images/icon_round.png
+    - assets/images/icon_white_bg.png
     - assets/images/save.jpg

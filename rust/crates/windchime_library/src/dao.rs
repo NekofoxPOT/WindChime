@@ -230,6 +230,7 @@ pub struct PlaylistSummaryRow {
     pub source_path: Option<String>,
     pub track_count: u32,
     pub updated_at_ms: i64,
+    pub cover_paths: Vec<String>,
 }
 
 // ============================================================================
@@ -2215,9 +2216,38 @@ pub fn list_playlists(conn: &Connection) -> Result<Vec<PlaylistSummaryRow>, Libr
             source_path,
             track_count: row.get::<_, i64>(5)?.max(0) as u32,
             updated_at_ms: row.get(6)?,
+            cover_paths: Vec::new(),
         })
     })?;
-    collect_rows(rows)
+    let mut playlists = collect_rows(rows)?;
+    if !playlists.is_empty() {
+        let mut cover_map: std::collections::HashMap<i64, Vec<String>> =
+            std::collections::HashMap::new();
+        let mut cover_stmt = conn.prepare(
+            "SELECT pt.playlist_id, c.thumb_path
+             FROM playlist_tracks pt
+             INNER JOIN tracks t ON t.id = pt.track_id
+             INNER JOIN covers c ON c.cover_hash = t.cover_hash
+             WHERE c.thumb_path IS NOT NULL AND c.thumb_path != ''
+             ORDER BY pt.playlist_id ASC, pt.position ASC",
+        )?;
+        let cover_rows = cover_stmt.query_map([], |row| {
+            Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
+        })?;
+        for pair in cover_rows {
+            let (pid, thumb) = pair?;
+            let entry = cover_map.entry(pid).or_default();
+            if entry.len() < 4 && !entry.iter().any(|existing| existing == &thumb) {
+                entry.push(thumb);
+            }
+        }
+        for pl in &mut playlists {
+            if let Some(paths) = cover_map.remove(&pl.id) {
+                pl.cover_paths = paths;
+            }
+        }
+    }
+    Ok(playlists)
 }
 
 /// Creates a new user-managed internal playlist (`kind = 'internal'`).
@@ -2242,6 +2272,7 @@ pub fn create_internal_playlist(
         source_path: None,
         track_count: 0,
         updated_at_ms: now_ms,
+        cover_paths: Vec::new(),
     })
 }
 

@@ -969,91 +969,124 @@ class _WindChimeFloatingTaskbarState
 
                           // Swipe LEFT (`dx < 0` -> Next): Current stays stationary on bottom
                           // and smoothly scales BACKWARD into depth (1.0 -> 0.84) & fades (1.0 -> 0.18)
-                          // as Next slides in from the right (and scales forward when Next withdraws!).
+                          // as Next slides in from the right through a soft edge-fade portal.
                           if (dx < 0 && activeNext != null) {
                             final splitX = (slotW + dx).clamp(0.0, slotW);
                             final bottomScale = lerpDouble(1.0, 0.84, depth)!;
                             final bottomOpacity = lerpDouble(1.0, 0.18, depth)!;
-                            return ClipRect(
-                              child: Stack(
-                                clipBehavior: Clip.none,
-                                children: [
-                                  if (splitX > 0.5)
-                                    _buildStationaryClippedTitle(
-                                      clipWidth: splitX,
-                                      fullWidth: slotW,
-                                      text: centerTitle,
-                                      color: glass.foregroundStrongColor,
-                                      opacity: bottomOpacity,
-                                      scale: bottomScale,
-                                    ),
-                                  Positioned(
-                                    left: splitX,
-                                    top: 0,
-                                    bottom: 0,
-                                    width: slotW,
-                                    child: Opacity(
-                                      opacity: incomingOpacity,
-                                      child: Align(
-                                        alignment: Alignment.centerLeft,
-                                        child: _buildMiniTitleText(
-                                          text: _miniLabelForPreview(
-                                            activeNext,
-                                            l10n,
+                            final double rightFadeStop =
+                                ((slotW - 22.0) / slotW).clamp(0.65, 0.96);
+                            return ShaderMask(
+                              blendMode: BlendMode.dstIn,
+                              shaderCallback: (bounds) => LinearGradient(
+                                begin: Alignment.centerLeft,
+                                end: Alignment.centerRight,
+                                colors: const [
+                                  Colors.white,
+                                  Colors.white,
+                                  Colors.transparent,
+                                ],
+                                stops: [0.0, rightFadeStop, 1.0],
+                              ).createShader(bounds),
+                              child: ClipRect(
+                                child: Stack(
+                                  clipBehavior: Clip.none,
+                                  children: [
+                                    if (splitX > 0.5)
+                                      _buildStationaryClippedTitle(
+                                        clipWidth: splitX,
+                                        fullWidth: slotW,
+                                        text: centerTitle,
+                                        color: glass.foregroundStrongColor,
+                                        opacity: bottomOpacity,
+                                        scale: bottomScale,
+                                      ),
+                                    Positioned(
+                                      left: splitX,
+                                      top: 0,
+                                      bottom: 0,
+                                      width: slotW,
+                                      child: Opacity(
+                                        opacity: incomingOpacity,
+                                        child: Align(
+                                          alignment: Alignment.centerLeft,
+                                          child: _buildMiniTitleText(
+                                            text: _miniLabelForPreview(
+                                              activeNext,
+                                              l10n,
+                                            ),
+                                            color: glass.foregroundStrongColor,
                                           ),
-                                          color: glass.foregroundStrongColor,
                                         ),
                                       ),
                                     ),
-                                  ),
-                                ],
+                                  ],
+                                ),
                               ),
                             );
                           }
 
                           // Swipe RIGHT (`dx > 0` -> Prev): Previous stays stationary on bottom
                           // and smoothly scales FORWARD out of depth (0.84 -> 1.0) & fades in (0.18 -> 1.0)
-                          // as Current slides rightward off the stack!
+                          // as Current slides rightward out through a soft gradient fade!
                           if (dx > 0 && activePrev != null) {
                             final splitX = dx.clamp(0.0, slotW);
                             final bottomScale = lerpDouble(0.84, 1.0, depth)!;
                             final bottomOpacity = lerpDouble(0.18, 1.0, depth)!;
-                            return ClipRect(
-                              child: Stack(
-                                clipBehavior: Clip.none,
-                                children: [
-                                  if (splitX > 0.5)
-                                    _buildStationaryClippedTitle(
-                                      clipWidth: splitX,
-                                      fullWidth: slotW,
-                                      text: _miniLabelForPreview(
-                                        activePrev,
-                                        l10n,
+                            final double leftFadeStop =
+                                (12.0 / slotW).clamp(0.02, 0.14);
+                            final double rightFadeStop =
+                                ((slotW - 22.0) / slotW).clamp(0.65, 0.96);
+                            return ShaderMask(
+                              blendMode: BlendMode.dstIn,
+                              shaderCallback: (bounds) => LinearGradient(
+                                begin: Alignment.centerLeft,
+                                end: Alignment.centerRight,
+                                colors: const [
+                                  Colors.transparent,
+                                  Colors.white,
+                                  Colors.white,
+                                  Colors.transparent,
+                                ],
+                                stops: [0.0, leftFadeStop, rightFadeStop, 1.0],
+                              ).createShader(bounds),
+                              child: ClipRect(
+                                child: Stack(
+                                  clipBehavior: Clip.none,
+                                  children: [
+                                    if (splitX > 0.5)
+                                      _buildStationaryClippedTitle(
+                                        clipWidth: splitX,
+                                        fullWidth: slotW,
+                                        text: _miniLabelForPreview(
+                                          activePrev,
+                                          l10n,
+                                        ),
+                                        color: glass.foregroundStrongColor,
+                                        opacity: bottomOpacity,
+                                        scale: bottomScale,
                                       ),
-                                      color: glass.foregroundStrongColor,
-                                      opacity: bottomOpacity,
-                                      scale: bottomScale,
-                                    ),
-                                  Positioned(
-                                    left: splitX,
-                                    top: 0,
-                                    bottom: 0,
-                                    width: slotW,
-                                    child: Opacity(
-                                      opacity: (1.0 - depth * 0.25).clamp(
-                                        0.75,
-                                        1.0,
-                                      ),
-                                      child: Align(
-                                        alignment: Alignment.centerLeft,
-                                        child: _buildMiniTitleText(
-                                          text: centerTitle,
-                                          color: glass.foregroundStrongColor,
+                                    Positioned(
+                                      left: splitX,
+                                      top: 0,
+                                      bottom: 0,
+                                      width: slotW,
+                                      child: Opacity(
+                                        opacity: (1.0 - depth * 0.25).clamp(
+                                          0.75,
+                                          1.0,
+                                        ),
+                                        child: Align(
+                                          alignment: Alignment.centerLeft,
+                                          child: _buildMiniTitleText(
+                                            text: centerTitle,
+                                            color: glass.foregroundStrongColor,
+                                          ),
                                         ),
                                       ),
                                     ),
-                                  ),
-                                ],
+                                  ],
+                                ),
                               ),
                             );
                           }

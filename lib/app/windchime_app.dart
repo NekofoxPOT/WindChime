@@ -6,7 +6,7 @@ import 'package:windchime/core/ui_host/windchime_ui_mode.dart';
 import 'package:windchime/ui/agile_ui/agile_ui_theme.dart';
 import 'package:windchime/ui/fluid_ui/theme/windchime_glass_theme.dart';
 import 'package:windchime/ui/fluid_ui/theme/windchime_motion.dart';
-import 'package:windchime/ui/simple_ui/simple_ui_theme.dart';
+import 'package:windchime/ui/native_ui/native_ui_theme.dart';
 import 'package:windchime/ui/ui_host_router.dart';
 
 /// Root 100% Pure Native Flutter WindChime (铃音) Application.
@@ -45,10 +45,10 @@ class _WindChimeThemedRoot extends ConsumerWidget {
 
     final ThemeData themeData;
     final Duration themeAnimDuration;
-    if (uiMode == WindChimeUiMode.simple) {
-      // Low-overhead pure-black theme: never rebuilds on album cover luminance changes!
+    if (uiMode == WindChimeUiMode.native) {
+      // Low-overhead pure-black official Material 3 theme: never rebuilds on album cover luminance!
       final accent = ref.watch(uiPrefsProvider.select((s) => s.accentColor));
-      themeData = buildSimpleUiThemeData(
+      themeData = buildNativeUiThemeData(
         accentColor: accent,
         systemFontFamily: systemFontFamily,
       );

@@ -41,6 +41,18 @@ class DeviceCapabilities {
   );
 }
 
+/// Target returned by Android SAF `ACTION_CREATE_DOCUMENT` before writing bytes,
+/// optionally carrying the resolved physical parent folder for relative `.m3u` path export.
+class SafSaveDocumentTarget {
+  const SafSaveDocumentTarget({
+    required this.uri,
+    this.parentDir,
+  });
+
+  final String uri;
+  final String? parentDir;
+}
+
 /// Decoded gallery photo metadata staged for interactive 1:1 avatar cropping.
 class AvatarSourceImage {
   const AvatarSourceImage({
@@ -488,6 +500,52 @@ class WindChimePlatformBridge {
       return await _channel.invokeMethod<bool>('saveDocumentWithSaf', {
             'suggestedName': suggestedName,
             'mimeType': mimeType,
+            'sourceFilePath': sourceFilePath,
+          }) ??
+          false;
+    } on MissingPluginException {
+      return false;
+    }
+  }
+
+  /// Opens Android SAF `ACTION_CREATE_DOCUMENT` and returns the created URI plus
+  /// its resolved local parent folder (if on primary/SD external storage) before writing.
+  Future<SafSaveDocumentTarget?> pickSaveDocumentTarget({
+    required String suggestedName,
+    required String mimeType,
+  }) async {
+    if (!isAndroidHost) return null;
+    try {
+      final res = await _channel.invokeMapMethod<String, dynamic>(
+        'pickSaveDocumentTarget',
+        {
+          'suggestedName': suggestedName,
+          'mimeType': mimeType,
+        },
+      );
+      final uri = (res?['uri'] as String?)?.trim() ?? '';
+      if (uri.isEmpty) return null;
+      final parentDir = (res?['parentDir'] as String?)?.trim();
+      return SafSaveDocumentTarget(
+        uri: uri,
+        parentDir: (parentDir != null && parentDir.isNotEmpty)
+            ? parentDir
+            : null,
+      );
+    } on MissingPluginException {
+      return null;
+    }
+  }
+
+  /// Writes [sourceFilePath] into a SAF document [uri] previously created via [pickSaveDocumentTarget].
+  Future<bool> writeFileToSafUri({
+    required String uri,
+    required String sourceFilePath,
+  }) async {
+    if (!isAndroidHost || uri.isEmpty || sourceFilePath.isEmpty) return false;
+    try {
+      return await _channel.invokeMethod<bool>('writeFileToSafUri', {
+            'uri': uri,
             'sourceFilePath': sourceFilePath,
           }) ??
           false;

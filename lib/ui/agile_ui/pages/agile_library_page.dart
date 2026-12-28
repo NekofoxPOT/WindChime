@@ -5,9 +5,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart'
     show Int64List;
 import 'package:material_ui/material_ui.dart';
-import 'package:path_provider/path_provider.dart';
 import 'package:windchime/core/l10n/windchime_l10n.dart';
 import 'package:windchime/core/platform/platform_bridge.dart';
+import 'package:windchime/core/platform/playlist_exporter.dart';
 import 'package:windchime/core/platform/windchime_haptics.dart';
 import 'package:windchime/core/state/navigation_state.dart';
 import 'package:windchime/core/state/windchime_state.dart';
@@ -16,6 +16,7 @@ import 'package:windchime/src/rust/api/commands/playback.dart' as rust_pb;
 import 'package:windchime/src/rust/api/dto.dart';
 import 'package:windchime/ui/agile_ui/agile_ui_theme.dart';
 import 'package:windchime/ui/fluid_ui/theme/windchime_motion.dart';
+import 'package:windchime/ui/shared/playlist_cover_collage.dart';
 
 /// Page 1 (`文件管理` / Library) for `agile_ui` (灵动), faithfully adapted from
 /// `angle_ui/index.html`, `css/style.css`, and `js/library.js`:
@@ -57,11 +58,10 @@ class _AgileLibraryPageState extends ConsumerState<AgileLibraryPage>
   String _lastLoadKey = '';
   int _loadEpoch = 0;
 
-  List<TrackSummaryDto> _tracks = const [];
-  List<GroupSummaryDto> _groups = const [];
-  List<PlaylistSummaryDto> _playlists = const [];
-  FolderListingDto? _folderListing;
-  bool _hasMoreTracks = false;
+  /// Atomic rendered snapshot (prevents 1-frame blank/empty flash when switching tabs or sub-items — Agile #8!).
+  _AgileLibViewSnapshot? _displayed;
+  final Map<String, _AgileLibViewSnapshot> _viewCache =
+      <String, _AgileLibViewSnapshot>{};
 
   bool _searching = false;
   GroupedSearchResultDto? _searchResult;
@@ -144,6 +144,22 @@ class _AgileLibraryPageState extends ConsumerState<AgileLibraryPage>
     };
   }
 
+  String _cacheSlotKey(LibraryTabId tab, LibraryDrillDown? drill) {
+    return '${tab.key}::${drill?.groupId ?? ''}::${drill?.folderStack.join('|') ?? ''}';
+  }
+
+  void _commitSnapshot(_AgileLibViewSnapshot snap) {
+    if (_viewCache.length >= 24 && !_viewCache.containsKey(snap.slotKey)) {
+      _viewCache.remove(_viewCache.keys.first);
+    }
+    _viewCache[snap.slotKey] = snap;
+    setState(() {
+      _displayed = snap;
+      _error = null;
+      _loading = false;
+    });
+  }
+
   Future<void> _loadView({
     required LibraryTabId tab,
     required LibraryDrillDown? drill,
@@ -151,54 +167,71 @@ class _AgileLibraryPageState extends ConsumerState<AgileLibraryPage>
   }) async {
     if (!ref.read(engineBootstrapProvider).ready) return;
     final epoch = ++_loadEpoch;
+    final slotKey = _cacheSlotKey(tab, drill);
     if (!append) {
-      setState(() {
-        _loading = true;
-        _error = null;
-      });
+      // Never wipe `_displayed` during tab/sub-item transitions — eliminates all flicker!
+      if (_displayed == null) {
+        setState(() {
+          _loading = true;
+          _error = null;
+        });
+      } else if (_error != null) {
+        setState(() => _error = null);
+      }
     }
     try {
       if (tab == LibraryTabId.folders && drill?.groupId == null) {
         final currentDir = (drill != null && drill.folderStack.isNotEmpty)
             ? drill.folderStack.last
             : null;
-        if (append && currentDir != null) {
+        if (append && currentDir != null && _displayed != null) {
+          final existing = _displayed!;
           final page = await rust_lib.queryTracks(
             filter: TrackFilterDto.byFolder(dirPath: currentDir),
-            page: PageRequestDto(offset: _tracks.length, limit: _pageSize),
+            page: PageRequestDto(
+              offset: existing.tracks.length,
+              limit: _pageSize,
+            ),
           );
           if (!mounted || epoch != _loadEpoch) return;
-          setState(() {
-            _tracks = [..._tracks, ...page.items];
-            _hasMoreTracks = page.hasMore;
-            _loading = false;
-          });
+          _commitSnapshot(
+            _AgileLibViewSnapshot(
+              slotKey: slotKey,
+              tab: tab,
+              drill: drill,
+              tracks: [...existing.tracks, ...page.items],
+              folderListing: existing.folderListing,
+              hasMoreTracks: page.hasMore,
+            ),
+          );
           return;
         }
         final listing = await rust_lib.listFolderEntries(dirPath: currentDir);
         if (!mounted || epoch != _loadEpoch) return;
-        setState(() {
-          _folderListing = listing;
-          _tracks = listing.tracks;
-          _hasMoreTracks = currentDir != null && listing.tracks.length >= 500;
-          _groups = const [];
-          _playlists = const [];
-          _loading = false;
-        });
+        _commitSnapshot(
+          _AgileLibViewSnapshot(
+            slotKey: slotKey,
+            tab: tab,
+            drill: drill,
+            tracks: listing.tracks,
+            folderListing: listing,
+            hasMoreTracks: currentDir != null && listing.tracks.length >= 500,
+          ),
+        );
         return;
       }
 
       if (tab == LibraryTabId.playlists && drill == null) {
         final list = await rust_lib.listPlaylists();
         if (!mounted || epoch != _loadEpoch) return;
-        setState(() {
-          _playlists = list;
-          _groups = const [];
-          _tracks = const [];
-          _folderListing = null;
-          _hasMoreTracks = false;
-          _loading = false;
-        });
+        _commitSnapshot(
+          _AgileLibViewSnapshot(
+            slotKey: slotKey,
+            tab: tab,
+            drill: drill,
+            playlists: list,
+          ),
+        );
         return;
       }
 
@@ -209,31 +242,35 @@ class _AgileLibraryPageState extends ConsumerState<AgileLibraryPage>
           page: const PageRequestDto(offset: 0, limit: 500),
         );
         if (!mounted || epoch != _loadEpoch) return;
-        setState(() {
-          _groups = page.items;
-          _tracks = const [];
-          _playlists = const [];
-          _folderListing = null;
-          _hasMoreTracks = false;
-          _loading = false;
-        });
+        _commitSnapshot(
+          _AgileLibViewSnapshot(
+            slotKey: slotKey,
+            tab: tab,
+            drill: drill,
+            groups: page.items,
+          ),
+        );
         return;
       }
 
-      final offset = append ? _tracks.length : 0;
+      final existingTracks = append && _displayed != null
+          ? _displayed!.tracks
+          : const <TrackSummaryDto>[];
+      final offset = append ? existingTracks.length : 0;
       final page = await rust_lib.queryTracks(
         filter: _trackFilterFor(tab, drill),
         page: PageRequestDto(offset: offset, limit: _pageSize),
       );
       if (!mounted || epoch != _loadEpoch) return;
-      setState(() {
-        _tracks = append ? [..._tracks, ...page.items] : page.items;
-        _hasMoreTracks = page.hasMore;
-        _groups = const [];
-        _playlists = const [];
-        _folderListing = null;
-        _loading = false;
-      });
+      _commitSnapshot(
+        _AgileLibViewSnapshot(
+          slotKey: slotKey,
+          tab: tab,
+          drill: drill,
+          tracks: append ? [...existingTracks, ...page.items] : page.items,
+          hasMoreTracks: page.hasMore,
+        ),
+      );
     } catch (e) {
       if (!mounted || epoch != _loadEpoch) return;
       setState(() {
@@ -288,7 +325,7 @@ class _AgileLibraryPageState extends ConsumerState<AgileLibraryPage>
     WindChimeHaptics.tap();
     if (tab == LibraryTabId.folders && drill?.groupId == null) {
       final dirPath =
-          _folderListing?.currentPath ??
+          _displayed?.folderListing?.currentPath ??
           (drill != null && drill.folderStack.isNotEmpty
               ? drill.folderStack.last
               : null);
@@ -459,37 +496,48 @@ class _AgileLibraryPageState extends ConsumerState<AgileLibraryPage>
               ),
               const SizedBox(height: 8),
               _sheetActionBtn(
-                label: l10n.exportPlaylistBtn,
+                label:
+                    '${l10n.exportPlaylistBtn} · ${l10n.exportPlaylistRelativeBtn}',
                 onTap: () async {
                   Navigator.of(ctx).pop();
                   try {
-                    final tmpDir = await getTemporaryDirectory();
-                    final safe = pl.name.replaceAll(
-                      RegExp(r'[\\/:*?"<>|]'),
-                      '_',
+                    final outcome = await exportInternalPlaylistM3u(
+                      playlist: pl,
+                      relativePaths: true,
                     );
-                    final tmpPath =
-                        '${tmpDir.path}/export_${pl.id}_${DateTime.now().millisecondsSinceEpoch}.m3u8';
-                    final count = await rust_lib.exportPlaylistM3U8(
-                      playlistId: pl.id,
-                      destPath: tmpPath,
-                    );
-                    if (count == 0) {
-                      ref
-                          .read(toastProvider.notifier)
-                          .show(l10n.playlistExportEmptyToast);
-                      return;
-                    }
-                    final saved = await WindChimePlatformBridge.instance
-                        .saveDocumentWithSaf(
-                          suggestedName: '$safe.m3u8',
-                          mimeType: 'audio/x-mpegurl',
-                          sourceFilePath: tmpPath,
-                        );
-                    if (saved) {
+                    if (outcome == PlaylistExportOutcome.exported) {
                       ref
                           .read(toastProvider.notifier)
                           .show(l10n.playlistExportedToast);
+                    } else if (outcome == PlaylistExportOutcome.empty) {
+                      ref
+                          .read(toastProvider.notifier)
+                          .show(l10n.playlistExportEmptyToast);
+                    }
+                  } catch (e) {
+                    ref.read(toastProvider.notifier).show(l10n.formatError(e));
+                  }
+                },
+              ),
+              const SizedBox(height: 8),
+              _sheetActionBtn(
+                label:
+                    '${l10n.exportPlaylistBtn} · ${l10n.exportPlaylistAbsoluteBtn}',
+                onTap: () async {
+                  Navigator.of(ctx).pop();
+                  try {
+                    final outcome = await exportInternalPlaylistM3u(
+                      playlist: pl,
+                      relativePaths: false,
+                    );
+                    if (outcome == PlaylistExportOutcome.exported) {
+                      ref
+                          .read(toastProvider.notifier)
+                          .show(l10n.playlistExportedToast);
+                    } else if (outcome == PlaylistExportOutcome.empty) {
+                      ref
+                          .read(toastProvider.notifier)
+                          .show(l10n.playlistExportEmptyToast);
                     }
                   } catch (e) {
                     ref.read(toastProvider.notifier).show(l10n.formatError(e));
@@ -618,6 +666,12 @@ class _AgileLibraryPageState extends ConsumerState<AgileLibraryPage>
     final nextKey = _computeLoadKey(effectiveTab, drill, sync, engineReady);
     if (engineReady && nextKey != _lastLoadKey) {
       _lastLoadKey = nextKey;
+      // If we already cached this tab/sub-item, display it synchronously on Frame 0!
+      final slotKey = _cacheSlotKey(effectiveTab, drill);
+      final cached = _viewCache[slotKey];
+      if (cached != null) {
+        _displayed = cached;
+      }
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) {
           unawaited(_loadView(tab: effectiveTab, drill: drill));
@@ -1091,8 +1145,8 @@ class _AgileLibraryPageState extends ConsumerState<AgileLibraryPage>
   }
 
   Widget _buildContentBody(
-    LibraryTabId tab,
-    LibraryDrillDown? drill,
+    LibraryTabId requestedTab,
+    LibraryDrillDown? requestedDrill,
     WindChimeL10n l10n,
     Color accent,
     int? currentTrackId,
@@ -1107,27 +1161,36 @@ class _AgileLibraryPageState extends ConsumerState<AgileLibraryPage>
       );
     }
 
-    if (_loading &&
-        _tracks.isEmpty &&
-        _groups.isEmpty &&
-        _playlists.isEmpty &&
-        _folderListing == null) {
-      return const Center(child: CircularProgressIndicator(strokeWidth: 2));
+    final snap = _displayed;
+    if (snap == null) {
+      return _loading
+          ? const Center(child: CircularProgressIndicator(strokeWidth: 2))
+          : const SizedBox.shrink();
     }
+
+    // Strictly render from `snap.tab` & `snap.drill` so tab/data NEVER mismatch for 1 frame!
+    final tab = snap.tab;
+    final drill = snap.drill;
+    final tracks = snap.tracks;
+    final groups = snap.groups;
+    final playlists = snap.playlists;
+    final folderListing = snap.folderListing;
+    final hasMoreTracks = snap.hasMoreTracks;
 
     // 1. Folders view
     if (tab == LibraryTabId.folders && drill?.groupId == null) {
-      final listing = _folderListing;
+      final listing = folderListing;
       if (listing == null ||
           (listing.folders.isEmpty &&
               listing.playlists.isEmpty &&
-              _tracks.isEmpty)) {
+              tracks.isEmpty)) {
         return _emptyView(l10n.noTracksTitle, l10n.emptyGroupHint, l10n, false);
       }
       final folders = listing.folders;
       final pls = listing.playlists;
-      final total = folders.length + pls.length + _tracks.length;
+      final total = folders.length + pls.length + tracks.length;
       return ListView.builder(
+        key: ValueKey<String>(snap.slotKey),
         controller: _scrollController,
         padding: EdgeInsets.fromLTRB(14, 4, 14, bottomPad),
         itemCount: total,
@@ -1166,13 +1229,13 @@ class _AgileLibraryPageState extends ConsumerState<AgileLibraryPage>
             );
           }
           final tIdx = pIdx - pls.length;
-          final t = _tracks[tIdx];
+          final t = tracks[tIdx];
           void play() => unawaited(
             _playTrack(
               tab: tab,
               drill: drill,
               track: t,
-              fallbackList: _tracks,
+              fallbackList: tracks,
               fallbackIndex: tIdx,
             ),
           );
@@ -1189,15 +1252,16 @@ class _AgileLibraryPageState extends ConsumerState<AgileLibraryPage>
       );
     }
 
-    // 2. Dual-zone Playlists view
+    // 2. Dual-zone Playlists view (with 2×2 four-tile album cover collage!)
     if (tab == LibraryTabId.playlists && drill == null) {
-      final internal = _playlists
+      final internal = playlists
           .where((p) => p.kind == PlaylistKindDto.internal)
           .toList(growable: false);
-      final external = _playlists
+      final external = playlists
           .where((p) => p.kind == PlaylistKindDto.external_)
           .toList(growable: false);
       return ListView(
+        key: ValueKey<String>(snap.slotKey),
         padding: EdgeInsets.fromLTRB(14, 4, 14, bottomPad),
         children: [
           Padding(
@@ -1214,7 +1278,11 @@ class _AgileLibraryPageState extends ConsumerState<AgileLibraryPage>
                 child: Row(
                   mainAxisAlignment: MainAxisAlignment.center,
                   children: [
-                    const Icon(Icons.add_rounded, size: 19, color: AgileUiColors.text),
+                    const Icon(
+                      Icons.add_rounded,
+                      size: 19,
+                      color: AgileUiColors.text,
+                    ),
                     const SizedBox(width: 6),
                     Text(
                       l10n.createPlaylistBtn,
@@ -1247,6 +1315,22 @@ class _AgileLibraryPageState extends ConsumerState<AgileLibraryPage>
               _AgileGroupRow(
                 icon: Icons.queue_music_rounded,
                 iconColor: accent,
+                leadingOverride: WindChimePlaylistCoverCollage(
+                  coverPaths: pl.coverPaths,
+                  size: 46,
+                  borderRadius: 12,
+                  dividerColor: AgileUiColors.line,
+                  fallback: ColoredBox(
+                    color: AgileUiColors.surface,
+                    child: Center(
+                      child: Icon(
+                        Icons.queue_music_rounded,
+                        size: 22,
+                        color: accent,
+                      ),
+                    ),
+                  ),
+                ),
                 name: pl.name,
                 sub: l10n.trackCountLabel(pl.trackCount),
                 trailing: AgileIconButton(
@@ -1273,6 +1357,22 @@ class _AgileLibraryPageState extends ConsumerState<AgileLibraryPage>
             for (final pl in external)
               _AgileGroupRow(
                 icon: Icons.playlist_play_rounded,
+                leadingOverride: WindChimePlaylistCoverCollage(
+                  coverPaths: pl.coverPaths,
+                  size: 46,
+                  borderRadius: 12,
+                  dividerColor: AgileUiColors.line,
+                  fallback: const ColoredBox(
+                    color: AgileUiColors.surface,
+                    child: Center(
+                      child: Icon(
+                        Icons.playlist_play_rounded,
+                        size: 22,
+                        color: AgileUiColors.textSub,
+                      ),
+                    ),
+                  ),
+                ),
                 name: pl.name,
                 sub: pl.sourceLabel != null && pl.sourceLabel!.isNotEmpty
                     ? '${l10n.playlistFromSource(pl.sourceLabel!)} · ${l10n.trackCountLabel(pl.trackCount)}'
@@ -1294,14 +1394,15 @@ class _AgileLibraryPageState extends ConsumerState<AgileLibraryPage>
     }
 
     // 3. Group rows (Artist / Album / AlbumArtist / Genre)
-    if (_groups.isNotEmpty) {
+    if (groups.isNotEmpty) {
       return ListView.builder(
+        key: ValueKey<String>(snap.slotKey),
         controller: _scrollController,
         padding: EdgeInsets.fromLTRB(14, 4, 14, bottomPad),
         itemExtent: _groupRowExtent,
-        itemCount: _groups.length,
+        itemCount: groups.length,
         itemBuilder: (context, index) {
-          final g = _groups[index];
+          final g = groups[index];
           final title = l10n.localizeGroupTitle(tab, g.title);
           return _AgileGroupRow(
             icon: _groupIconFor(tab),
@@ -1320,7 +1421,7 @@ class _AgileLibraryPageState extends ConsumerState<AgileLibraryPage>
     }
 
     // 4. Flat or drilled-down tracks list
-    if (_tracks.isEmpty) {
+    if (tracks.isEmpty) {
       return _emptyView(
         tab == LibraryTabId.favorites
             ? l10n.noFavoritesTitle
@@ -1335,7 +1436,7 @@ class _AgileLibraryPageState extends ConsumerState<AgileLibraryPage>
 
     return NotificationListener<ScrollNotification>(
       onNotification: (n) {
-        if (_hasMoreTracks &&
+        if (hasMoreTracks &&
             !_loading &&
             n.metrics.pixels >= n.metrics.maxScrollExtent - 320) {
           unawaited(_loadView(tab: tab, drill: drill, append: true));
@@ -1343,18 +1444,19 @@ class _AgileLibraryPageState extends ConsumerState<AgileLibraryPage>
         return false;
       },
       child: ListView.builder(
+        key: ValueKey<String>(snap.slotKey),
         controller: _scrollController,
         padding: EdgeInsets.fromLTRB(14, 4, 14, bottomPad),
         itemExtent: _songRowExtent,
-        itemCount: _tracks.length,
+        itemCount: tracks.length,
         itemBuilder: (context, index) {
-          final t = _tracks[index];
+          final t = tracks[index];
           void play() => unawaited(
             _playTrack(
               tab: tab,
               drill: drill,
               track: t,
-              fallbackList: _tracks,
+              fallbackList: tracks,
               fallbackIndex: index,
             ),
           );
@@ -1446,6 +1548,28 @@ class _AgileLibraryPageState extends ConsumerState<AgileLibraryPage>
   }
 }
 
+class _AgileLibViewSnapshot {
+  const _AgileLibViewSnapshot({
+    required this.slotKey,
+    required this.tab,
+    required this.drill,
+    this.tracks = const [],
+    this.groups = const [],
+    this.playlists = const [],
+    this.folderListing,
+    this.hasMoreTracks = false,
+  });
+
+  final String slotKey;
+  final LibraryTabId tab;
+  final LibraryDrillDown? drill;
+  final List<TrackSummaryDto> tracks;
+  final List<GroupSummaryDto> groups;
+  final List<PlaylistSummaryDto> playlists;
+  final FolderListingDto? folderListing;
+  final bool hasMoreTracks;
+}
+
 class _AgileGroupRow extends StatelessWidget {
   const _AgileGroupRow({
     required this.icon,
@@ -1453,11 +1577,13 @@ class _AgileGroupRow extends StatelessWidget {
     required this.sub,
     required this.onTap,
     this.iconColor = AgileUiColors.textSub,
+    this.leadingOverride,
     this.trailing,
   });
 
   final IconData icon;
   final Color iconColor;
+  final Widget? leadingOverride;
   final String name;
   final String sub;
   final VoidCallback onTap;
@@ -1476,16 +1602,17 @@ class _AgileGroupRow extends StatelessWidget {
           padding: const EdgeInsets.symmetric(horizontal: 10),
           child: Row(
             children: [
-              Container(
-                width: 46,
-                height: 46,
-                decoration: BoxDecoration(
-                  borderRadius: BorderRadius.circular(12),
-                  color: AgileUiColors.surface,
-                ),
-                alignment: Alignment.center,
-                child: Icon(icon, size: 22, color: iconColor),
-              ),
+              leadingOverride ??
+                  Container(
+                    width: 46,
+                    height: 46,
+                    decoration: BoxDecoration(
+                      borderRadius: BorderRadius.circular(12),
+                      color: AgileUiColors.surface,
+                    ),
+                    alignment: Alignment.center,
+                    child: Icon(icon, size: 22, color: iconColor),
+                  ),
               const SizedBox(width: 14),
               Expanded(
                 child: Column(

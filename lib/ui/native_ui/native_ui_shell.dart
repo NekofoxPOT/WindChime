@@ -9,13 +9,13 @@ import 'package:windchime/core/platform/windchime_haptics.dart';
 import 'package:windchime/core/state/navigation_state.dart';
 import 'package:windchime/core/state/windchime_state.dart';
 import 'package:windchime/src/rust/api/commands/playback.dart' as rust_pb;
-import 'package:windchime/ui/simple_ui/pages/simple_library_page.dart';
-import 'package:windchime/ui/simple_ui/pages/simple_player_page.dart';
-import 'package:windchime/ui/simple_ui/pages/simple_queue_page.dart';
-import 'package:windchime/ui/simple_ui/pages/simple_settings_page.dart';
-import 'package:windchime/ui/simple_ui/simple_ui_theme.dart';
+import 'package:windchime/ui/native_ui/pages/native_library_page.dart';
+import 'package:windchime/ui/native_ui/pages/native_player_page.dart';
+import 'package:windchime/ui/native_ui/pages/native_queue_page.dart';
+import 'package:windchime/ui/native_ui/pages/native_settings_page.dart';
+import 'package:windchime/ui/native_ui/native_ui_theme.dart';
 
-/// Root 4-section Android-native Material 3 Shell for `simple_ui` (简约):
+/// Root 4-section Android-native Material 3 Shell for `native_ui` (简约):
 ///
 /// - Zero Gaussian blur, zero `BackdropFilter`, zero `ShaderMask`.
 /// - Pure `#000000` black canvas with crisp `#FFFFFF` text & user accent tint.
@@ -23,18 +23,18 @@ import 'package:windchime/ui/simple_ui/simple_ui_theme.dart';
 ///   `0: 列表 (Queue)` | `1: 播放 (Player)` | `2: 文件浏览 (Library)` | `3: 设置 (Settings)`.
 /// - Lightweight horizontal slide (`200ms easeOutCubic`) between tabs and docked compact
 ///   Mini Now-Playing bar on non-player tabs.
-class WindChimeSimpleShellPage extends ConsumerStatefulWidget {
-  const WindChimeSimpleShellPage({super.key, this.autoStartEngine = true});
+class WindChimeNativeShellPage extends ConsumerStatefulWidget {
+  const WindChimeNativeShellPage({super.key, this.autoStartEngine = true});
 
   final bool autoStartEngine;
 
   @override
-  ConsumerState<WindChimeSimpleShellPage> createState() =>
-      _WindChimeSimpleShellPageState();
+  ConsumerState<WindChimeNativeShellPage> createState() =>
+      _WindChimeNativeShellPageState();
 }
 
-class _WindChimeSimpleShellPageState
-    extends ConsumerState<WindChimeSimpleShellPage> {
+class _WindChimeNativeShellPageState
+    extends ConsumerState<WindChimeNativeShellPage> {
   late final PageController _pageController;
   int _lastAnimatedPage = ShellPageIndex.player;
 
@@ -81,7 +81,7 @@ class _WindChimeSimpleShellPageState
       );
       if (!readyOrErrored) {
         return const Scaffold(
-          backgroundColor: SimpleUiColors.background,
+          backgroundColor: NativeUiColors.background,
           body: SizedBox.expand(),
         );
       }
@@ -107,7 +107,7 @@ class _WindChimeSimpleShellPageState
 
     final overlayStyle = SystemUiOverlayStyle.light.copyWith(
       statusBarColor: Colors.transparent,
-      systemNavigationBarColor: SimpleUiColors.surface,
+      systemNavigationBarColor: NativeUiColors.surface,
       systemNavigationBarIconBrightness: Brightness.light,
     );
 
@@ -125,7 +125,7 @@ class _WindChimeSimpleShellPageState
           }
         },
         child: Scaffold(
-          backgroundColor: SimpleUiColors.background,
+          backgroundColor: NativeUiColors.background,
           body: Stack(
             fit: StackFit.expand,
             children: [
@@ -133,14 +133,14 @@ class _WindChimeSimpleShellPageState
                 controller: _pageController,
                 physics: const NeverScrollableScrollPhysics(),
                 children: const [
-                  SimpleQueuePage(),
-                  SimplePlayerPage(),
-                  SimpleLibraryPage(),
-                  SimpleSettingsPage(),
+                  NativeQueuePage(),
+                  NativePlayerPage(),
+                  NativeLibraryPage(),
+                  NativeSettingsPage(),
                 ],
               ),
               // Lightweight zero-blur floating toast banner
-              const _SimpleToastBanner(),
+              const _NativeToastBanner(),
             ],
           ),
           bottomNavigationBar: Column(
@@ -156,16 +156,16 @@ class _WindChimeSimpleShellPageState
                   child: FadeTransition(opacity: anim, child: child),
                 ),
                 child: showMiniBar
-                    ? const _SimpleMiniNowPlayingBar(
-                        key: ValueKey<String>('simple_mini_bar'),
+                    ? const _NativeMiniNowPlayingBar(
+                        key: ValueKey<String>('native_mini_bar'),
                       )
                     : const SizedBox.shrink(
-                        key: ValueKey<String>('simple_mini_bar_hidden'),
+                        key: ValueKey<String>('native_mini_bar_hidden'),
                       ),
               ),
-              const Divider(height: 1, thickness: 0.8, color: SimpleUiColors.divider),
+              const Divider(height: 1, thickness: 0.8, color: NativeUiColors.divider),
               NavigationBar(
-                key: const ValueKey<String>('simple_bottom_nav'),
+                key: const ValueKey<String>('native_bottom_nav'),
                 selectedIndex: activePage,
                 onDestinationSelected: (idx) {
                   WindChimeHaptics.tap();
@@ -204,8 +204,8 @@ class _WindChimeSimpleShellPageState
 
 /// Compact native Material 3 Mini Now-Playing bar docked above the bottom bar on
 /// Queue / Library / Settings pages. Strictly isolates 5Hz progress ticks!
-class _SimpleMiniNowPlayingBar extends ConsumerWidget {
-  const _SimpleMiniNowPlayingBar({super.key});
+class _NativeMiniNowPlayingBar extends ConsumerWidget {
+  const _NativeMiniNowPlayingBar({super.key});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -222,7 +222,7 @@ class _SimpleMiniNowPlayingBar extends ConsumerWidget {
         : l10n.unknownArtist;
 
     return Material(
-      color: SimpleUiColors.surfaceElevated,
+      color: NativeUiColors.surfaceElevated,
       child: InkWell(
         onTap: () {
           WindChimeHaptics.tap();
@@ -233,14 +233,14 @@ class _SimpleMiniNowPlayingBar extends ConsumerWidget {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            const _SimpleMiniProgressLine(),
+            const _NativeMiniProgressLine(),
             SizedBox(
               height: 56,
               child: Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 12),
                 child: Row(
                   children: [
-                    SimpleCoverArt(
+                    NativeCoverArt(
                       coverPath: thumbPath,
                       size: 40,
                       borderRadius: 6,
@@ -259,7 +259,7 @@ class _SimpleMiniNowPlayingBar extends ConsumerWidget {
                             style: const TextStyle(
                               fontSize: 13.5,
                               fontWeight: FontWeight.w600,
-                              color: SimpleUiColors.textPrimary,
+                              color: NativeUiColors.textPrimary,
                             ),
                           ),
                           const SizedBox(height: 1),
@@ -269,7 +269,7 @@ class _SimpleMiniNowPlayingBar extends ConsumerWidget {
                             overflow: TextOverflow.ellipsis,
                             style: const TextStyle(
                               fontSize: 11.5,
-                              color: SimpleUiColors.textSecondary,
+                              color: NativeUiColors.textSecondary,
                             ),
                           ),
                         ],
@@ -288,7 +288,7 @@ class _SimpleMiniNowPlayingBar extends ConsumerWidget {
                         isPlaying
                             ? Icons.pause_rounded
                             : Icons.play_arrow_rounded,
-                        color: SimpleUiColors.textPrimary,
+                        color: NativeUiColors.textPrimary,
                         size: 26,
                       ),
                     ),
@@ -306,7 +306,7 @@ class _SimpleMiniNowPlayingBar extends ConsumerWidget {
                             },
                       icon: const Icon(
                         Icons.skip_next_rounded,
-                        color: SimpleUiColors.textSecondary,
+                        color: NativeUiColors.textSecondary,
                         size: 24,
                       ),
                     ),
@@ -321,8 +321,8 @@ class _SimpleMiniNowPlayingBar extends ConsumerWidget {
   }
 }
 
-class _SimpleMiniProgressLine extends ConsumerWidget {
-  const _SimpleMiniProgressLine();
+class _NativeMiniProgressLine extends ConsumerWidget {
+  const _NativeMiniProgressLine();
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -338,16 +338,16 @@ class _SimpleMiniProgressLine extends ConsumerWidget {
       child: LinearProgressIndicator(
         value: ratio,
         minHeight: 2,
-        backgroundColor: SimpleUiColors.divider,
+        backgroundColor: NativeUiColors.divider,
         valueColor: AlwaysStoppedAnimation<Color>(accent),
       ),
     );
   }
 }
 
-/// Zero-blur fade/slide toast banner for `simple_ui`.
-class _SimpleToastBanner extends ConsumerWidget {
-  const _SimpleToastBanner();
+/// Zero-blur fade/slide toast banner for `native_ui`.
+class _NativeToastBanner extends ConsumerWidget {
+  const _NativeToastBanner();
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {

@@ -10,28 +10,29 @@ import 'package:windchime/core/platform/platform_bridge.dart';
 import 'package:windchime/core/platform/windchime_haptics.dart';
 import 'package:windchime/core/state/navigation_state.dart';
 import 'package:windchime/core/state/windchime_state.dart';
+import 'package:windchime/core/ui_host/theme_transition_controller.dart';
 import 'package:windchime/core/ui_host/windchime_ui_mode.dart';
 import 'package:windchime/src/rust/api/commands/app.dart' as rust_app;
 import 'package:windchime/src/rust/api/commands/library.dart' as rust_lib;
 import 'package:windchime/src/rust/api/commands/settings.dart' as rust_set;
 import 'package:windchime/src/rust/api/dto.dart';
 import 'package:windchime/ui/fluid_ui/theme/windchime_glass_theme.dart';
-import 'package:windchime/ui/simple_ui/simple_ui_theme.dart';
+import 'package:windchime/ui/native_ui/native_ui_theme.dart';
 
-/// Tab 3 (`设置` / Settings) for `simple_ui` (简约):
+/// Tab 3 (`设置` / Settings) for `native_ui` (简约):
 ///
 /// - Native Android Material 3 pure-black Settings list with simple horizontal fade/slide
 ///   sub-pages driven by `shellNavigationProvider.settingsSubPage`.
 /// - Includes instant 1-tap theme switching (`液态 / 简约 / 灵动 / 个性化`), accent swatches,
 ///   haptics, language, audio engine options, folder management, `.nwce` backup & About.
-class SimpleSettingsPage extends ConsumerStatefulWidget {
-  const SimpleSettingsPage({super.key});
+class NativeSettingsPage extends ConsumerStatefulWidget {
+  const NativeSettingsPage({super.key});
 
   @override
-  ConsumerState<SimpleSettingsPage> createState() => _SimpleSettingsPageState();
+  ConsumerState<NativeSettingsPage> createState() => _NativeSettingsPageState();
 }
 
-class _SimpleSettingsPageState extends ConsumerState<SimpleSettingsPage>
+class _NativeSettingsPageState extends ConsumerState<NativeSettingsPage>
     with AutomaticKeepAliveClientMixin {
   static const List<Color> _accentPresets = <Color>[
     kWindChimeSakuraPink,
@@ -45,6 +46,7 @@ class _SimpleSettingsPageState extends ConsumerState<SimpleSettingsPage>
   List<LibraryRootStatsDto> _folderStats = const [];
   bool _loadingFolders = false;
   bool _backupBusy = false;
+  WindChimeUiMode? _pendingThemeMode;
 
   @override
   bool get wantKeepAlive => true;
@@ -156,7 +158,7 @@ class _SimpleSettingsPageState extends ConsumerState<SimpleSettingsPage>
           ),
           FilledButton(
             style: FilledButton.styleFrom(
-              backgroundColor: SimpleUiColors.danger,
+              backgroundColor: NativeUiColors.danger,
               foregroundColor: Colors.white,
             ),
             onPressed: () => Navigator.of(ctx).pop(true),
@@ -210,25 +212,25 @@ class _SimpleSettingsPageState extends ConsumerState<SimpleSettingsPage>
 
     final Widget activeView = switch (subPage) {
       SettingsSubPage.audioDiagnostics => _buildAudioSubPage(
-        key: const ValueKey<String>('simple_set_audio'),
+        key: const ValueKey<String>('native_set_audio'),
         prefs: prefs,
         l10n: l10n,
       ),
       SettingsSubPage.folderManager => _buildFolderSubPage(
-        key: const ValueKey<String>('simple_set_folders'),
+        key: const ValueKey<String>('native_set_folders'),
         prefs: prefs,
         l10n: l10n,
       ),
       SettingsSubPage.softwareSettings => _buildAdvancedSubPage(
-        key: const ValueKey<String>('simple_set_advanced'),
+        key: const ValueKey<String>('native_set_advanced'),
         l10n: l10n,
       ),
       SettingsSubPage.about => _buildAboutSubPage(
-        key: const ValueKey<String>('simple_set_about'),
+        key: const ValueKey<String>('native_set_about'),
         l10n: l10n,
       ),
       _ => _buildRootPage(
-        key: const ValueKey<String>('simple_set_root'),
+        key: const ValueKey<String>('native_set_root'),
         prefs: prefs,
         l10n: l10n,
       ),
@@ -259,12 +261,12 @@ class _SimpleSettingsPageState extends ConsumerState<SimpleSettingsPage>
   }) {
     return Scaffold(
       key: key,
-      backgroundColor: SimpleUiColors.background,
+      backgroundColor: NativeUiColors.background,
       appBar: AppBar(
         title: Text(l10n.settingsTitle),
         bottom: const PreferredSize(
           preferredSize: Size.fromHeight(1),
-          child: Divider(height: 1, thickness: 0.8, color: SimpleUiColors.divider),
+          child: Divider(height: 1, thickness: 0.8, color: NativeUiColors.divider),
         ),
       ),
       body: ListView(
@@ -273,24 +275,54 @@ class _SimpleSettingsPageState extends ConsumerState<SimpleSettingsPage>
           _sectionTitle(l10n.switchThemeTitle),
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
-            child: Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              children: [
-                for (final mode in WindChimeUiMode.values)
-                  ChoiceChip(
-                    key: ValueKey<String>('simple_theme_mode_${mode.key}'),
-                    label: Text(l10n.uiThemeModeLabel(mode)),
-                    selected: prefs.uiMode == mode,
-                    showCheckmark: false,
-                    onSelected: (_) {
-                      WindChimeHaptics.tap();
-                      unawaited(
-                        ref.read(uiPrefsProvider.notifier).setUiMode(mode),
-                      );
-                    },
-                  ),
-              ],
+            child: Card(
+              child: Padding(
+                padding: const EdgeInsets.all(14),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: [
+                        for (final mode in WindChimeUiMode.values)
+                          ChoiceChip(
+                            key: ValueKey<String>(
+                              'native_theme_mode_${mode.key}',
+                            ),
+                            label: Text(l10n.uiThemeModeLabel(mode)),
+                            selected:
+                                (_pendingThemeMode ?? prefs.uiMode) == mode,
+                            onSelected: (_) {
+                              WindChimeHaptics.tap();
+                              setState(() => _pendingThemeMode = mode);
+                            },
+                          ),
+                      ],
+                    ),
+                    const SizedBox(height: 12),
+                    FilledButton(
+                      key: const ValueKey<String>('native_confirm_theme_btn'),
+                      onPressed:
+                          (_pendingThemeMode ?? prefs.uiMode) != prefs.uiMode
+                          ? () {
+                              WindChimeHaptics.impact();
+                              ref
+                                  .read(themeTransitionProvider.notifier)
+                                  .requestSwitch(
+                                    _pendingThemeMode ?? prefs.uiMode,
+                                  );
+                            }
+                          : null,
+                      child: Text(
+                        (_pendingThemeMode ?? prefs.uiMode) != prefs.uiMode
+                            ? l10n.confirmSwitchThemeBtn
+                            : l10n.themeAlreadyActiveBtn,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
             ),
           ),
 
@@ -316,7 +348,7 @@ class _SimpleSettingsPageState extends ConsumerState<SimpleSettingsPage>
                         border: Border.all(
                           color: prefs.accentColor.toARGB32() == color.toARGB32()
                               ? Colors.white
-                              : SimpleUiColors.divider,
+                              : NativeUiColors.divider,
                           width: prefs.accentColor.toARGB32() == color.toARGB32()
                               ? 2.4
                               : 1.0,
@@ -339,7 +371,7 @@ class _SimpleSettingsPageState extends ConsumerState<SimpleSettingsPage>
               ),
               style: const TextStyle(
                 fontSize: 12,
-                color: SimpleUiColors.textSecondary,
+                color: NativeUiColors.textSecondary,
               ),
             ),
             value: prefs.hapticEnabled,
@@ -363,7 +395,7 @@ class _SimpleSettingsPageState extends ConsumerState<SimpleSettingsPage>
               ),
             ),
 
-          const Divider(height: 16, color: SimpleUiColors.divider),
+          const Divider(height: 16, color: NativeUiColors.divider),
 
           ListTile(
             leading: const Icon(Icons.graphic_eq_rounded),
@@ -372,7 +404,7 @@ class _SimpleSettingsPageState extends ConsumerState<SimpleSettingsPage>
               l10n.backendOptionLabel(prefs.audioBackendPref),
               style: const TextStyle(
                 fontSize: 12,
-                color: SimpleUiColors.textSecondary,
+                color: NativeUiColors.textSecondary,
               ),
             ),
             trailing: const Icon(Icons.chevron_right_rounded),
@@ -390,7 +422,7 @@ class _SimpleSettingsPageState extends ConsumerState<SimpleSettingsPage>
               prefs.language.nativeLabel,
               style: const TextStyle(
                 fontSize: 12,
-                color: SimpleUiColors.textSecondary,
+                color: NativeUiColors.textSecondary,
               ),
             ),
             onTap: () {
@@ -408,7 +440,7 @@ class _SimpleSettingsPageState extends ConsumerState<SimpleSettingsPage>
               l10n.folderManagerSubtitle,
               style: const TextStyle(
                 fontSize: 12,
-                color: SimpleUiColors.textSecondary,
+                color: NativeUiColors.textSecondary,
               ),
             ),
             trailing: const Icon(Icons.chevron_right_rounded),
@@ -426,7 +458,7 @@ class _SimpleSettingsPageState extends ConsumerState<SimpleSettingsPage>
               l10n.softwareSettingsSubtitle,
               style: const TextStyle(
                 fontSize: 12,
-                color: SimpleUiColors.textSecondary,
+                color: NativeUiColors.textSecondary,
               ),
             ),
             trailing: const Icon(Icons.chevron_right_rounded),
@@ -444,7 +476,7 @@ class _SimpleSettingsPageState extends ConsumerState<SimpleSettingsPage>
               WindChimeCopy.appVersion,
               style: TextStyle(
                 fontSize: 12,
-                color: SimpleUiColors.textSecondary,
+                color: NativeUiColors.textSecondary,
               ),
             ),
             trailing: const Icon(Icons.chevron_right_rounded),
@@ -472,7 +504,7 @@ class _SimpleSettingsPageState extends ConsumerState<SimpleSettingsPage>
 
     return Scaffold(
       key: key,
-      backgroundColor: SimpleUiColors.background,
+      backgroundColor: NativeUiColors.background,
       appBar: AppBar(
         leading: IconButton(
           onPressed: () => ref
@@ -483,7 +515,7 @@ class _SimpleSettingsPageState extends ConsumerState<SimpleSettingsPage>
         title: Text(l10n.audioDiagnosticsTitle),
         bottom: const PreferredSize(
           preferredSize: Size.fromHeight(1),
-          child: Divider(height: 1, thickness: 0.8, color: SimpleUiColors.divider),
+          child: Divider(height: 1, thickness: 0.8, color: NativeUiColors.divider),
         ),
       ),
       body: ListView(
@@ -536,7 +568,7 @@ class _SimpleSettingsPageState extends ConsumerState<SimpleSettingsPage>
               ),
               style: const TextStyle(
                 fontSize: 12,
-                color: SimpleUiColors.textMuted,
+                color: NativeUiColors.textMuted,
               ),
             ),
           ),
@@ -546,7 +578,7 @@ class _SimpleSettingsPageState extends ConsumerState<SimpleSettingsPage>
               l10n.audioFadeSubtitle,
               style: const TextStyle(
                 fontSize: 12,
-                color: SimpleUiColors.textSecondary,
+                color: NativeUiColors.textSecondary,
               ),
             ),
             value: opts.fadeEnabled,
@@ -568,7 +600,7 @@ class _SimpleSettingsPageState extends ConsumerState<SimpleSettingsPage>
               l10n.audioGaplessSubtitle,
               style: const TextStyle(
                 fontSize: 12,
-                color: SimpleUiColors.textSecondary,
+                color: NativeUiColors.textSecondary,
               ),
             ),
             value: opts.gaplessEnabled,
@@ -590,7 +622,7 @@ class _SimpleSettingsPageState extends ConsumerState<SimpleSettingsPage>
               l10n.shuffleKeepCurrentFirstSubtitle,
               style: const TextStyle(
                 fontSize: 12,
-                color: SimpleUiColors.textSecondary,
+                color: NativeUiColors.textSecondary,
               ),
             ),
             value: opts.shuffleKeepCurrentFirst,
@@ -663,7 +695,7 @@ class _SimpleSettingsPageState extends ConsumerState<SimpleSettingsPage>
                     '${opts.customBufferMs}ms',
                     style: const TextStyle(
                       fontSize: 12,
-                      color: SimpleUiColors.textSecondary,
+                      color: NativeUiColors.textSecondary,
                       fontFeatures: [FontFeature.tabularFigures()],
                     ),
                   ),
@@ -712,7 +744,7 @@ class _SimpleSettingsPageState extends ConsumerState<SimpleSettingsPage>
     final sync = ref.watch(librarySyncProvider);
     return Scaffold(
       key: key,
-      backgroundColor: SimpleUiColors.background,
+      backgroundColor: NativeUiColors.background,
       appBar: AppBar(
         leading: IconButton(
           onPressed: () => ref
@@ -723,7 +755,7 @@ class _SimpleSettingsPageState extends ConsumerState<SimpleSettingsPage>
         title: Text(l10n.folderManagerTitle),
         bottom: const PreferredSize(
           preferredSize: Size.fromHeight(1),
-          child: Divider(height: 1, thickness: 0.8, color: SimpleUiColors.divider),
+          child: Divider(height: 1, thickness: 0.8, color: NativeUiColors.divider),
         ),
       ),
       body: ListView(
@@ -735,7 +767,7 @@ class _SimpleSettingsPageState extends ConsumerState<SimpleSettingsPage>
               l10n.scanOnLaunchSubtitle,
               style: const TextStyle(
                 fontSize: 12,
-                color: SimpleUiColors.textSecondary,
+                color: NativeUiColors.textSecondary,
               ),
             ),
             value: prefs.scanOnLaunch,
@@ -775,7 +807,7 @@ class _SimpleSettingsPageState extends ConsumerState<SimpleSettingsPage>
               child: Text(
                 l10n.noConfiguredFolders,
                 textAlign: TextAlign.center,
-                style: const TextStyle(color: SimpleUiColors.textSecondary),
+                style: const TextStyle(color: NativeUiColors.textSecondary),
               ),
             )
           else
@@ -791,7 +823,7 @@ class _SimpleSettingsPageState extends ConsumerState<SimpleSettingsPage>
                   '${stat.path}\n${l10n.folderDetailMetrics(tracks: stat.trackCount, externalPlaylists: stat.externalPlaylistCount, sizeText: _formatBytes(stat.totalSizeBytes.toInt()))}',
                   style: const TextStyle(
                     fontSize: 11.5,
-                    color: SimpleUiColors.textSecondary,
+                    color: NativeUiColors.textSecondary,
                   ),
                 ),
                 isThreeLine: true,
@@ -807,7 +839,7 @@ class _SimpleSettingsPageState extends ConsumerState<SimpleSettingsPage>
                   },
                   icon: const Icon(
                     Icons.delete_outline_rounded,
-                    color: SimpleUiColors.textMuted,
+                    color: NativeUiColors.textMuted,
                   ),
                 ),
               ),
@@ -822,7 +854,7 @@ class _SimpleSettingsPageState extends ConsumerState<SimpleSettingsPage>
   }) {
     return Scaffold(
       key: key,
-      backgroundColor: SimpleUiColors.background,
+      backgroundColor: NativeUiColors.background,
       appBar: AppBar(
         leading: IconButton(
           onPressed: () => ref
@@ -833,7 +865,7 @@ class _SimpleSettingsPageState extends ConsumerState<SimpleSettingsPage>
         title: Text(l10n.softwareSettingsTitle),
         bottom: const PreferredSize(
           preferredSize: Size.fromHeight(1),
-          child: Divider(height: 1, thickness: 0.8, color: SimpleUiColors.divider),
+          child: Divider(height: 1, thickness: 0.8, color: NativeUiColors.divider),
         ),
       ),
       body: ListView(
@@ -845,7 +877,7 @@ class _SimpleSettingsPageState extends ConsumerState<SimpleSettingsPage>
               l10n.exportDataSubtitle,
               style: const TextStyle(
                 fontSize: 12,
-                color: SimpleUiColors.textSecondary,
+                color: NativeUiColors.textSecondary,
               ),
             ),
             enabled: !_backupBusy,
@@ -858,27 +890,27 @@ class _SimpleSettingsPageState extends ConsumerState<SimpleSettingsPage>
               l10n.importDataSubtitle,
               style: const TextStyle(
                 fontSize: 12,
-                color: SimpleUiColors.textSecondary,
+                color: NativeUiColors.textSecondary,
               ),
             ),
             enabled: !_backupBusy,
             onTap: () => unawaited(_importBackup(l10n)),
           ),
-          const Divider(color: SimpleUiColors.divider),
+          const Divider(color: NativeUiColors.divider),
           ListTile(
             leading: const Icon(
               Icons.restart_alt_rounded,
-              color: SimpleUiColors.danger,
+              color: NativeUiColors.danger,
             ),
             title: Text(
               l10n.resetAppTitle,
-              style: const TextStyle(color: SimpleUiColors.danger),
+              style: const TextStyle(color: NativeUiColors.danger),
             ),
             subtitle: Text(
               l10n.resetAppSubtitle,
               style: const TextStyle(
                 fontSize: 12,
-                color: SimpleUiColors.textSecondary,
+                color: NativeUiColors.textSecondary,
               ),
             ),
             onTap: () => unawaited(_confirmResetApp(l10n)),
@@ -894,7 +926,7 @@ class _SimpleSettingsPageState extends ConsumerState<SimpleSettingsPage>
   }) {
     return Scaffold(
       key: key,
-      backgroundColor: SimpleUiColors.background,
+      backgroundColor: NativeUiColors.background,
       appBar: AppBar(
         leading: IconButton(
           onPressed: () => ref
@@ -905,7 +937,7 @@ class _SimpleSettingsPageState extends ConsumerState<SimpleSettingsPage>
         title: Text(l10n.aboutTitle),
         bottom: const PreferredSize(
           preferredSize: Size.fromHeight(1),
-          child: Divider(height: 1, thickness: 0.8, color: SimpleUiColors.divider),
+          child: Divider(height: 1, thickness: 0.8, color: NativeUiColors.divider),
         ),
       ),
       body: ListView(
@@ -929,14 +961,14 @@ class _SimpleSettingsPageState extends ConsumerState<SimpleSettingsPage>
             style: const TextStyle(
               fontSize: 20,
               fontWeight: FontWeight.w700,
-              color: SimpleUiColors.textPrimary,
+              color: NativeUiColors.textPrimary,
             ),
           ),
           const SizedBox(height: 4),
           const Text(
             WindChimeCopy.appVersion,
             textAlign: TextAlign.center,
-            style: TextStyle(fontSize: 13, color: SimpleUiColors.textSecondary),
+            style: TextStyle(fontSize: 13, color: NativeUiColors.textSecondary),
           ),
           const SizedBox(height: 10),
           Text(
@@ -944,7 +976,7 @@ class _SimpleSettingsPageState extends ConsumerState<SimpleSettingsPage>
             textAlign: TextAlign.center,
             style: const TextStyle(
               fontSize: 13,
-              color: SimpleUiColors.textSecondary,
+              color: NativeUiColors.textSecondary,
             ),
           ),
           const SizedBox(height: 16),
@@ -954,11 +986,11 @@ class _SimpleSettingsPageState extends ConsumerState<SimpleSettingsPage>
             style: TextStyle(
               fontSize: 13,
               height: 1.35,
-              color: SimpleUiColors.textMuted,
+              color: NativeUiColors.textMuted,
             ),
           ),
           const SizedBox(height: 20),
-          const Divider(color: SimpleUiColors.divider),
+          const Divider(color: NativeUiColors.divider),
           ListTile(
             leading: const Icon(Icons.group_outlined),
             title: Text(l10n.communityLabel),
@@ -1001,7 +1033,7 @@ class _SimpleSettingsPageState extends ConsumerState<SimpleSettingsPage>
         style: const TextStyle(
           fontSize: 12.5,
           fontWeight: FontWeight.w700,
-          color: SimpleUiColors.textMuted,
+          color: NativeUiColors.textMuted,
         ),
       ),
     );

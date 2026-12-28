@@ -11,7 +11,7 @@ pub mod sort_key;
 pub use backup::{export_nwce_backup, import_nwce_backup, sha256_hex, NwceBackupReport};
 pub use dao::*;
 pub use m3u::{
-    export_playlist_m3u8, import_m3u_as_internal, import_m3u_file, is_m3u_path, parse_m3u_entries,
+    export_playlist_m3u, import_m3u_as_internal, import_m3u_file, is_m3u_path, parse_m3u_entries,
     M3uImportReport,
 };
 pub use scanner::{scan_library, ScanProgressSnapshot, ScanReport};
@@ -382,11 +382,32 @@ mod tests {
         assert!(rename_internal_playlist(&conn, created.id, "深夜漫步", 1_400).unwrap());
         assert!(remove_track_from_playlist(&conn, created.id, t1, 1_500).unwrap());
 
-        let tmp = std::env::temp_dir().join(format!("wc_m3u8_rt_{}.m3u8", std::process::id()));
-        let exported = export_playlist_m3u8(&conn, created.id, &tmp).unwrap();
+        let tmp_abs =
+            std::env::temp_dir().join(format!("wc_m3u_abs_{}.m3u", std::process::id()));
+        let exported =
+            export_playlist_m3u(&conn, created.id, &tmp_abs, false, None).unwrap();
         assert_eq!(exported, 1);
+        let abs_text = std::fs::read_to_string(&tmp_abs).unwrap();
+        assert!(abs_text.contains("/music/a/02.flac"));
 
-        let imported = import_m3u_as_internal(&conn, &tmp, Some("导入歌单"), 1_600).unwrap();
+        let tmp_rel =
+            std::env::temp_dir().join(format!("wc_m3u_rel_{}.m3u", std::process::id()));
+        let exported_rel = export_playlist_m3u(
+            &conn,
+            created.id,
+            &tmp_rel,
+            true,
+            Some(std::path::Path::new("/music")),
+        )
+        .unwrap();
+        assert_eq!(exported_rel, 1);
+        let rel_text = std::fs::read_to_string(&tmp_rel).unwrap();
+        assert!(
+            rel_text.contains("\na/02.flac\n"),
+            "expected relative path a/02.flac, got:\n{rel_text}"
+        );
+
+        let imported = import_m3u_as_internal(&conn, &tmp_abs, Some("导入歌单"), 1_600).unwrap();
         assert_eq!(imported.matched_tracks, 1);
         assert_eq!(imported.name, "导入歌单");
 
@@ -405,7 +426,8 @@ mod tests {
             .unwrap();
         assert_eq!(fav_cnt, 0);
 
-        let _ = std::fs::remove_file(&tmp);
+        let _ = std::fs::remove_file(&tmp_abs);
+        let _ = std::fs::remove_file(&tmp_rel);
     }
 
     #[test]

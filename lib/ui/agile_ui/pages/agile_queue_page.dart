@@ -9,13 +9,17 @@ import 'package:windchime/core/state/windchime_state.dart';
 import 'package:windchime/src/rust/api/commands/playback.dart' as rust_pb;
 import 'package:windchime/src/rust/api/dto.dart';
 import 'package:windchime/ui/agile_ui/agile_ui_theme.dart';
+import 'package:windchime/ui/fluid_ui/theme/windchime_motion.dart';
+import 'package:windchime/ui/fluid_ui/widgets/windchime_icons.dart';
 
-/// Page 0 (`播放列表` / Queue) for `agile_ui` (灵动), faithfully matching
-/// `angle_ui/index.html` & `js/queue.js`:
+/// Page 0 (`播放列表` / Queue) for `agile_ui` (灵动) — Agile #7:
 ///
-/// - Bold `26px` header with track count (`N 首`), locate & shuffle controls.
-/// - `60px` rows with numeric index, title/artist, 6-dot drag reorder handle, and trash delete.
-/// - Active track highlights index & title in user `accentColor`.
+/// - Rounded-rectangle album art (`42×42`, radius `9`) to the left of Title/Artist.
+/// - Fluid-style vertical 2-dot drag handle (`:`) on the right supporting:
+///   - Vertical drag: smooth FLIP reorder across adjacent rows.
+///   - Horizontal left-swipe: entire row tints progressively crimson red while a
+///     circular trash indicator emerges on the right with its lid smoothly rotating
+///     open (`0° -> -38°`) in proportion to drag distance!
 class AgileQueuePage extends ConsumerStatefulWidget {
   const AgileQueuePage({super.key, required this.onOpenPlayer});
 
@@ -27,8 +31,9 @@ class AgileQueuePage extends ConsumerStatefulWidget {
 
 class _AgileQueuePageState extends ConsumerState<AgileQueuePage>
     with AutomaticKeepAliveClientMixin {
-  static const double _rowExtent = 60.0;
+  static const double _rowExtent = 66.0;
   final ScrollController _scrollController = ScrollController();
+  bool _reordering = false;
 
   @override
   bool get wantKeepAlive => true;
@@ -97,7 +102,6 @@ class _AgileQueuePageState extends ConsumerState<AgileQueuePage>
       color: AgileUiColors.bg,
       child: Column(
         children: [
-          // Exact `.page_header`: `padding: (safe_top + 8) 16 6 22`
           Padding(
             padding: EdgeInsets.fromLTRB(22, topPad + 8, 16, 6),
             child: Row(
@@ -171,74 +175,102 @@ class _AgileQueuePageState extends ConsumerState<AgileQueuePage>
                       ),
                     ),
                   )
-                : ReorderableListView.builder(
-                    scrollController: _scrollController,
-                    buildDefaultDragHandles: false,
-                    padding: EdgeInsets.fromLTRB(14, 4, 14, bottomPad),
-                    itemExtent: _rowExtent,
-                    itemCount: queue.totalCount,
-                    proxyDecorator: (child, index, anim) => Material(
-                      color: AgileUiColors.surfaceActive,
-                      borderRadius: BorderRadius.circular(12),
-                      child: child,
-                    ),
-                    onReorderItem: (oldIdx, newIdx) {
-                      if (oldIdx == newIdx) return;
-                      WindChimeHaptics.tick();
-                      ref
-                          .read(queueProvider.notifier)
-                          .reorderOptimistic(oldIdx, newIdx);
-                      unawaited(
-                        rust_pb.reorderQueueItem(
-                          fromIndex: oldIdx,
-                          toIndex: newIdx,
-                        ),
-                      );
-                    },
-                    itemBuilder: (context, index) {
-                      final item = queue.loadedItems[index];
-                      if (item == null) {
-                        WidgetsBinding.instance.addPostFrameCallback((_) {
-                          if (mounted) {
-                            ref
-                                .read(queueProvider.notifier)
-                                .ensureIndexLoaded(index);
-                          }
-                        });
-                        return SizedBox(
-                          key: ValueKey<String>('agile_q_loading_$index'),
-                          height: _rowExtent,
-                          child: Center(
-                            child: Text(
-                              l10n.loadingQueueItem,
-                              style: const TextStyle(
-                                fontSize: 12,
-                                color: AgileUiColors.textSub,
-                              ),
-                            ),
+                : CustomScrollView(
+                    controller: _scrollController,
+                    physics: _reordering
+                        ? const NeverScrollableScrollPhysics()
+                        : const BouncingScrollPhysics(
+                            parent: AlwaysScrollableScrollPhysics(),
                           ),
-                        );
-                      }
-                      final isCurrent = queue.currentIndex == index;
-                      return _AgileQueueRow(
-                        key: ValueKey<String>(
-                          'agile_q_${item.trackId}_$index',
+                    slivers: [
+                      SliverPadding(
+                        padding: EdgeInsets.fromLTRB(14, 4, 14, bottomPad),
+                        sliver: SliverFixedExtentList(
+                          itemExtent: _rowExtent,
+                          delegate: SliverChildBuilderDelegate(
+                            (context, index) {
+                              final item = queue.loadedItems[index];
+                              if (item == null) {
+                                WidgetsBinding.instance.addPostFrameCallback((
+                                  _,
+                                ) {
+                                  if (mounted) {
+                                    ref
+                                        .read(queueProvider.notifier)
+                                        .ensureIndexLoaded(index);
+                                  }
+                                });
+                                return SizedBox(
+                                  key: ValueKey<String>(
+                                    'agile_q_loading_$index',
+                                  ),
+                                  height: _rowExtent,
+                                  child: Center(
+                                    child: Text(
+                                      l10n.loadingQueueItem,
+                                      style: const TextStyle(
+                                        fontSize: 12,
+                                        color: AgileUiColors.textSub,
+                                      ),
+                                    ),
+                                  ),
+                                );
+                              }
+                              final isCurrent = queue.currentIndex == index;
+                              return _AgileQueueRow(
+                                key: ValueKey<int>(item.trackId),
+                                index: index,
+                                totalCount: queue.totalCount,
+                                item: item,
+                                isCurrent: isCurrent,
+                                accent: accent,
+                                l10n: l10n,
+                                onReorderActiveChanged: (active) {
+                                  if (_reordering != active && mounted) {
+                                    setState(() => _reordering = active);
+                                  }
+                                },
+                                onTapPlay: () {
+                                  WindChimeHaptics.tap();
+                                  unawaited(
+                                    rust_pb.playQueueIndex(index: index),
+                                  );
+                                },
+                                onRemove: () {
+                                  WindChimeHaptics.impact();
+                                  unawaited(
+                                    rust_pb.removeQueueItem(index: index),
+                                  );
+                                },
+                                onSwapAdjacent: (fromIdx, targetIdx) {
+                                  ref
+                                      .read(queueProvider.notifier)
+                                      .reorderOptimistic(fromIdx, targetIdx);
+                                  unawaited(
+                                    rust_pb.reorderQueueItem(
+                                      fromIndex: fromIdx,
+                                      toIndex: targetIdx,
+                                    ),
+                                  );
+                                },
+                              );
+                            },
+                            childCount: queue.totalCount,
+                            findChildIndexCallback: (key) {
+                              if (key is ValueKey<int>) {
+                                final tid = key.value;
+                                for (final entry in queue.loadedItems.entries) {
+                                  if (entry.value.trackId == tid) {
+                                    return entry.key;
+                                  }
+                                }
+                              }
+                              return null;
+                            },
+                          ),
                         ),
-                        index: index,
-                        item: item,
-                        isCurrent: isCurrent,
-                        accent: accent,
-                        l10n: l10n,
-                        onTap: () {
-                          WindChimeHaptics.tap();
-                          unawaited(rust_pb.playQueueIndex(index: index));
-                        },
-                        onDelete: () {
-                          WindChimeHaptics.tap();
-                          unawaited(rust_pb.removeQueueItem(index: index));
-                        },
-                      );
-                    },
+                      ),
+                    ],
                   ),
           ),
         ],
@@ -247,102 +279,461 @@ class _AgileQueuePageState extends ConsumerState<AgileQueuePage>
   }
 }
 
-class _AgileQueueRow extends StatelessWidget {
+enum _AgileHandleAxis { none, horizontalDelete, verticalReorder }
+
+class _AgileQueueRow extends StatefulWidget {
   const _AgileQueueRow({
     super.key,
     required this.index,
+    required this.totalCount,
     required this.item,
     required this.isCurrent,
     required this.accent,
     required this.l10n,
-    required this.onTap,
-    required this.onDelete,
+    required this.onReorderActiveChanged,
+    required this.onTapPlay,
+    required this.onRemove,
+    required this.onSwapAdjacent,
   });
 
   final int index;
+  final int totalCount;
   final QueueItemDto item;
   final bool isCurrent;
   final Color accent;
   final WindChimeL10n l10n;
-  final VoidCallback onTap;
-  final VoidCallback onDelete;
+  final ValueChanged<bool> onReorderActiveChanged;
+  final VoidCallback onTapPlay;
+  final VoidCallback onRemove;
+  final void Function(int fromIndex, int targetIndex) onSwapAdjacent;
+
+  @override
+  State<_AgileQueueRow> createState() => _AgileQueueRowState();
+}
+
+class _AgileQueueRowState extends State<_AgileQueueRow>
+    with SingleTickerProviderStateMixin {
+  static const double _axisDeadzonePx = 8.0;
+  static const double _deleteThresholdPx = 65.0;
+
+  late final AnimationController _flipCtrl;
+  double _flipFromDy = 0.0;
+
+  _AgileHandleAxis _axisLock = _AgileHandleAxis.none;
+  Offset _dragOrigin = Offset.zero;
+  double _slotAnchorY = 0.0;
+  double _swipeLeftDx = 0.0;
+  double _frozenTrashDx = 0.0;
+  bool _trashVisible = false;
+  bool _crossedDeleteThreshold = false;
+  bool _deletingOut = false;
+  bool _handleTouchActive = false;
+  DateTime _lastSwapTime = DateTime.fromMillisecondsSinceEpoch(0);
+
+  @override
+  void initState() {
+    super.initState();
+    _flipCtrl = AnimationController(
+      vsync: this,
+      duration: WindChimeMotion.medium,
+      value: 1.0,
+    );
+  }
+
+  @override
+  void didUpdateWidget(covariant _AgileQueueRow oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.index != widget.index && !_deletingOut) {
+      final currentOffset = _currentFlipDy();
+      final shift =
+          (oldWidget.index - widget.index) * _AgileQueuePageState._rowExtent;
+      _flipFromDy = currentOffset + shift;
+      _flipCtrl.forward(from: 0.0);
+    }
+  }
+
+  double _currentFlipDy() {
+    if (_flipCtrl.isCompleted || _flipFromDy == 0.0) return 0.0;
+    final t = WindChimeMotion.jelly.transform(_flipCtrl.value);
+    return _flipFromDy * (1.0 - t);
+  }
+
+  @override
+  void dispose() {
+    if (_handleTouchActive) {
+      widget.onReorderActiveChanged(false);
+    }
+    _flipCtrl.dispose();
+    super.dispose();
+  }
+
+  void _onHandleDown(PointerDownEvent e) {
+    _handleTouchActive = true;
+    widget.onReorderActiveChanged(true);
+    _dragOrigin = e.position;
+    _slotAnchorY = e.position.dy;
+    _axisLock = _AgileHandleAxis.none;
+    _swipeLeftDx = 0.0;
+    _crossedDeleteThreshold = false;
+  }
+
+  void _onHandleMove(PointerMoveEvent e) {
+    final delta = e.position - _dragOrigin;
+    if (_axisLock == _AgileHandleAxis.none) {
+      if (delta.distance < _axisDeadzonePx) return;
+      final nextLock = delta.dx.abs() > delta.dy.abs()
+          ? _AgileHandleAxis.horizontalDelete
+          : _AgileHandleAxis.verticalReorder;
+      if (nextLock == _AgileHandleAxis.verticalReorder) {
+        _slotAnchorY = e.position.dy;
+      }
+      setState(() {
+        _axisLock = nextLock;
+        if (nextLock == _AgileHandleAxis.horizontalDelete) {
+          _trashVisible = true;
+        }
+      });
+    }
+
+    if (_axisLock == _AgileHandleAxis.horizontalDelete) {
+      final clamped = delta.dx.clamp(-140.0, 0.0);
+      final crossed = clamped.abs() >= _deleteThresholdPx;
+      if (crossed != _crossedDeleteThreshold) {
+        WindChimeHaptics.heavy();
+        _crossedDeleteThreshold = crossed;
+      }
+      setState(() {
+        _swipeLeftDx = clamped;
+        _trashVisible = true;
+      });
+    } else if (_axisLock == _AgileHandleAxis.verticalReorder) {
+      final dy = e.position.dy - _slotAnchorY;
+      final now = DateTime.now();
+      const double swapThreshold = _AgileQueuePageState._rowExtent * 0.58;
+      if (dy.abs() >= swapThreshold &&
+          now.difference(_lastSwapTime).inMilliseconds >= 150) {
+        final dir = dy > 0 ? 1 : -1;
+        final fromIdx = widget.index;
+        final target = fromIdx + dir;
+        if (target >= 0 && target < widget.totalCount) {
+          _lastSwapTime = now;
+          _slotAnchorY += dir * _AgileQueuePageState._rowExtent;
+          WindChimeHaptics.tick();
+          widget.onSwapAdjacent(fromIdx, target);
+        }
+      }
+    }
+  }
+
+  Future<void> _onHandleUp() async {
+    if (_handleTouchActive) {
+      _handleTouchActive = false;
+      widget.onReorderActiveChanged(false);
+    }
+
+    final shouldDelete =
+        _axisLock == _AgileHandleAxis.horizontalDelete &&
+        _swipeLeftDx.abs() >= _deleteThresholdPx;
+
+    if (shouldDelete) {
+      setState(() {
+        _frozenTrashDx = _swipeLeftDx;
+        _deletingOut = true;
+        _trashVisible = false;
+        _swipeLeftDx = -420.0;
+      });
+      await Future<void>.delayed(const Duration(milliseconds: 220));
+      if (!mounted) return;
+      widget.onRemove();
+      return;
+    }
+
+    setState(() {
+      _axisLock = _AgileHandleAxis.none;
+      _swipeLeftDx = 0.0;
+      _trashVisible = false;
+      _crossedDeleteThreshold = false;
+    });
+  }
 
   @override
   Widget build(BuildContext context) {
-    return InkWell(
-      borderRadius: BorderRadius.circular(12),
-      splashColor: AgileUiColors.surface,
-      highlightColor: AgileUiColors.surface,
-      onTap: onTap,
+    final bool draggingHoriz =
+        _axisLock == _AgileHandleAxis.horizontalDelete && !_deletingOut;
+    final bool reorderingThis = _axisLock == _AgileHandleAxis.verticalReorder;
+    final double deleteProgress = (_swipeLeftDx.abs() / _deleteThresholdPx)
+        .clamp(0.0, 1.0);
+    final double trashTx = _deletingOut ? _frozenTrashDx : _swipeLeftDx;
+
+    // Whole row smoothly turns crimson red as user drags left to delete!
+    final Color rowBg = Color.lerp(
+      reorderingThis ? AgileUiColors.surfaceActive : Colors.transparent,
+      const Color(0xFF8E1B2B),
+      deleteProgress,
+    )!;
+    final Color rowBorder = deleteProgress > 0.02
+        ? Color.lerp(
+            Colors.transparent,
+            const Color(0xFFE55365),
+            deleteProgress,
+          )!
+        : (reorderingThis
+              ? widget.accent.withValues(alpha: 0.55)
+              : Colors.transparent);
+
+    return AnimatedBuilder(
+      animation: _flipCtrl,
+      builder: (context, child) {
+        final dy = _currentFlipDy();
+        return dy == 0.0
+            ? child!
+            : Transform.translate(offset: Offset(0, dy), child: child);
+      },
       child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 6),
-        child: Row(
+        padding: const EdgeInsets.symmetric(vertical: 3),
+        child: Stack(
+          clipBehavior: Clip.none,
+          alignment: Alignment.centerLeft,
           children: [
-            SizedBox(
-              width: 24,
-              child: Text(
-                '${index + 1}',
-                textAlign: TextAlign.center,
-                style: TextStyle(
-                  fontSize: 12,
-                  color: isCurrent ? accent : AgileUiColors.textSub,
-                  fontFeatures: const [FontFeature.tabularFigures()],
-                ),
-              ),
-            ),
-            const SizedBox(width: 10),
-            Expanded(
-              child: Column(
-                mainAxisAlignment: MainAxisAlignment.center,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    item.title,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontSize: 14,
-                      fontWeight: FontWeight.w500,
-                      color: isCurrent ? accent : AgileUiColors.text,
+            // Sliding red circular trash badge with smoothly opening lid (0° -> -38°)!
+            Positioned(
+              right: -64.0,
+              top: 0,
+              bottom: 0,
+              child: IgnorePointer(
+                child: AnimatedContainer(
+                  duration: draggingHoriz
+                      ? Duration.zero
+                      : WindChimeMotion.standard,
+                  curve: WindChimeMotion.jelly,
+                  transform: Matrix4.translationValues(trashTx, 0, 0),
+                  child: AnimatedOpacity(
+                    opacity: _trashVisible ? 1.0 : 0.0,
+                    duration: const Duration(milliseconds: 140),
+                    child: Center(
+                      child: AnimatedScale(
+                        scale: _crossedDeleteThreshold ? 1.12 : 0.94,
+                        duration: const Duration(milliseconds: 140),
+                        curve: Curves.easeOutBack,
+                        child: Container(
+                          width: 48,
+                          height: 48,
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
+                            color: Color.lerp(
+                              const Color(0xFF4A1820),
+                              const Color(0xFFD93044),
+                              deleteProgress,
+                            ),
+                          ),
+                          alignment: Alignment.center,
+                          child: CustomPaint(
+                            size: const Size(22, 22),
+                            painter: _OpeningTrashCanPainter(
+                              openFraction: deleteProgress,
+                              color: Colors.white,
+                            ),
+                          ),
+                        ),
+                      ),
                     ),
-                  ),
-                  const SizedBox(height: 3),
-                  Text(
-                    l10n.localizeArtist(item.artistDisplay),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                      fontSize: 11,
-                      color: AgileUiColors.textSub,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            ReorderableDragStartListener(
-              index: index,
-              child: const SizedBox(
-                width: 34,
-                height: 34,
-                child: Center(
-                  child: Icon(
-                    Icons.drag_indicator_rounded,
-                    size: 18,
-                    color: AgileUiColors.textSub,
                   ),
                 ),
               ),
             ),
-            AgileIconButton(
-              size: 34,
-              iconSize: 18,
-              color: AgileUiColors.textSub,
-              icon: Icons.delete_outline_rounded,
-              onTap: onDelete,
+
+            // Sliding row body with rounded-rectangle album art + Fluid 2-dot handle
+            AnimatedContainer(
+              duration: draggingHoriz
+                  ? Duration.zero
+                  : WindChimeMotion.standard,
+              curve: _deletingOut ? Curves.ease : WindChimeMotion.jelly,
+              transform: Matrix4.translationValues(_swipeLeftDx, 0, 0),
+              decoration: BoxDecoration(
+                color: rowBg,
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(color: rowBorder, width: 1.0),
+              ),
+              child: AnimatedOpacity(
+                opacity: _deletingOut ? 0.0 : 1.0,
+                duration: const Duration(milliseconds: 200),
+                child: SizedBox(
+                  height: 60,
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: GestureDetector(
+                          behavior: HitTestBehavior.opaque,
+                          onTap: () {
+                            if (_axisLock != _AgileHandleAxis.none ||
+                                _deletingOut) {
+                              return;
+                            }
+                            widget.onTapPlay();
+                          },
+                          child: Padding(
+                            padding: const EdgeInsets.only(left: 8, right: 6),
+                            child: Row(
+                              children: [
+                                // Rounded-rectangle album art to the left of Title/Artist (Agile #7)
+                                AgileCoverBox(
+                                  coverPath: widget.item.thumbCoverPath,
+                                  size: 42,
+                                  borderRadius: 9,
+                                  cacheWidth: 96,
+                                  placeholderIconSize: 18,
+                                ),
+                                const SizedBox(width: 12),
+                                Expanded(
+                                  child: Column(
+                                    mainAxisAlignment: MainAxisAlignment.center,
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        widget.item.title,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: TextStyle(
+                                          fontSize: 14,
+                                          fontWeight: FontWeight.w500,
+                                          color: deleteProgress > 0.35
+                                              ? Colors.white
+                                              : (widget.isCurrent
+                                                    ? widget.accent
+                                                    : AgileUiColors.text),
+                                        ),
+                                      ),
+                                      const SizedBox(height: 3),
+                                      Text(
+                                        widget.l10n.localizeArtist(
+                                          widget.item.artistDisplay,
+                                        ),
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: TextStyle(
+                                          fontSize: 11.5,
+                                          color: deleteProgress > 0.35
+                                              ? Colors.white.withValues(
+                                                  alpha: 0.82,
+                                                )
+                                              : AgileUiColors.textSub,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
+                      // Fluid-style right 2-dot handle (vertical reorder / left-swipe delete)
+                      Listener(
+                        behavior: HitTestBehavior.opaque,
+                        onPointerDown: _onHandleDown,
+                        onPointerMove: _onHandleMove,
+                        onPointerUp: (_) => unawaited(_onHandleUp()),
+                        onPointerCancel: (_) => unawaited(_onHandleUp()),
+                        child: SizedBox(
+                          width: 44,
+                          height: 60,
+                          child: Center(
+                            child: WindChimeIcon(
+                              WindChimeIconData.dragHandle,
+                              size: 20,
+                              color: deleteProgress > 0.35
+                                  ? Colors.white
+                                  : (reorderingThis
+                                        ? widget.accent
+                                        : AgileUiColors.textSub),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
             ),
           ],
         ),
       ),
     );
+  }
+}
+
+/// Custom vector trash can whose lid pivots smoothly open (`0° -> -38°`) as the user swipes left.
+class _OpeningTrashCanPainter extends CustomPainter {
+  const _OpeningTrashCanPainter({
+    required this.openFraction,
+    required this.color,
+  });
+
+  final double openFraction;
+  final Color color;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final w = size.width;
+    final h = size.height;
+    final stroke = Paint()
+      ..color = color
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.85
+      ..strokeCap = StrokeCap.round
+      ..strokeJoin = StrokeJoin.round;
+
+    // Trash body (trapezoid with two vertical slots)
+    final bodyPath = Path()
+      ..moveTo(w * 0.24, h * 0.36)
+      ..lineTo(w * 0.29, h * 0.86)
+      ..quadraticBezierTo(w * 0.30, h * 0.91, w * 0.36, h * 0.91)
+      ..lineTo(w * 0.64, h * 0.91)
+      ..quadraticBezierTo(w * 0.70, h * 0.91, w * 0.71, h * 0.86)
+      ..lineTo(w * 0.76, h * 0.36);
+    canvas.drawPath(bodyPath, stroke);
+
+    // Two inner vertical grooves
+    canvas.drawLine(
+      Offset(w * 0.42, h * 0.49),
+      Offset(w * 0.43, h * 0.77),
+      stroke,
+    );
+    canvas.drawLine(
+      Offset(w * 0.58, h * 0.49),
+      Offset(w * 0.57, h * 0.77),
+      stroke,
+    );
+
+    // Hinged lid rotating open around its right pivot (`openFraction`: 0 -> -38 deg)
+    final pivot = Offset(w * 0.82, h * 0.28);
+    final angle = -openFraction.clamp(0.0, 1.0) * (38.0 * math.pi / 180.0);
+    canvas.save();
+    canvas.translate(pivot.dx, pivot.dy);
+    canvas.rotate(angle);
+    canvas.translate(-pivot.dx, -pivot.dy);
+
+    // Lid horizontal bar
+    canvas.drawLine(
+      Offset(w * 0.16, h * 0.28),
+      Offset(w * 0.84, h * 0.28),
+      stroke,
+    );
+    // Lid top handle arch
+    final handlePath = Path()
+      ..moveTo(w * 0.38, h * 0.28)
+      ..lineTo(w * 0.41, h * 0.15)
+      ..lineTo(w * 0.59, h * 0.15)
+      ..lineTo(w * 0.62, h * 0.28);
+    canvas.drawPath(handlePath, stroke);
+
+    canvas.restore();
+  }
+
+  @override
+  bool shouldRepaint(covariant _OpeningTrashCanPainter oldDelegate) {
+    return (oldDelegate.openFraction - openFraction).abs() > 0.01 ||
+        oldDelegate.color != color;
   }
 }

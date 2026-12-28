@@ -1,19 +1,153 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:windchime/core/l10n/windchime_l10n.dart';
 import 'package:windchime/core/state/windchime_state.dart';
+import 'package:windchime/core/ui_host/theme_transition_controller.dart';
+import 'package:windchime/core/ui_host/windchime_ui_mode.dart';
 import 'package:windchime/core/ui_host/windchime_ui_registry.dart';
 
 /// Root UI theme dispatcher mirroring `[Archive] LinMusic/entry/src/main/ets/pages/ui/ui.ets`
-/// (D14: `fluid_ui` / `simple_ui` / `agile_ui` / `web_ui`).
-class WindChimeUiHostRouter extends ConsumerWidget {
+/// (D14: `fluid_ui` / `native_ui` / `agile_ui` / `web_ui`), with a smooth pure-white
+/// splash fade transition featuring the white-background WindChime emblem on confirmed
+/// theme switches.
+class WindChimeUiHostRouter extends ConsumerStatefulWidget {
   const WindChimeUiHostRouter({super.key, this.autoStartEngine = true});
 
   final bool autoStartEngine;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<WindChimeUiHostRouter> createState() =>
+      _WindChimeUiHostRouterState();
+}
+
+class _WindChimeUiHostRouterState extends ConsumerState<WindChimeUiHostRouter>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _veilController;
+  int _lastHandledSeq = 0;
+  bool _runningTransition = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _veilController = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 260),
+      reverseDuration: const Duration(milliseconds: 300),
+      value: 0.0,
+    );
+  }
+
+  @override
+  void dispose() {
+    _veilController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _runWhiteFadeSwitch(WindChimeUiMode targetMode) async {
+    if (_runningTransition) return;
+    _runningTransition = true;
+    try {
+      // Phase 1: Smooth fade into pure white screen + white-bg WindChime icon.
+      await _veilController.animateTo(
+        1.0,
+        duration: const Duration(milliseconds: 260),
+        curve: Curves.easeOutCubic,
+      );
+      if (!mounted) return;
+
+      // Phase 2: Commit theme switch behind the opaque white curtain so zero flash occurs.
+      await ref.read(uiPrefsProvider.notifier).setUiMode(targetMode);
+      if (!mounted) return;
+
+      // Brief hold so the new theme root completes first-frame layout cleanly.
+      await Future<void>.delayed(const Duration(milliseconds: 180));
+      if (!mounted) return;
+
+      // Phase 3: Smooth fade out revealing the new theme.
+      await _veilController.animateBack(
+        0.0,
+        duration: const Duration(milliseconds: 300),
+        curve: Curves.easeInOutCubic,
+      );
+    } finally {
+      _runningTransition = false;
+      if (mounted) {
+        ref.read(themeTransitionProvider.notifier).completeSwitch();
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
     final mode = ref.watch(uiPrefsProvider.select((s) => s.uiMode));
+    final l10n = ref.watch(windChimeL10nProvider);
+
+    ref.listen<ThemeTransitionState>(themeTransitionProvider, (prev, next) {
+      if (next.isTransitioning &&
+          next.targetMode != null &&
+          next.sequence != _lastHandledSeq) {
+        _lastHandledSeq = next.sequence;
+        _runWhiteFadeSwitch(next.targetMode!);
+      }
+    });
+
     final entry = WindChimeUiRegistry.entryFor(mode);
-    return entry.buildRoot(context, autoStartEngine: autoStartEngine);
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        KeyedSubtree(
+          key: ValueKey<WindChimeUiMode>(mode),
+          child: entry.buildRoot(
+            context,
+            autoStartEngine: widget.autoStartEngine,
+          ),
+        ),
+        AnimatedBuilder(
+          animation: _veilController,
+          builder: (context, child) {
+            final v = _veilController.value;
+            if (v <= 0.001) return const SizedBox.shrink();
+            final scale = 0.92 + 0.08 * Curves.easeOutCubic.transform(v);
+            return AbsorbPointer(
+              absorbing: true,
+              child: Opacity(
+                opacity: v.clamp(0.0, 1.0),
+                child: ColoredBox(
+                  color: Colors.white,
+                  child: Center(
+                    child: Transform.scale(
+                      scale: scale,
+                      child: child,
+                    ),
+                  ),
+                ),
+              ),
+            );
+          },
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Image.asset(
+                'assets/images/icon_white_bg.png',
+                width: 136,
+                height: 136,
+                filterQuality: FilterQuality.high,
+              ),
+              const SizedBox(height: 10),
+              Text(
+                l10n.appName,
+                style: const TextStyle(
+                  color: Color(0xFF4A362B),
+                  fontSize: 18,
+                  fontWeight: FontWeight.w600,
+                  letterSpacing: 1.4,
+                  decoration: TextDecoration.none,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
   }
 }

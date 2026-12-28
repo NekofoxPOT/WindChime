@@ -272,7 +272,8 @@ void main() {
 
     test('Multi-theme UI host registry and UiPrefsNotifier hydrate/reset ui.theme_mode (D14)', () {
       expect(WindChimeUiMode.fromKey('fluid_ui'), WindChimeUiMode.fluid);
-      expect(WindChimeUiMode.fromKey('simple_ui'), WindChimeUiMode.simple);
+      expect(WindChimeUiMode.fromKey('native_ui'), WindChimeUiMode.native);
+      expect(WindChimeUiMode.fromKey('simple_ui'), WindChimeUiMode.native);
       expect(WindChimeUiMode.fromKey('agile_ui'), WindChimeUiMode.agile);
       expect(WindChimeUiMode.fromKey('web_ui'), WindChimeUiMode.web);
       expect(WindChimeUiMode.fromKey('unknown_mode'), WindChimeUiMode.fluid);
@@ -281,14 +282,14 @@ void main() {
         WindChimeUiRegistry.entries.map((e) => e.mode).toList(),
         const [
           WindChimeUiMode.fluid,
-          WindChimeUiMode.simple,
+          WindChimeUiMode.native,
           WindChimeUiMode.agile,
           WindChimeUiMode.web,
         ],
       );
       expect(WindChimeUiRegistry.entryFor(WindChimeUiMode.fluid).isImplemented, isTrue);
-      expect(WindChimeUiRegistry.entryFor(WindChimeUiMode.simple).isImplemented, isTrue);
-      expect(WindChimeUiRegistry.entryFor(WindChimeUiMode.simple).supportsGlassBlur, isFalse);
+      expect(WindChimeUiRegistry.entryFor(WindChimeUiMode.native).isImplemented, isTrue);
+      expect(WindChimeUiRegistry.entryFor(WindChimeUiMode.native).supportsGlassBlur, isFalse);
       expect(WindChimeUiRegistry.entryFor(WindChimeUiMode.agile).isImplemented, isTrue);
       expect(WindChimeUiRegistry.entryFor(WindChimeUiMode.web).isImplemented, isFalse);
 
@@ -300,7 +301,7 @@ void main() {
       notifier.hydrateFromSettings([
         const SettingEntryDto(key: 'ui.theme_mode', value: 'simple_ui'),
       ]);
-      expect(container.read(uiPrefsProvider).uiMode, WindChimeUiMode.simple);
+      expect(container.read(uiPrefsProvider).uiMode, WindChimeUiMode.native);
 
       notifier.resetToDefaults();
       expect(container.read(uiPrefsProvider).uiMode, WindChimeUiMode.fluid);
@@ -901,6 +902,7 @@ void main() {
                           kind: PlaylistKindDto.internal,
                           trackCount: 3,
                           updatedAtMs: 1000,
+                          coverPaths: const [],
                         ),
                         PlaylistSummaryDto(
                           id: 2,
@@ -909,6 +911,7 @@ void main() {
                           sourceLabel: '小月库',
                           trackCount: 5,
                           updatedAtMs: 900,
+                          coverPaths: const [],
                         ),
                       ],
                     ),
@@ -1017,6 +1020,7 @@ void main() {
                         kind: PlaylistKindDto.internal,
                         trackCount: 8,
                         updatedAtMs: 2000,
+                        coverPaths: const [],
                       ),
                       onClose: () {},
                     ),
@@ -1785,6 +1789,7 @@ void main() {
             kind: PlaylistKindDto.internal,
             trackCount: 3,
             updatedAtMs: 0,
+            coverPaths: [],
           ),
         );
         expect(container.read(shellNavigationProvider).activeModal, ActiveModalKind.playlistDetail);
@@ -1953,7 +1958,7 @@ void main() {
     );
 
     testWidgets(
-      'simple_ui renders pure-black native 4-tab NavigationBar with zero BackdropFilter and switches tabs & themes',
+      'native_ui renders pure-black official Material 3 NavigationBar with zero BackdropFilter and confirm-switch theme button',
       (tester) async {
         tester.view.physicalSize = const Size(412, 915);
         tester.view.devicePixelRatio = 1.0;
@@ -1962,7 +1967,7 @@ void main() {
         final container = ProviderContainer();
         addTearDown(container.dispose);
         container.read(uiPrefsProvider.notifier).hydrateFromSettings(const [
-          SettingEntryDto(key: 'ui.theme_mode', value: 'simple_ui'),
+          SettingEntryDto(key: 'ui.theme_mode', value: 'native_ui'),
           SettingEntryDto(key: 'ui.language', value: 'zh'),
           SettingEntryDto(key: 'app.onboarding_done', value: 'true'),
         ]);
@@ -1972,7 +1977,7 @@ void main() {
         );
         await tester.pumpAndSettle();
 
-        // Strictly zero BackdropFilter anywhere in simple_ui!
+        // Strictly zero BackdropFilter anywhere in native_ui!
         expect(find.byType(BackdropFilter), findsNothing);
         // Native Android Material 3 NavigationBar with 4 destinations
         expect(find.byType(NavigationBar), findsOneWidget);
@@ -1985,7 +1990,7 @@ void main() {
         final scaffold = tester.widget<Scaffold>(find.byType(Scaffold).first);
         expect(scaffold.backgroundColor, const Color(0xFF000000));
 
-        // Navigate across Queue -> Library -> Settings -> switch back to Fluid
+        // Navigate across Queue -> Library -> Settings -> verify Confirm Switch button
         await tester.tap(find.text('列表'));
         await tester.pumpAndSettle();
         expect(container.read(shellNavigationProvider).activePage, ShellPageIndex.queue);
@@ -1999,13 +2004,14 @@ void main() {
         await tester.tap(find.text('设置'));
         await tester.pumpAndSettle();
         expect(container.read(shellNavigationProvider).activePage, ShellPageIndex.settings);
-        expect(find.byKey(const ValueKey<String>('simple_theme_mode_fluid_ui')), findsOneWidget);
+        expect(find.byKey(const ValueKey<String>('native_theme_mode_fluid_ui')), findsOneWidget);
+        expect(find.byKey(const ValueKey<String>('native_confirm_theme_btn')), findsOneWidget);
         expect(find.byType(BackdropFilter), findsNothing);
       },
     );
 
     testWidgets(
-      'agile_ui renders split floating pill dock + circular mini disc, zooms Player overlay & switches pages cleanly',
+      'agile_ui renders split dock with expandable detail mode, one-shot Player morph, exposed controls & full Fluid-style Settings',
       (tester) async {
         tester.view.physicalSize = const Size(412, 915);
         tester.view.devicePixelRatio = 1.0;
@@ -2028,17 +2034,39 @@ void main() {
         expect(find.byKey(const ValueKey<String>('agile_mini_disc')), findsOneWidget);
         expect(find.byType(BackdropFilter), findsNothing);
 
-        // Tap circular mini_disc -> blooms fullscreen Player overlay
-        await tester.tap(find.byKey(const ValueKey<String>('agile_mini_disc')));
+        // Pull mini_disc slightly left (inward) -> expands Detail Mode showing info area
+        await tester.drag(
+          find.byKey(const ValueKey<String>('agile_mini_disc')),
+          const Offset(-56, 0),
+        );
+        await tester.pumpAndSettle();
+        expect(find.byKey(const ValueKey<String>('agile_mini_disc_info')), findsOneWidget);
+
+        // Tap title/artist info area in Detail Mode -> opens seamless 1-shot Player overlay
+        await tester.tap(find.byKey(const ValueKey<String>('agile_mini_disc_info')));
         await tester.pumpAndSettle();
         expect(find.byKey(const ValueKey<String>('agile_player_close')), findsOneWidget);
+        // Exposed controls directly on Player page (Timer, Lyrics, Volume, Pipeline — zero ⋮ menu!)
+        expect(find.byKey(const ValueKey<String>('agile_player_timer_btn')), findsOneWidget);
+        expect(find.byKey(const ValueKey<String>('agile_player_lyrics_btn')), findsOneWidget);
+        expect(find.byKey(const ValueKey<String>('agile_player_volume_btn')), findsOneWidget);
+        expect(find.byKey(const ValueKey<String>('agile_player_pipeline_bar')), findsOneWidget);
+        expect(find.byKey(const ValueKey<String>('agile_player_more')), findsNothing);
 
-        // Tap top-left collapse chevron -> shrinks back to mini_disc
+        // Collapse back to dock
         await tester.tap(find.byKey(const ValueKey<String>('agile_player_close')));
         await tester.pumpAndSettle();
         expect(find.byKey(const ValueKey<String>('agile_player_close')), findsNothing);
 
-        // Switch pill tabs: 播放列表 -> 设置 -> confirm theme switcher present
+        // Push Detail Mode slightly right -> collapses back to Circle Mode
+        await tester.drag(
+          find.byKey(const ValueKey<String>('agile_mini_disc')),
+          const Offset(56, 0),
+        );
+        await tester.pumpAndSettle();
+        expect(find.byKey(const ValueKey<String>('agile_mini_disc_info')), findsNothing);
+
+        // Switch pill tabs: 播放列表 -> 设置 -> UI 设置 -> verify theme switcher + confirm button
         await tester.tap(find.descendant(
           of: find.byKey(const ValueKey<String>('agile_nav_pill')),
           matching: find.text('播放列表'),
@@ -2052,7 +2080,10 @@ void main() {
         ));
         await tester.pumpAndSettle();
         expect(container.read(shellNavigationProvider).activePage, ShellPageIndex.settings);
+        await tester.tap(find.byKey(const ValueKey<String>('agile_settings_ui_btn')));
+        await tester.pumpAndSettle();
         expect(find.byKey(const ValueKey<String>('agile_theme_mode_fluid_ui')), findsOneWidget);
+        expect(find.byKey(const ValueKey<String>('agile_confirm_theme_btn')), findsOneWidget);
       },
     );
   });

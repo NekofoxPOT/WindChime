@@ -111,6 +111,7 @@ class ShellNavigationState {
     this.detailTrackId,
     this.selectedPlaylist,
     this.playlistRenaming = false,
+    this.playlistExportPicking = false,
     this.confirmDialog,
     this.avatarCropSource,
     this.modalOriginRect,
@@ -138,6 +139,7 @@ class ShellNavigationState {
   final int? detailTrackId;
   final PlaylistSummaryDto? selectedPlaylist;
   final bool playlistRenaming;
+  final bool playlistExportPicking;
   final ConfirmDialogPayload? confirmDialog;
   final AvatarSourceImage? avatarCropSource;
   final Rect? modalOriginRect;
@@ -198,6 +200,7 @@ class ShellNavigationState {
     PlaylistSummaryDto? selectedPlaylist,
     bool clearSelectedPlaylist = false,
     bool? playlistRenaming,
+    bool? playlistExportPicking,
     ConfirmDialogPayload? confirmDialog,
     bool clearConfirmDialog = false,
     AvatarSourceImage? avatarCropSource,
@@ -235,6 +238,9 @@ class ShellNavigationState {
       playlistRenaming: clearSelectedPlaylist
           ? false
           : (playlistRenaming ?? this.playlistRenaming),
+      playlistExportPicking: clearSelectedPlaylist
+          ? false
+          : (playlistExportPicking ?? this.playlistExportPicking),
       confirmDialog: clearConfirmDialog
           ? null
           : (confirmDialog ?? this.confirmDialog),
@@ -444,13 +450,30 @@ class ShellNavigationNotifier extends Notifier<ShellNavigationState> {
       activeModal: ActiveModalKind.playlistDetail,
       selectedPlaylist: playlist,
       playlistRenaming: false,
+      playlistExportPicking: false,
     );
   }
 
   void setPlaylistRenaming(bool renaming) {
     if (state.activeModal != ActiveModalKind.playlistDetail) return;
-    if (state.playlistRenaming == renaming) return;
-    state = state.copyWith(playlistRenaming: renaming);
+    if (state.playlistRenaming == renaming && !state.playlistExportPicking) {
+      return;
+    }
+    state = state.copyWith(
+      playlistRenaming: renaming,
+      playlistExportPicking: false,
+    );
+  }
+
+  void setPlaylistExportPicking(bool picking) {
+    if (state.activeModal != ActiveModalKind.playlistDetail) return;
+    if (state.playlistExportPicking == picking && !state.playlistRenaming) {
+      return;
+    }
+    state = state.copyWith(
+      playlistExportPicking: picking,
+      playlistRenaming: false,
+    );
   }
 
   void openConfirmDialog(ConfirmDialogPayload payload) {
@@ -500,9 +523,12 @@ class ShellNavigationNotifier extends Notifier<ShellNavigationState> {
       return true;
     }
     if (state.activeModal == ActiveModalKind.playlistDetail &&
-        state.playlistRenaming) {
-      // Back from Rename Playlist returns one level up to Playlist Detail actions!
-      state = state.copyWith(playlistRenaming: false);
+        (state.playlistRenaming || state.playlistExportPicking)) {
+      // Back from Rename / Export-mode picker returns one level up to Playlist Detail actions!
+      state = state.copyWith(
+        playlistRenaming: false,
+        playlistExportPicking: false,
+      );
       return true;
     }
     if (state.activeModal == ActiveModalKind.confirmDialog ||

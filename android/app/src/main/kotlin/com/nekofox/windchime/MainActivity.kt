@@ -61,6 +61,7 @@ class MainActivity : FlutterActivity() {
         private const val REQ_CODE_PICK_AVATAR = 2004
         private const val REQ_CODE_SAVE_DOCUMENT = 2005
         private const val REQ_CODE_PICK_DOCUMENT = 2006
+        private const val REQ_CODE_PICK_SAVE_TARGET = 2007
         private const val AVATAR_FILE_PREFIX = "settings_avatar_"
         private const val AVATAR_SRC_PREFIX = "avatar_crop_src_"
     }
@@ -93,6 +94,7 @@ class MainActivity : FlutterActivity() {
     private var pendingAvatarResult: MethodChannel.Result? = null
     private var pendingSaveDocResult: MethodChannel.Result? = null
     private var pendingSaveDocSourcePath: String? = null
+    private var pendingPickSaveTargetResult: MethodChannel.Result? = null
     private var pendingPickDocResult: MethodChannel.Result? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -317,10 +319,20 @@ class MainActivity : FlutterActivity() {
                 result.success(shareLocalFiles(paths))
             }
             "saveDocumentWithSaf" -> {
-                val suggestedName = call.argument<String>("suggestedName") ?: "playlist.m3u8"
+                val suggestedName = call.argument<String>("suggestedName") ?: "playlist.m3u"
                 val mimeType = call.argument<String>("mimeType") ?: "audio/x-mpegurl"
                 val sourceFilePath = call.argument<String>("sourceFilePath") ?: ""
                 launchSaveDocument(suggestedName, mimeType, sourceFilePath, result)
+            }
+            "pickSaveDocumentTarget" -> {
+                val suggestedName = call.argument<String>("suggestedName") ?: "playlist.m3u"
+                val mimeType = call.argument<String>("mimeType") ?: "audio/x-mpegurl"
+                launchPickSaveTarget(suggestedName, mimeType, result)
+            }
+            "writeFileToSafUri" -> {
+                val uriStr = call.argument<String>("uri") ?: ""
+                val sourceFilePath = call.argument<String>("sourceFilePath") ?: ""
+                writeFileToSafUri(uriStr, sourceFilePath, result)
             }
             "pickDocumentWithSaf" -> {
                 val mimeTypes = call.argument<List<String>>("mimeTypes") ?: emptyList()
@@ -1145,6 +1157,84 @@ class MainActivity : FlutterActivity() {
         }
     }
 
+    private fun launchPickSaveTarget(
+        suggestedName: String,
+        mimeType: String,
+        result: MethodChannel.Result,
+    ) {
+        pendingPickSaveTargetResult?.success(null)
+        pendingPickSaveTargetResult = result
+        val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = mimeType.ifBlank { "application/octet-stream" }
+            putExtra(Intent.EXTRA_TITLE, suggestedName)
+        }
+        try {
+            @Suppress("DEPRECATION")
+            startActivityForResult(intent, REQ_CODE_PICK_SAVE_TARGET)
+        } catch (_: Throwable) {
+            pendingPickSaveTargetResult = null
+            result.success(null)
+        }
+    }
+
+    private fun writeFileToSafUri(
+        uriStr: String,
+        sourceFilePath: String,
+        result: MethodChannel.Result,
+    ) {
+        if (uriStr.isBlank() || sourceFilePath.isBlank() || !File(sourceFilePath).isFile) {
+            result.success(false)
+            return
+        }
+        ioExecutor.execute {
+            val ok = try {
+                val uri = Uri.parse(uriStr)
+                val srcFile = File(sourceFilePath)
+                contentResolver.openOutputStream(uri, "wt")?.use { out ->
+                    srcFile.inputStream().use { inp -> inp.copyTo(out) }
+                }
+                if (srcFile.canonicalFile.parentFile == cacheDir.canonicalFile) {
+                    srcFile.delete()
+                }
+                true
+            } catch (_: Throwable) {
+                false
+            }
+            mainHandler.post { result.success(ok) }
+        }
+    }
+
+    private fun resolveDocumentUriToParentDir(docUri: Uri): String? {
+        return try {
+            if (!DocumentsContract.isDocumentUri(this, docUri)) return null
+            val docId = DocumentsContract.getDocumentId(docUri)
+            if (docId.startsWith("raw:", ignoreCase = true)) {
+                return File(docId.substring(4)).parent?.takeIf { it.isNotBlank() }
+            }
+            val parts = docId.split(":", limit = 2)
+            val volume = parts.getOrNull(0) ?: return null
+            val relPath = parts.getOrNull(1)?.trim('/') ?: ""
+            val base = when {
+                volume.equals("primary", ignoreCase = true) -> {
+                    @Suppress("DEPRECATION")
+                    Environment.getExternalStorageDirectory().absolutePath
+                }
+                volume.equals("home", ignoreCase = true) -> {
+                    @Suppress("DEPRECATION")
+                    Environment.getExternalStoragePublicDirectory(
+                        Environment.DIRECTORY_DOCUMENTS,
+                    ).absolutePath
+                }
+                else -> "/storage/$volume"
+            }
+            val fullPath = if (relPath.isEmpty()) base else "$base/$relPath"
+            File(fullPath).parent?.takeIf { it.isNotBlank() }
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
     private fun launchPickDocument(
         mimeTypes: List<String>,
         result: MethodChannel.Result,
@@ -1315,6 +1405,22 @@ class MainActivity : FlutterActivity() {
                     }
                 } else {
                     pending?.success(false)
+                }
+            }
+            REQ_CODE_PICK_SAVE_TARGET -> {
+                val pending = pendingPickSaveTargetResult
+                pendingPickSaveTargetResult = null
+                val uri = if (resultCode == Activity.RESULT_OK) data?.data else null
+                if (uri != null) {
+                    val parentDir = resolveDocumentUriToParentDir(uri)
+                    pending?.success(
+                        mapOf(
+                            "uri" to uri.toString(),
+                            "parentDir" to parentDir,
+                        ),
+                    )
+                } else {
+                    pending?.success(null)
                 }
             }
             REQ_CODE_PICK_DOCUMENT -> {

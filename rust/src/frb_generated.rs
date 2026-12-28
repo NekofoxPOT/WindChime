@@ -39,7 +39,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.13.0";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -2084568314;
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 928461928;
 
 // Section: executor
 
@@ -391,7 +391,7 @@ fn wire__crate__api__commands__settings__export_nwce_backup_impl(
         },
     )
 }
-fn wire__crate__api__commands__library__export_playlist_m3u8_impl(
+fn wire__crate__api__commands__library__export_playlist_m3u_impl(
     port_: flutter_rust_bridge::for_generated::MessagePort,
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
     rust_vec_len_: i32,
@@ -399,7 +399,7 @@ fn wire__crate__api__commands__library__export_playlist_m3u8_impl(
 ) {
     FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
         flutter_rust_bridge::for_generated::TaskInfo {
-            debug_name: "export_playlist_m3u8",
+            debug_name: "export_playlist_m3u",
             port: Some(port_),
             mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
         },
@@ -415,12 +415,16 @@ fn wire__crate__api__commands__library__export_playlist_m3u8_impl(
                 flutter_rust_bridge::for_generated::SseDeserializer::new(message);
             let api_playlist_id = <i64>::sse_decode(&mut deserializer);
             let api_dest_path = <String>::sse_decode(&mut deserializer);
+            let api_relative_paths = <bool>::sse_decode(&mut deserializer);
+            let api_base_dir = <Option<String>>::sse_decode(&mut deserializer);
             deserializer.end();
             move |context| {
                 transform_result_sse::<_, crate::api::dto::ApiError>((move || {
-                    let output_ok = crate::api::commands::library::export_playlist_m3u8(
+                    let output_ok = crate::api::commands::library::export_playlist_m3u(
                         api_playlist_id,
                         api_dest_path,
+                        api_relative_paths,
+                        api_base_dir,
                     )?;
                     std::result::Result::Ok(output_ok)
                 })())
@@ -3533,6 +3537,7 @@ impl SseDecode for crate::api::dto::PlaylistSummaryDto {
         let mut var_sourcePath = <Option<String>>::sse_decode(deserializer);
         let mut var_trackCount = <u32>::sse_decode(deserializer);
         let mut var_updatedAtMs = <i64>::sse_decode(deserializer);
+        let mut var_coverPaths = <Vec<String>>::sse_decode(deserializer);
         return crate::api::dto::PlaylistSummaryDto {
             id: var_id,
             name: var_name,
@@ -3541,6 +3546,7 @@ impl SseDecode for crate::api::dto::PlaylistSummaryDto {
             source_path: var_sourcePath,
             track_count: var_trackCount,
             updated_at_ms: var_updatedAtMs,
+            cover_paths: var_coverPaths,
         };
     }
 }
@@ -4058,7 +4064,7 @@ fn pde_ffi_dispatcher_primary_impl(
             rust_vec_len,
             data_len,
         ),
-        11 => wire__crate__api__commands__library__export_playlist_m3u8_impl(
+        11 => wire__crate__api__commands__library__export_playlist_m3u_impl(
             port,
             ptr,
             rust_vec_len,
@@ -5257,6 +5263,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::dto::PlaylistSummaryDto {
             self.source_path.into_into_dart().into_dart(),
             self.track_count.into_into_dart().into_dart(),
             self.updated_at_ms.into_into_dart().into_dart(),
+            self.cover_paths.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -6643,6 +6650,7 @@ impl SseEncode for crate::api::dto::PlaylistSummaryDto {
         <Option<String>>::sse_encode(self.source_path, serializer);
         <u32>::sse_encode(self.track_count, serializer);
         <i64>::sse_encode(self.updated_at_ms, serializer);
+        <Vec<String>>::sse_encode(self.cover_paths, serializer);
     }
 }
 

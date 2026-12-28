@@ -13,38 +13,68 @@ import 'package:windchime/src/rust/api/commands/playback.dart' as rust_pb;
 import 'package:windchime/src/rust/api/dto.dart';
 import 'package:windchime/ui/agile_ui/agile_ui_theme.dart';
 import 'package:windchime/ui/fluid_ui/theme/windchime_motion.dart';
+import 'package:windchime/ui/fluid_ui/widgets/racing_chevrons.dart';
 
-/// Fullscreen Player Overlay blooming directly out of `.mini_disc`'s exact center
-/// (`angle_ui/css/style.css` `.player_overlay`, `420ms cubic-bezier(0.22, 0.61, 0.36, 1)`):
+/// Fullscreen Player Overlay for `agile_ui` (灵动) with TRUE seamless one-shot morph
+/// (`一镜到底`):
 ///
-/// - Top bar: left collapse chevron (`⌄`), right 3-dot button opening `#1C1C1E` floating menu.
-/// - Hero `min(64vw, 33vh, 320px)` rounded-`26` cover (tap to toggle synced lyrics view).
-/// - Centered `21px w600` title & `13px #8E8E93` artist.
-/// - 5-control row with iconic `64×64` solid white circle Play/Pause button (`#FFFFFF` + `#000000`).
-/// - Isolated 5Hz `3px` hairline scrub bar with white dot knob visible while dragging.
-/// - Active sleep timer pill (`定时 mm:ss`) + `angle_ui` `#141414` Sleep Timer & Volume sheets.
+/// - The circular mini-disc cover smoothly morphs & lifts straight from [sourceCoverRect]
+///   into the upper-middle rounded-`26` hero cover (`targetCoverRect`).
+/// - The white Play/Pause icon simultaneously detaches and glides from the mini-disc center
+///   down into the center of the lower 5-control transport row while growing from `22px` to
+///   `48px` (borderless white icon — NO circular white backdrop).
+/// - Top bar exposes Collapse (`⌄`), Sleep Timer (with live badge), Lyrics toggle, and inline
+///   expandable Volume control directly (ZERO `⋮` overflow menu button).
+/// - Audio processing signal path (`44.1kHz 16bit >>> Output`) sits directly below the progress
+///   bar and opens the 4-stage PowerAmp-style detail sheet on tap/long-press.
 class AgilePlayerOverlay extends ConsumerStatefulWidget {
   const AgilePlayerOverlay({
     super.key,
     required this.animation,
-    required this.originCenter,
+    required this.sourceCoverRect,
     required this.onClose,
     required this.onOpenQueue,
-    required this.onOpenSettings,
   });
 
   final Animation<double> animation;
-  final Offset? originCenter;
+  final Rect? sourceCoverRect;
   final VoidCallback onClose;
   final VoidCallback onOpenQueue;
-  final VoidCallback onOpenSettings;
 
   @override
   ConsumerState<AgilePlayerOverlay> createState() => _AgilePlayerOverlayState();
 }
 
 class _AgilePlayerOverlayState extends ConsumerState<AgilePlayerOverlay> {
-  bool _menuOpen = false;
+  bool _volumeBarOpen = false;
+  HardwareVolumeSnapshot _vol = const HardwareVolumeSnapshot(
+    min: 0,
+    current: 8,
+    max: 15,
+  );
+  StreamSubscription<HardwareVolumeSnapshot>? _volSub;
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_refreshVolume());
+    _volSub = WindChimePlatformBridge.instance.hardwareVolumeChanges.listen((
+      snap,
+    ) {
+      if (mounted) setState(() => _vol = snap);
+    });
+  }
+
+  @override
+  void dispose() {
+    _volSub?.cancel();
+    super.dispose();
+  }
+
+  Future<void> _refreshVolume() async {
+    final snap = await WindChimePlatformBridge.instance.getSystemVolume();
+    if (mounted) setState(() => _vol = snap);
+  }
 
   Future<void> _cyclePlayMode(PlayModeDto current, WindChimeL10n l10n) async {
     WindChimeHaptics.tap();
@@ -68,7 +98,6 @@ class _AgilePlayerOverlayState extends ConsumerState<AgilePlayerOverlay> {
   }
 
   void _openSleepTimerSheet() {
-    setState(() => _menuOpen = false);
     WindChimeHaptics.tap();
     showModalBottomSheet<void>(
       context: context,
@@ -77,17 +106,7 @@ class _AgilePlayerOverlayState extends ConsumerState<AgilePlayerOverlay> {
     );
   }
 
-  void _openVolumeSheet() {
-    setState(() => _menuOpen = false);
-    WindChimeHaptics.tap();
-    showModalBottomSheet<void>(
-      context: context,
-      builder: (_) => const _AgileVolumeSheet(),
-    );
-  }
-
   void _openPipelineSheet() {
-    setState(() => _menuOpen = false);
     WindChimeHaptics.tap();
     showModalBottomSheet<void>(
       context: context,
@@ -126,91 +145,241 @@ class _AgilePlayerOverlayState extends ConsumerState<AgilePlayerOverlay> {
         final topPad = math.max(media.padding.top, 34.0);
         final bottomPad = media.padding.bottom;
 
-        // Exact transform-origin aligned to circular `.mini_disc` center!
-        final origin =
-            widget.originCenter ?? Offset(w - 41.0, h - bottomPad - 43.0);
-        final alignX = ((origin.dx / math.max(1.0, w)) * 2.0 - 1.0).clamp(
-          -1.0,
-          1.0,
-        );
-        final alignY = ((origin.dy / math.max(1.0, h)) * 2.0 - 1.0).clamp(
-          -1.0,
-          1.0,
-        );
-        final originAlign = Alignment(alignX, alignY);
+        // Deterministic layout coordinates shared by BOTH resting UI and 1-shot morph!
+        // Cover sits clearly in the upper-middle; controls sit generously lower.
+        const double headerH = 48.0;
+        final double headerTop = topPad + 6.0;
+        final double headerBottom = headerTop + headerH;
 
-        final coverSize = math.min(math.min(w * 0.64, h * 0.33), 320.0);
+        const double pipelineH = 34.0;
+        const double progressH = 32.0;
+        const double transportH = 72.0;
+        const double titleBlockH = 56.0;
+        final double bottomSafe = bottomPad + 22.0;
 
-        final Widget body = GestureDetector(
-          behavior: HitTestBehavior.opaque,
-          onTap: () {
-            if (_menuOpen) setState(() => _menuOpen = false);
-          },
-          child: ColoredBox(
-            color: AgileUiColors.bg,
-            child: Stack(
+        // Compute exact lower stack Y coordinates from bottom up
+        final double pipelineTop = h - bottomSafe - pipelineH;
+        final double progressTop = pipelineTop - 14.0 - progressH;
+        final double transportTop = progressTop - 22.0 - transportH;
+        final double titleTop = transportTop - 22.0 - titleBlockH;
+
+        // Available vertical space for cover/lyrics stage in upper-middle
+        final double stageTop = headerBottom + 8.0;
+        final double stageAvailH = math.max(160.0, titleTop - 18.0 - stageTop);
+        final double coverSize = math
+            .min(w - 52.0, math.min(w * 0.78, stageAvailH * 0.90))
+            .clamp(160.0, 344.0);
+        // Slightly upper-biased centering inside the upper stage
+        final double coverTop =
+            stageTop + math.max(4.0, (stageAvailH - coverSize) * 0.40);
+        final Rect targetCoverRect = Rect.fromLTWH(
+          (w - coverSize) * 0.5,
+          coverTop,
+          coverSize,
+          coverSize,
+        );
+        final Offset targetPlayCenter = Offset(
+          w * 0.5,
+          transportTop + transportH * 0.5,
+        );
+
+        final Rect sourceCoverRect =
+            widget.sourceCoverRect ??
+            Rect.fromCenter(
+              center: Offset(w - 41.0, h - bottomPad - 43.0),
+              width: 52.0,
+              height: 52.0,
+            );
+        final Offset sourcePlayCenter = sourceCoverRect.center;
+
+        return AnimatedBuilder(
+          animation: widget.animation,
+          builder: (context, _) {
+            final rawT = widget.animation.value.clamp(0.0, 1.0);
+            final curvedT = AgileUiMotion.playerOverlayCurve.transform(rawT);
+            final bool settled = rawT >= 0.998;
+            final double bgOpacity = Curves.easeOutCubic.transform(
+              (rawT / 0.72).clamp(0.0, 1.0),
+            );
+            final double chromeOpacity = Curves.easeOut.transform(
+              ((rawT - 0.22) / 0.78).clamp(0.0, 1.0),
+            );
+            final double chromeSlideY = (1.0 - curvedT) * 16.0;
+
+            final Rect heroCoverRect =
+                Rect.lerp(sourceCoverRect, targetCoverRect, curvedT) ??
+                targetCoverRect;
+            final double heroCoverRadius =
+                lerpDouble(sourceCoverRect.width * 0.5, 26.0, curvedT) ?? 26.0;
+            final double heroDarken =
+                lerpDouble(0.28, 0.0, (curvedT * 1.45).clamp(0.0, 1.0)) ?? 0.0;
+
+            final Offset heroPlayPos =
+                Offset.lerp(sourcePlayCenter, targetPlayCenter, curvedT) ??
+                targetPlayCenter;
+            final double heroPlaySize = lerpDouble(22.0, 48.0, curvedT) ?? 48.0;
+
+            return Stack(
               fit: StackFit.expand,
               children: [
-                Column(
-                  children: [
-                    // `.player_header`
-                    Padding(
-                      padding: EdgeInsets.fromLTRB(16, topPad + 6, 16, 0),
-                      child: SizedBox(
-                        height: 50,
-                        child: Row(
-                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                          children: [
-                            AgileIconButton(
-                              key: const ValueKey<String>('agile_player_close'),
-                              icon: Icons.keyboard_arrow_down_rounded,
-                              iconSize: 28,
-                              semanticLabel: l10n.back,
-                              onTap: () {
-                                WindChimeHaptics.tap();
-                                setState(() => _menuOpen = false);
-                                widget.onClose();
-                              },
-                            ),
-                            AgileIconButton(
-                              key: const ValueKey<String>('agile_player_more'),
-                              icon: Icons.more_vert_rounded,
-                              iconSize: 22,
-                              onTap: () {
-                                WindChimeHaptics.tap();
-                                setState(() => _menuOpen = !_menuOpen);
-                              },
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
+                // 1. Pure black canvas fading in smoothly behind flying hero elements
+                Positioned.fill(
+                  child: Opacity(
+                    opacity: bgOpacity,
+                    child: const ColoredBox(color: AgileUiColors.bg),
+                  ),
+                ),
 
-                    // `.player_main`
-                    Expanded(
-                      child: Padding(
-                        padding: EdgeInsets.fromLTRB(
-                          26,
-                          0,
-                          26,
-                          bottomPad + 20,
+                // 2. Surrounding Player Chrome (Header, Title, Controls, Progress, Audio Pipeline)
+                Positioned.fill(
+                  child: Opacity(
+                    opacity: chromeOpacity,
+                    child: Stack(
+                      fit: StackFit.expand,
+                      children: [
+                        // Top Bar: Collapse left | Sleep Timer, Lyrics, Volume right (ZERO ⋮ menu!)
+                        Positioned(
+                          left: 14,
+                          right: 14,
+                          top: headerTop,
+                          height: headerH,
+                          child: Row(
+                            children: [
+                              AgileIconButton(
+                                key: const ValueKey<String>(
+                                  'agile_player_close',
+                                ),
+                                icon: Icons.keyboard_arrow_down_rounded,
+                                iconSize: 28,
+                                semanticLabel: l10n.back,
+                                onTap: () {
+                                  WindChimeHaptics.tap();
+                                  setState(() => _volumeBarOpen = false);
+                                  widget.onClose();
+                                },
+                              ),
+                              const Spacer(),
+                              // Directly exposed Sleep Timer (with live countdown badge)
+                              GestureDetector(
+                                key: const ValueKey<String>(
+                                  'agile_player_timer_btn',
+                                ),
+                                behavior: HitTestBehavior.opaque,
+                                onTap: _openSleepTimerSheet,
+                                child: AnimatedContainer(
+                                  duration: const Duration(milliseconds: 180),
+                                  height: 36,
+                                  padding: EdgeInsets.symmetric(
+                                    horizontal: timerState.active ? 10 : 8,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    borderRadius: BorderRadius.circular(999),
+                                    color: timerState.active
+                                        ? accent.withValues(alpha: 0.16)
+                                        : Colors.transparent,
+                                  ),
+                                  child: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      Icon(
+                                        timerState.active
+                                            ? Icons.timer_rounded
+                                            : Icons.timer_outlined,
+                                        size: 21,
+                                        color: timerState.active
+                                            ? accent
+                                            : AgileUiColors.textSub,
+                                      ),
+                                      if (timerState.active) ...[
+                                        const SizedBox(width: 5),
+                                        Text(
+                                          (timerState.stopAfterCurrent &&
+                                                  timerState.remainingSec == 0)
+                                              ? (l10n.isEn ? 'End' : '末曲')
+                                              : formatDurationMs(
+                                                  timerState.remainingSec *
+                                                      1000,
+                                                ),
+                                          style: TextStyle(
+                                            fontSize: 11.5,
+                                            fontWeight: FontWeight.w600,
+                                            color: accent,
+                                            fontFeatures: const [
+                                              FontFeature.tabularFigures(),
+                                            ],
+                                          ),
+                                        ),
+                                      ],
+                                    ],
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 4),
+                              // Directly exposed Lyrics icon
+                              AgileIconButton(
+                                key: const ValueKey<String>(
+                                  'agile_player_lyrics_btn',
+                                ),
+                                size: 40,
+                                iconSize: 21,
+                                icon: showLyrics
+                                    ? Icons.lyrics_rounded
+                                    : Icons.lyrics_outlined,
+                                color: showLyrics
+                                    ? accent
+                                    : AgileUiColors.textSub,
+                                semanticLabel: l10n.isEn ? 'Lyrics' : '歌词',
+                                onTap: () {
+                                  WindChimeHaptics.tap();
+                                  ref
+                                      .read(shellNavigationProvider.notifier)
+                                      .setPlayerLyricsVisible(!showLyrics);
+                                },
+                              ),
+                              const SizedBox(width: 2),
+                              // Directly exposed Volume button (toggles inline sleek volume bar)
+                              AgileIconButton(
+                                key: const ValueKey<String>(
+                                  'agile_player_volume_btn',
+                                ),
+                                size: 40,
+                                iconSize: 22,
+                                icon: _vol.current <= _vol.min
+                                    ? Icons.volume_off_rounded
+                                    : Icons.volume_up_rounded,
+                                color: _volumeBarOpen
+                                    ? accent
+                                    : AgileUiColors.textSub,
+                                semanticLabel: l10n.isEn ? 'Volume' : '音量',
+                                onTap: () {
+                                  WindChimeHaptics.tap();
+                                  unawaited(_refreshVolume());
+                                  setState(
+                                    () => _volumeBarOpen = !_volumeBarOpen,
+                                  );
+                                },
+                              ),
+                            ],
+                          ),
                         ),
-                        child: Column(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          children: [
-                            // Cover <-> Lyrics stage
-                            AnimatedSwitcher(
+
+                        // Settled Cover / Lyrics Interactive Stage (hidden during flight so Hero owns Cover!)
+                        if (settled)
+                          Positioned(
+                            left: showLyrics ? 24 : targetCoverRect.left,
+                            right: showLyrics ? 24 : null,
+                            top: showLyrics ? stageTop : targetCoverRect.top,
+                            width: showLyrics ? null : targetCoverRect.width,
+                            height: showLyrics
+                                ? stageAvailH
+                                : targetCoverRect.height,
+                            child: AnimatedSwitcher(
                               duration: const Duration(milliseconds: 220),
                               switchInCurve: Curves.easeOut,
                               switchOutCurve: Curves.easeIn,
                               child: showLyrics
-                                  ? SizedBox(
-                                      key: const ValueKey<String>(
-                                        'agile_lyrics_box',
-                                      ),
-                                      width: double.infinity,
-                                      height: math.max(coverSize + 40, 260.0),
-                                      child: const _AgileLyricsPane(),
+                                  ? const _AgileLyricsPane(
+                                      key: ValueKey<String>('agile_lyrics_box'),
                                     )
                                   : GestureDetector(
                                       key: const ValueKey<String>(
@@ -224,53 +393,202 @@ class _AgilePlayerOverlayState extends ConsumerState<AgilePlayerOverlay> {
                                             )
                                             .setPlayerLyricsVisible(true);
                                       },
+                                      onVerticalDragEnd: (details) {
+                                        if ((details.primaryVelocity ?? 0) >
+                                            360) {
+                                          WindChimeHaptics.tap();
+                                          widget.onClose();
+                                        }
+                                      },
                                       child: AgileCoverBox(
                                         coverPath: coverPath,
-                                        size: coverSize,
+                                        size: targetCoverRect.width,
                                         borderRadius: 26,
                                         cacheWidth: 720,
                                         placeholderIconSize: 56,
                                         shadows: const [
                                           BoxShadow(
-                                            color: Color.fromRGBO(0, 0, 0, 0.65),
-                                            offset: Offset(0, 24),
-                                            blurRadius: 70,
+                                            color: Color.fromRGBO(
+                                              0,
+                                              0,
+                                              0,
+                                              0.65,
+                                            ),
+                                            offset: Offset(0, 22),
+                                            blurRadius: 64,
                                           ),
                                         ],
                                       ),
                                     ),
                             ),
+                          ),
 
-                            // `.song_info` (centered 21px title + 13px artist)
-                            const SizedBox(height: 30),
-                            Text(
-                              title,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              textAlign: TextAlign.center,
-                              style: const TextStyle(
-                                fontSize: 21,
-                                fontWeight: FontWeight.w600,
-                                height: 1.3,
-                                color: AgileUiColors.text,
+                        // Inline floating Volume Slider capsule when Volume icon is toggled open
+                        Positioned(
+                          left: 22,
+                          right: 22,
+                          top: headerBottom + 4,
+                          child: IgnorePointer(
+                            ignoring: !_volumeBarOpen,
+                            child: AnimatedOpacity(
+                              opacity: _volumeBarOpen ? 1.0 : 0.0,
+                              duration: const Duration(milliseconds: 180),
+                              curve: Curves.easeOutCubic,
+                              child: AnimatedSlide(
+                                offset: _volumeBarOpen
+                                    ? Offset.zero
+                                    : const Offset(0, -0.25),
+                                duration: const Duration(milliseconds: 200),
+                                curve: Curves.easeOutCubic,
+                                child: Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 14,
+                                    vertical: 4,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: AgileUiColors.menuBg,
+                                    borderRadius: BorderRadius.circular(18),
+                                    border: Border.all(
+                                      color: AgileUiColors.line,
+                                      width: 1.0,
+                                    ),
+                                    boxShadow: const [
+                                      BoxShadow(
+                                        color: Color.fromRGBO(0, 0, 0, 0.55),
+                                        blurRadius: 24,
+                                        offset: Offset(0, 8),
+                                      ),
+                                    ],
+                                  ),
+                                  child: Row(
+                                    children: [
+                                      const Icon(
+                                        Icons.volume_down_rounded,
+                                        size: 18,
+                                        color: AgileUiColors.textSub,
+                                      ),
+                                      Expanded(
+                                        child: SliderTheme(
+                                          data: SliderTheme.of(context)
+                                              .copyWith(
+                                                trackHeight: 3.0,
+                                                activeTrackColor: accent,
+                                                inactiveTrackColor:
+                                                    AgileUiColors.surfaceActive,
+                                                thumbColor: AgileUiColors.text,
+                                                thumbShape:
+                                                    const RoundSliderThumbShape(
+                                                      enabledThumbRadius: 6.5,
+                                                    ),
+                                                overlayShape:
+                                                    const RoundSliderOverlayShape(
+                                                      overlayRadius: 14,
+                                                    ),
+                                              ),
+                                          child: Slider(
+                                            value: _vol.current
+                                                .toDouble()
+                                                .clamp(
+                                                  _vol.min.toDouble(),
+                                                  math
+                                                      .max(
+                                                        _vol.max,
+                                                        _vol.min + 1,
+                                                      )
+                                                      .toDouble(),
+                                                ),
+                                            min: _vol.min.toDouble(),
+                                            max: math
+                                                .max(_vol.max, _vol.min + 1)
+                                                .toDouble(),
+                                            onChanged: (v) {
+                                              final next = v.round();
+                                              if (next == _vol.current) return;
+                                              setState(
+                                                () => _vol =
+                                                    HardwareVolumeSnapshot(
+                                                      min: _vol.min,
+                                                      current: next,
+                                                      max: _vol.max,
+                                                      stepUnit: _vol.stepUnit,
+                                                    ),
+                                              );
+                                              unawaited(
+                                                WindChimePlatformBridge.instance
+                                                    .setSystemVolume(next),
+                                              );
+                                            },
+                                          ),
+                                        ),
+                                      ),
+                                      SizedBox(
+                                        width: 34,
+                                        child: Text(
+                                          '${_vol.current}',
+                                          textAlign: TextAlign.right,
+                                          style: const TextStyle(
+                                            fontSize: 12,
+                                            fontWeight: FontWeight.w600,
+                                            color: AgileUiColors.textSub,
+                                            fontFeatures: [
+                                              FontFeature.tabularFigures(),
+                                            ],
+                                          ),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
                               ),
                             ),
-                            const SizedBox(height: 6),
-                            Text(
-                              artist,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              textAlign: TextAlign.center,
-                              style: const TextStyle(
-                                fontSize: 13,
-                                color: AgileUiColors.textSub,
-                              ),
-                            ),
+                          ),
+                        ),
 
-                            // `.controls` (`maxWidth: 380`, `marginTop: 36`)
-                            const SizedBox(height: 36),
-                            ConstrainedBox(
-                              constraints: const BoxConstraints(maxWidth: 380),
+                        // Title & Artist
+                        Positioned(
+                          left: 28,
+                          right: 28,
+                          top: titleTop + chromeSlideY,
+                          height: titleBlockH,
+                          child: Column(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              Text(
+                                title,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                textAlign: TextAlign.center,
+                                style: const TextStyle(
+                                  fontSize: 22,
+                                  fontWeight: FontWeight.w600,
+                                  height: 1.25,
+                                  color: AgileUiColors.text,
+                                ),
+                              ),
+                              const SizedBox(height: 5),
+                              Text(
+                                artist,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                textAlign: TextAlign.center,
+                                style: const TextStyle(
+                                  fontSize: 13.5,
+                                  color: AgileUiColors.textSub,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+
+                        // 5-Control Transport Row (center Play/Pause is LARGE & BORDERLESS!)
+                        Positioned(
+                          left: 22,
+                          right: 22,
+                          top: transportTop + chromeSlideY,
+                          height: transportH,
+                          child: Center(
+                            child: ConstrainedBox(
+                              constraints: const BoxConstraints(maxWidth: 388),
                               child: Row(
                                 mainAxisAlignment:
                                     MainAxisAlignment.spaceBetween,
@@ -280,12 +598,13 @@ class _AgilePlayerOverlayState extends ConsumerState<AgilePlayerOverlay> {
                                     iconSize: 24,
                                     icon: _playModeIcon(playMode),
                                     semanticLabel: l10n.playModeLabel(playMode),
-                                    onTap: () =>
-                                        unawaited(_cyclePlayMode(playMode, l10n)),
+                                    onTap: () => unawaited(
+                                      _cyclePlayMode(playMode, l10n),
+                                    ),
                                   ),
                                   AgileIconButton(
-                                    size: 46,
-                                    iconSize: 28,
+                                    size: 48,
+                                    iconSize: 32,
                                     icon: Icons.skip_previous_rounded,
                                     semanticLabel: l10n.prevTrack,
                                     onTap: !hasTrack
@@ -298,18 +617,21 @@ class _AgilePlayerOverlayState extends ConsumerState<AgilePlayerOverlay> {
                                             unawaited(rust_pb.prevTrack());
                                           },
                                   ),
-                                  // Iconic `.main_button`: 64×64 solid white circle + black icon
-                                  _AgileMainPlayButton(
-                                    isPlaying: isPlaying,
-                                    enabled: hasTrack,
-                                    onTap: () {
-                                      WindChimeHaptics.impact();
-                                      unawaited(rust_pb.togglePlayPause());
-                                    },
+                                  // Large borderless Play/Pause (invisible while airborne Hero flies in!)
+                                  Opacity(
+                                    opacity: settled ? 1.0 : 0.0,
+                                    child: _AgileMainPlayButton(
+                                      isPlaying: isPlaying,
+                                      enabled: hasTrack,
+                                      onTap: () {
+                                        WindChimeHaptics.impact();
+                                        unawaited(rust_pb.togglePlayPause());
+                                      },
+                                    ),
                                   ),
                                   AgileIconButton(
-                                    size: 46,
-                                    iconSize: 28,
+                                    size: 48,
+                                    iconSize: 32,
                                     icon: Icons.skip_next_rounded,
                                     semanticLabel: l10n.nextTrack,
                                     onTap: !hasTrack
@@ -329,15 +651,18 @@ class _AgilePlayerOverlayState extends ConsumerState<AgilePlayerOverlay> {
                                     color: isFavorite
                                         ? accent
                                         : AgileUiColors.text,
-                                    semanticLabel:
-                                        isFavorite ? l10n.unlike : l10n.like,
+                                    semanticLabel: isFavorite
+                                        ? l10n.unlike
+                                        : l10n.like,
                                     onTap: !hasTrack
                                         ? null
                                         : () {
                                             WindChimeHaptics.tap();
                                             unawaited(
                                               ref
-                                                  .read(engineControllerProvider)
+                                                  .read(
+                                                    engineControllerProvider,
+                                                  )
                                                   .toggleCurrentFavorite(),
                                             );
                                           },
@@ -345,126 +670,96 @@ class _AgilePlayerOverlayState extends ConsumerState<AgilePlayerOverlay> {
                                 ],
                               ),
                             ),
+                          ),
+                        ),
 
-                            // `.progress` (`maxWidth: 380`, `marginTop: 28`)
-                            const SizedBox(height: 28),
-                            ConstrainedBox(
-                              constraints: const BoxConstraints(maxWidth: 380),
+                        // Isolated 5Hz Hairline Progress Bar
+                        Positioned(
+                          left: 24,
+                          right: 24,
+                          top: progressTop + chromeSlideY,
+                          height: progressH,
+                          child: Center(
+                            child: ConstrainedBox(
+                              constraints: const BoxConstraints(maxWidth: 388),
                               child: const _AgileHairlineProgressBar(),
                             ),
+                          ),
+                        ),
 
-                            // `.timer_badge`
-                            if (timerState.active) ...[
-                              const SizedBox(height: 10),
-                              GestureDetector(
-                                onTap: _openSleepTimerSheet,
-                                child: Container(
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 12,
-                                    vertical: 5,
-                                  ),
-                                  decoration: BoxDecoration(
-                                    color: AgileUiColors.surface,
-                                    borderRadius: BorderRadius.circular(999),
-                                  ),
-                                  child: Text(
-                                    (timerState.stopAfterCurrent &&
-                                            timerState.remainingSec == 0)
-                                        ? l10n.sleepWaitingTrackEnd
-                                        : '${l10n.isEn ? "Timer" : "定时"} ${formatDurationMs(timerState.remainingSec * 1000)}',
-                                    style: const TextStyle(
-                                      fontSize: 11,
-                                      color: AgileUiColors.textSub,
-                                      fontFeatures: [
-                                        FontFeature.tabularFigures(),
-                                      ],
-                                    ),
-                                  ),
-                                ),
-                              ),
-                            ],
-                          ],
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-
-                // Floating `.detail_menu` (`#1C1C1E`, top-right dropdown)
-                if (_menuOpen)
-                  Positioned(
-                    top: topPad + 54,
-                    right: 16,
-                    child: _AgileDropdownMenu(
-                      items: [
-                        _AgileMenuEntry(
-                          icon: Icons.queue_music_rounded,
-                          label: l10n.playlistHeaderTitle,
-                          onTap: () {
-                            setState(() => _menuOpen = false);
-                            widget.onOpenQueue();
-                          },
-                        ),
-                        _AgileMenuEntry(
-                          icon: Icons.lyrics_outlined,
-                          label: showLyrics
-                              ? (l10n.isEn ? 'Album Cover' : '专辑封面')
-                              : (l10n.isEn ? 'Lyrics' : '歌词'),
-                          onTap: () {
-                            setState(() => _menuOpen = false);
-                            ref
-                                .read(shellNavigationProvider.notifier)
-                                .setPlayerLyricsVisible(!showLyrics);
-                          },
-                        ),
-                        _AgileMenuEntry(
-                          icon: Icons.timer_outlined,
-                          label: l10n.sleepTimer,
-                          onTap: _openSleepTimerSheet,
-                        ),
-                        _AgileMenuEntry(
-                          icon: Icons.volume_up_rounded,
-                          label: l10n.isEn ? 'Volume' : '音量',
-                          onTap: _openVolumeSheet,
-                        ),
-                        _AgileMenuEntry(
-                          icon: Icons.graphic_eq_rounded,
-                          label: l10n.pipelineTitle,
-                          onTap: _openPipelineSheet,
-                        ),
-                        _AgileMenuEntry(
-                          icon: Icons.settings_outlined,
-                          label: l10n.settingsTitle,
-                          onTap: () {
-                            setState(() => _menuOpen = false);
-                            widget.onOpenSettings();
-                          },
+                        // Directly Exposed Audio Signal Path below Progress Bar (Agile #5!)
+                        Positioned(
+                          left: 24,
+                          right: 24,
+                          top: pipelineTop + chromeSlideY,
+                          height: pipelineH,
+                          child: Center(
+                            child: _AgileInlineAudioPipelineBar(
+                              onOpenDetail: _openPipelineSheet,
+                            ),
+                          ),
                         ),
                       ],
                     ),
                   ),
-              ],
-            ),
-          ),
-        );
+                ),
 
-        return AnimatedBuilder(
-          animation: widget.animation,
-          child: body,
-          builder: (context, child) {
-            final rawT = widget.animation.value.clamp(0.0, 1.0);
-            final curvedT = AgileUiMotion.playerOverlayCurve.transform(rawT);
-            final scale = lerpDouble(0.10, 1.0, curvedT) ?? 1.0;
-            final opacity = Curves.ease.transform(
-              (rawT / 0.72).clamp(0.0, 1.0),
-            );
-            return Opacity(
-              opacity: opacity,
-              child: Transform.scale(
-                alignment: originAlign,
-                scale: scale,
-                child: child,
-              ),
+                // 3. Flying Hero Album Cover (一镜到底: circle mini-disc <-> rounded-26 upper cover)
+                if (!settled && rawT > 0.001)
+                  Positioned.fromRect(
+                    rect: heroCoverRect,
+                    child: IgnorePointer(
+                      child: AgileCoverBox(
+                        coverPath: coverPath,
+                        size: heroCoverRect.width,
+                        borderRadius: heroCoverRadius,
+                        cacheWidth: 720,
+                        placeholderIconSize:
+                            lerpDouble(18.0, 56.0, curvedT) ?? 36.0,
+                        darkenOverlay: heroDarken,
+                        shadows: [
+                          BoxShadow(
+                            color: Color.fromRGBO(0, 0, 0, 0.55 * curvedT),
+                            offset: Offset(0, 22 * curvedT),
+                            blurRadius: 64 * curvedT,
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+
+                // 4. Flying Hero White Play/Pause Icon (一镜到底: disc 22px <-> transport 48px)
+                if (!settled && rawT > 0.001)
+                  Positioned(
+                    left: heroPlayPos.dx - heroPlaySize * 0.65,
+                    top: heroPlayPos.dy - heroPlaySize * 0.65,
+                    width: heroPlaySize * 1.3,
+                    height: heroPlaySize * 1.3,
+                    child: IgnorePointer(
+                      child: Center(
+                        child: Icon(
+                          isPlaying
+                              ? Icons.pause_rounded
+                              : Icons.play_arrow_rounded,
+                          size: heroPlaySize,
+                          color: Colors.white,
+                          shadows: [
+                            Shadow(
+                              color: Color.fromRGBO(
+                                0,
+                                0,
+                                0,
+                                0.55 * (1.0 - curvedT),
+                              ),
+                              offset: const Offset(0, 1),
+                              blurRadius: 3,
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+              ],
             );
           },
         );
@@ -473,6 +768,7 @@ class _AgilePlayerOverlayState extends ConsumerState<AgilePlayerOverlay> {
   }
 }
 
+/// Large borderless white Play/Pause icon (NO white circular backdrop — Agile #4).
 class _AgileMainPlayButton extends StatefulWidget {
   const _AgileMainPlayButton({
     required this.isPlaying,
@@ -494,27 +790,108 @@ class _AgileMainPlayButtonState extends State<_AgileMainPlayButton> {
   @override
   Widget build(BuildContext context) {
     return GestureDetector(
+      key: const ValueKey<String>('agile_player_play_btn'),
       behavior: HitTestBehavior.opaque,
       onTapDown: widget.enabled ? (_) => setState(() => _pressed = true) : null,
       onTapUp: widget.enabled ? (_) => setState(() => _pressed = false) : null,
       onTapCancel: () => setState(() => _pressed = false),
       onTap: widget.enabled ? widget.onTap : null,
       child: AnimatedScale(
-        scale: _pressed ? 0.94 : 1.0,
+        scale: _pressed ? 0.88 : 1.0,
         duration: const Duration(milliseconds: 120),
-        child: Container(
-          width: 64,
-          height: 64,
-          decoration: BoxDecoration(
-            shape: BoxShape.circle,
-            color: _pressed ? const Color(0xFFE2E2E2) : AgileUiColors.text,
+        curve: Curves.easeOut,
+        child: SizedBox(
+          width: 72,
+          height: 72,
+          child: Center(
+            child: Icon(
+              widget.isPlaying ? Icons.pause_rounded : Icons.play_arrow_rounded,
+              size: 48,
+              color: widget.enabled
+                  ? (_pressed
+                        ? Colors.white.withValues(alpha: 0.72)
+                        : AgileUiColors.text)
+                  : AgileUiColors.textSub.withValues(alpha: 0.45),
+            ),
           ),
-          alignment: Alignment.center,
-          child: Icon(
-            widget.isPlaying ? Icons.pause_rounded : Icons.play_arrow_rounded,
-            size: 32,
-            color: const Color(0xFF000000),
-          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Compact live audio signal path pill rendered directly beneath the progress bar (Agile #5).
+class _AgileInlineAudioPipelineBar extends ConsumerWidget {
+  const _AgileInlineAudioPipelineBar({required this.onOpenDetail});
+
+  final VoidCallback onOpenDetail;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final track = ref.watch(playbackProvider.select((s) => s.track));
+    final isPlaying = ref.watch(playbackProvider.select((s) => s.isPlaying));
+    final route = ref.watch(audioOutputRouteProvider);
+    final l10n = ref.watch(windChimeL10nProvider);
+
+    final srHz = track?.sampleRateHz ?? 0;
+    final String srText;
+    if (srHz >= 1000000) {
+      srText = '${(srHz / 1000000.0).toStringAsFixed(1)}MHz';
+    } else if (srHz > 0) {
+      final khz = srHz / 1000.0;
+      srText = khz == khz.roundToDouble()
+          ? '${khz.round()}kHz'
+          : '${khz.toStringAsFixed(1)}kHz';
+    } else {
+      srText = '--kHz';
+    }
+    final bitDepth = track?.bitDepth ?? 0;
+    final bitText = bitDepth > 0 ? '${bitDepth}bit' : '32bit';
+    final rawDev = route.deviceName.trim().isNotEmpty
+        ? route.deviceName.trim()
+        : l10n.routeSpeaker;
+    final devText = rawDev.length > 12 ? '${rawDev.substring(0, 12)}…' : rawDev;
+
+    return GestureDetector(
+      key: const ValueKey<String>('agile_player_pipeline_bar'),
+      behavior: HitTestBehavior.opaque,
+      onTap: onOpenDetail,
+      onLongPress: onOpenDetail,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+        decoration: BoxDecoration(
+          color: AgileUiColors.surface,
+          borderRadius: BorderRadius.circular(999),
+          border: Border.all(color: AgileUiColors.line, width: 0.8),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              '$srText $bitText',
+              style: const TextStyle(
+                fontSize: 11.5,
+                fontWeight: FontWeight.w500,
+                color: AgileUiColors.textSub,
+                fontFeatures: [FontFeature.tabularFigures()],
+              ),
+            ),
+            const SizedBox(width: 7),
+            WindChimeRacingChevrons(
+              color: AgileUiColors.textSub,
+              animate: isPlaying,
+              size: 11,
+            ),
+            const SizedBox(width: 7),
+            Text(
+              devText,
+              style: const TextStyle(
+                fontSize: 11.5,
+                fontWeight: FontWeight.w500,
+                color: AgileUiColors.textSub,
+              ),
+            ),
+          ],
         ),
       ),
     );
@@ -606,7 +983,6 @@ class _AgileHairlineProgressBarState
                     alignment: Alignment.centerLeft,
                     clipBehavior: Clip.none,
                     children: [
-                      // 3px background track
                       Container(
                         height: 3,
                         width: barW,
@@ -615,7 +991,6 @@ class _AgileHairlineProgressBarState
                           color: Colors.white.withValues(alpha: 0.16),
                         ),
                       ),
-                      // 3px pure-white fill
                       Container(
                         height: 3,
                         width: barW * ratio,
@@ -624,7 +999,6 @@ class _AgileHairlineProgressBarState
                           color: AgileUiColors.text,
                         ),
                       ),
-                      // 11×11 knob fades in smoothly while scrubbing
                       Positioned(
                         left: (barW * ratio - 5.5).clamp(-5.5, barW - 5.5),
                         child: AnimatedOpacity(
@@ -666,7 +1040,7 @@ class _AgileHairlineProgressBarState
 }
 
 class _AgileLyricsPane extends ConsumerStatefulWidget {
-  const _AgileLyricsPane();
+  const _AgileLyricsPane({super.key});
 
   @override
   ConsumerState<_AgileLyricsPane> createState() => _AgileLyricsPaneState();
@@ -685,7 +1059,9 @@ class _AgileLyricsPaneState extends ConsumerState<_AgileLyricsPane> {
   @override
   Widget build(BuildContext context) {
     final lyricsState = ref.watch(trackLyricsProvider);
-    final posMs = ref.watch(playbackPositionProvider.select((s) => s.positionMs));
+    final posMs = ref.watch(
+      playbackPositionProvider.select((s) => s.positionMs),
+    );
     final fontSize = ref.watch(uiPrefsProvider.select((s) => s.lyricsFontSize));
     final l10n = ref.watch(windChimeL10nProvider);
     final accent = Theme.of(context).colorScheme.primary;
@@ -794,77 +1170,6 @@ class _AgileLyricsPaneState extends ConsumerState<_AgileLyricsPane> {
   }
 }
 
-class _AgileMenuEntry {
-  const _AgileMenuEntry({
-    required this.icon,
-    required this.label,
-    required this.onTap,
-  });
-
-  final IconData icon;
-  final String label;
-  final VoidCallback onTap;
-}
-
-class _AgileDropdownMenu extends StatelessWidget {
-  const _AgileDropdownMenu({required this.items});
-
-  final List<_AgileMenuEntry> items;
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      width: 156,
-      padding: const EdgeInsets.all(6),
-      decoration: BoxDecoration(
-        color: AgileUiColors.menuBg,
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: AgileUiColors.line, width: 1.0),
-        boxShadow: const [
-          BoxShadow(
-            color: Color.fromRGBO(0, 0, 0, 0.60),
-            offset: Offset(0, 12),
-            blurRadius: 40,
-          ),
-        ],
-      ),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          for (final item in items)
-            InkWell(
-              borderRadius: BorderRadius.circular(10),
-              onTap: item.onTap,
-              child: Padding(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 12,
-                  vertical: 11,
-                ),
-                child: Row(
-                  children: [
-                    Icon(item.icon, size: 18, color: AgileUiColors.textSub),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: Text(
-                        item.label,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          fontSize: 14.5,
-                          color: AgileUiColors.text,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-        ],
-      ),
-    );
-  }
-}
-
 /// Exact `angle_ui` `#timer_sheet`: 4-preset grid + custom H/M steppers + accent pill switch.
 class _AgileSleepTimerSheet extends ConsumerStatefulWidget {
   const _AgileSleepTimerSheet();
@@ -898,7 +1203,12 @@ class _AgileSleepTimerSheetState extends ConsumerState<_AgileSleepTimerSheet> {
     final accent = Theme.of(context).colorScheme.primary;
     final totalMin = _hours * 60 + _minutes;
 
-    Widget stepper(int value, String unit, VoidCallback onMinus, VoidCallback onPlus) {
+    Widget stepper(
+      int value,
+      String unit,
+      VoidCallback onMinus,
+      VoidCallback onPlus,
+    ) {
       return Row(
         mainAxisSize: MainAxisSize.min,
         children: [
@@ -1162,102 +1472,6 @@ class _AgileSleepTimerSheetState extends ConsumerState<_AgileSleepTimerSheet> {
   }
 }
 
-class _AgileVolumeSheet extends ConsumerStatefulWidget {
-  const _AgileVolumeSheet();
-
-  @override
-  ConsumerState<_AgileVolumeSheet> createState() => _AgileVolumeSheetState();
-}
-
-class _AgileVolumeSheetState extends ConsumerState<_AgileVolumeSheet> {
-  HardwareVolumeSnapshot _vol = const HardwareVolumeSnapshot(
-    min: 0,
-    current: 8,
-    max: 15,
-  );
-
-  @override
-  void initState() {
-    super.initState();
-    unawaited(_load());
-  }
-
-  Future<void> _load() async {
-    final snap = await WindChimePlatformBridge.instance.getSystemVolume();
-    if (mounted) setState(() => _vol = snap);
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final l10n = ref.watch(windChimeL10nProvider);
-    final accent = Theme.of(context).colorScheme.primary;
-    final minV = _vol.min.toDouble();
-    final maxV = math.max(_vol.max, _vol.min + 1).toDouble();
-    final curV = _vol.current.toDouble().clamp(minV, maxV);
-
-    return SafeArea(
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(20, 14, 20, 22),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Row(
-              children: [
-                Text(
-                  l10n.isEn ? 'Volume' : '音量',
-                  style: const TextStyle(
-                    fontSize: 17,
-                    fontWeight: FontWeight.w600,
-                    color: AgileUiColors.text,
-                  ),
-                ),
-                const Spacer(),
-                Text(
-                  '${_vol.current} / ${_vol.max}',
-                  style: const TextStyle(
-                    fontSize: 13,
-                    color: AgileUiColors.textSub,
-                    fontFeatures: [FontFeature.tabularFigures()],
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 12),
-            SliderTheme(
-              data: SliderTheme.of(context).copyWith(
-                activeTrackColor: accent,
-                inactiveTrackColor: AgileUiColors.surfaceActive,
-                thumbColor: AgileUiColors.text,
-              ),
-              child: Slider(
-                value: curV,
-                min: minV,
-                max: maxV,
-                onChanged: (v) {
-                  final next = v.round();
-                  if (next == _vol.current) return;
-                  setState(
-                    () => _vol = HardwareVolumeSnapshot(
-                      min: _vol.min,
-                      current: next,
-                      max: _vol.max,
-                      stepUnit: _vol.stepUnit,
-                    ),
-                  );
-                  unawaited(
-                    WindChimePlatformBridge.instance.setSystemVolume(next),
-                  );
-                },
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
 class _AgileAudioPipelineSheet extends ConsumerWidget {
   const _AgileAudioPipelineSheet();
 
@@ -1290,7 +1504,8 @@ class _AgileAudioPipelineSheet extends ConsumerWidget {
     final outSrText = outSr > 0
         ? '${(outSr / 1000.0).toStringAsFixed(outSr % 1000 == 0 ? 0 : 1)} kHz'
         : '--';
-    final outputInfo = '$backend · $outSrText · XRuns: ${diag?.xrunCount ?? BigInt.zero}';
+    final outputInfo =
+        '$backend · $outSrText · XRuns: ${diag?.xrunCount ?? BigInt.zero}';
     final routeKind = switch (route.kind) {
       AudioOutputRouteKind.wired => l10n.routeWired,
       AudioOutputRouteKind.bluetooth =>

@@ -4,9 +4,9 @@ import 'dart:ui';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:path_provider/path_provider.dart';
 import 'package:windchime/core/l10n/windchime_l10n.dart';
 import 'package:windchime/core/platform/platform_bridge.dart';
+import 'package:windchime/core/platform/playlist_exporter.dart';
 import 'package:windchime/core/platform/windchime_haptics.dart';
 import 'package:windchime/core/state/navigation_state.dart';
 import 'package:windchime/core/state/windchime_state.dart';
@@ -587,6 +587,7 @@ class _WindChimePlaylistDetailOverlayState
   late final AnimationController _animCtrl;
   PlaylistSummaryDto? _cachedPlaylist;
   bool _lastRenaming = false;
+  bool _lastExportPicking = false;
 
   @override
   void initState() {
@@ -602,6 +603,7 @@ class _WindChimePlaylistDetailOverlayState
           setState(() {
             _cachedPlaylist = null;
             _lastRenaming = false;
+            _lastExportPicking = false;
           });
         }
       });
@@ -637,34 +639,26 @@ class _WindChimePlaylistDetailOverlayState
     super.dispose();
   }
 
-  Future<void> _handleExport(
+  Future<void> _handleExportWithMode(
     PlaylistSummaryDto pl,
-    WindChimeL10n l10n,
-  ) async {
+    WindChimeL10n l10n, {
+    required bool relativePaths,
+  }) async {
     WindChimeHaptics.tap();
     try {
-      final tmpDir = await getTemporaryDirectory();
-      final safeName = pl.name.replaceAll(RegExp(r'[\\/:*?"<>|]'), '_');
-      final tmpPath =
-          '${tmpDir.path}/export_${pl.id}_${DateTime.now().millisecondsSinceEpoch}.m3u8';
-      final count = await rust_lib.exportPlaylistM3U8(
-        playlistId: pl.id,
-        destPath: tmpPath,
+      final outcome = await exportInternalPlaylistM3u(
+        playlist: pl,
+        relativePaths: relativePaths,
       );
-      if (count == 0) {
-        if (mounted) {
+      if (!mounted) return;
+      switch (outcome) {
+        case PlaylistExportOutcome.exported:
+          ref.read(toastProvider.notifier).show(l10n.playlistExportedToast);
+          widget.onClose();
+        case PlaylistExportOutcome.empty:
           ref.read(toastProvider.notifier).show(l10n.playlistExportEmptyToast);
-        }
-        return;
-      }
-      final saved = await WindChimePlatformBridge.instance.saveDocumentWithSaf(
-        suggestedName: '$safeName.m3u8',
-        mimeType: 'audio/x-mpegurl',
-        sourceFilePath: tmpPath,
-      );
-      if (saved && mounted) {
-        ref.read(toastProvider.notifier).show(l10n.playlistExportedToast);
-        widget.onClose();
+        case PlaylistExportOutcome.cancelled:
+          break;
       }
     } catch (e) {
       if (!mounted) return;
@@ -735,15 +729,29 @@ class _WindChimePlaylistDetailOverlayState
             s.playlistRenaming,
       ),
     );
+    final bool liveExportPicking = ref.watch(
+      shellNavigationProvider.select(
+        (s) =>
+            s.activeModal == ActiveModalKind.playlistDetail &&
+            s.playlistExportPicking,
+      ),
+    );
     // Freeze last visible body while closing so the closing fade doesn't abruptly swap
     // back to the menu mid-shrink; unfocus keyboard when stepping back from rename.
     final bool renaming = widget.playlist != null ? liveRenaming : _lastRenaming;
+    final bool exportPicking = widget.playlist != null
+        ? liveExportPicking
+        : _lastExportPicking;
     if (widget.playlist != null) {
       if (_lastRenaming && !liveRenaming) {
         FocusManager.instance.primaryFocus?.unfocus();
       }
       _lastRenaming = liveRenaming;
+      _lastExportPicking = liveExportPicking;
     }
+
+    final double keyboardLift = (MediaQuery.viewInsetsOf(context).bottom * 0.35)
+        .clamp(0.0, 140.0);
 
     return Positioned.fill(
       child: IgnorePointer(
@@ -761,13 +769,13 @@ class _WindChimePlaylistDetailOverlayState
                 final double sigma;
                 if (isReversing) {
                   final rev = 1.0 - rawT;
-                  eased = 1.0 - WindChimeMotion.jelly.transform(rev);
+                  eased = 1.0 - Curves.easeOutCubic.transform(rev);
                   sigma = 10.0 * (1.0 - Curves.easeOut.transform(rev));
                 } else {
-                  eased = WindChimeMotion.jelly.transform(rawT);
+                  eased = Curves.easeOutCubic.transform(rawT);
                   sigma = 10.0 * Curves.easeOut.transform(rawT);
                 }
-                final scale = lerpDouble(0.86, 1.0, eased) ?? 1.0;
+                final scale = lerpDouble(0.90, 1.0, eased) ?? 1.0;
 
                 return Stack(
                   fit: StackFit.expand,
@@ -789,9 +797,11 @@ class _WindChimePlaylistDetailOverlayState
                           ),
                         ),
                       ),
-                    Center(
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 18),
+                    AnimatedPadding(
+                      duration: const Duration(milliseconds: 180),
+                      curve: Curves.easeOutCubic,
+                      padding: EdgeInsets.fromLTRB(18, 0, 18, keyboardLift),
+                      child: Center(
                         child: Opacity(
                           opacity: rawT,
                           child: Transform.scale(scale: scale, child: child),
@@ -813,16 +823,30 @@ class _WindChimePlaylistDetailOverlayState
                     padding: const EdgeInsets.fromLTRB(18, 20, 18, 18),
                     child: AnimatedSize(
                       duration: const Duration(milliseconds: 220),
-                      curve: WindChimeMotion.jelly,
-                      alignment: Alignment.center,
+                      curve: Curves.easeOutCubic,
+                      alignment: Alignment.topCenter,
                       child: AnimatedSwitcher(
                         duration: const Duration(milliseconds: 180),
-                        switchInCurve: Curves.easeOut,
-                        switchOutCurve: Curves.easeIn,
+                        switchInCurve: Curves.easeOutCubic,
+                        switchOutCurve: Curves.easeInCubic,
+                        layoutBuilder: (currentChild, previousChildren) {
+                          return Stack(
+                            alignment: Alignment.topCenter,
+                            children: [
+                              ...previousChildren,
+                              ?currentChild,
+                            ],
+                          );
+                        },
                         child: renaming
                             ? KeyedSubtree(
                                 key: const ValueKey<String>('pl_rename_body'),
                                 child: _buildRenameBody(pl, glass, l10n),
+                              )
+                            : exportPicking
+                            ? KeyedSubtree(
+                                key: const ValueKey<String>('pl_export_body'),
+                                child: _buildExportModeBody(pl, glass, l10n),
                               )
                             : KeyedSubtree(
                                 key: const ValueKey<String>('pl_menu_body'),
@@ -871,7 +895,12 @@ class _WindChimePlaylistDetailOverlayState
           icon: Icons.file_upload_outlined,
           label: l10n.exportPlaylistBtn,
           glass: glass,
-          onTap: () => unawaited(_handleExport(pl, l10n)),
+          onTap: () {
+            WindChimeHaptics.tap();
+            ref
+                .read(shellNavigationProvider.notifier)
+                .setPlaylistExportPicking(true);
+          },
         ),
         const SizedBox(height: 10),
         _detailActionBtn(
@@ -895,6 +924,76 @@ class _WindChimePlaylistDetailOverlayState
           glass: glass,
           destructive: true,
           onTap: () => _handleDelete(pl, l10n),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildExportModeBody(
+    PlaylistSummaryDto pl,
+    WindChimeGlassTheme glass,
+    WindChimeL10n l10n,
+  ) {
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Row(
+          children: [
+            WindChimeTactileButton(
+              useGlassContainer: true,
+              width: 30,
+              height: 30,
+              minTouchSize: 32,
+              circularHitTest: true,
+              borderRadius: BorderRadius.circular(15),
+              pressedScale: WindChimeMotion.scaleButtonPress,
+              onTap: () {
+                WindChimeHaptics.tap();
+                ref
+                    .read(shellNavigationProvider.notifier)
+                    .setPlaylistExportPicking(false);
+              },
+              builder: (_, fg, _) => WindChimeIcon(
+                WindChimeIconData.chevronBack,
+                size: 16,
+                color: fg,
+              ),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Text(
+                l10n.exportPlaylistModeTitle,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 14.5,
+                  fontWeight: FontWeight.w700,
+                  color: glass.foregroundStrongColor,
+                ),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 14),
+        _detailActionBtn(
+          key: const ValueKey<String>('playlist_export_relative'),
+          icon: Icons.subdirectory_arrow_right_rounded,
+          label: l10n.exportPlaylistRelativeBtn,
+          glass: glass,
+          onTap: () => unawaited(
+            _handleExportWithMode(pl, l10n, relativePaths: true),
+          ),
+        ),
+        const SizedBox(height: 10),
+        _detailActionBtn(
+          key: const ValueKey<String>('playlist_export_absolute'),
+          icon: Icons.folder_open_rounded,
+          label: l10n.exportPlaylistAbsoluteBtn,
+          glass: glass,
+          onTap: () => unawaited(
+            _handleExportWithMode(pl, l10n, relativePaths: false),
+          ),
         ),
       ],
     );

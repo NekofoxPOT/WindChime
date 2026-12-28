@@ -466,15 +466,31 @@ pub fn import_m3u_as_internal_playlist(
     })
 }
 
-/// Exports a playlist's ordered tracks as a UTF-8 `.m3u8` file.
-pub fn export_playlist_m3u8(playlist_id: i64, dest_path: String) -> Result<u32, ApiError> {
+/// Exports a playlist's ordered tracks as a UTF-8 `.m3u` file (relative or absolute paths).
+pub fn export_playlist_m3u(
+    playlist_id: i64,
+    dest_path: String,
+    relative_paths: bool,
+    base_dir: Option<String>,
+) -> Result<u32, ApiError> {
     let trimmed = dest_path.trim();
     if trimmed.is_empty() {
         return Err(ApiError::invalid_argument("dest_path must not be empty"));
     }
+    let clean_base = base_dir
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(std::path::Path::new);
     let count = runtime().with_db(|conn| {
-        library::export_playlist_m3u8(conn, playlist_id, std::path::Path::new(trimmed))
-            .map_err(|e| ApiError::storage(e.to_string()))
+        library::export_playlist_m3u(
+            conn,
+            playlist_id,
+            std::path::Path::new(trimmed),
+            relative_paths,
+            clean_base,
+        )
+        .map_err(|e| ApiError::storage(e.to_string()))
     })?;
     Ok(count)
 }
@@ -586,6 +602,7 @@ fn map_playlist_summary(row: PlaylistSummaryRow) -> PlaylistSummaryDto {
         source_path: row.source_path,
         track_count: row.track_count,
         updated_at_ms: row.updated_at_ms,
+        cover_paths: row.cover_paths,
     }
 }
 

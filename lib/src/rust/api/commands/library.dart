@@ -170,13 +170,17 @@ Future<M3uImportReportDto> importM3UAsInternalPlaylist({
   customName: customName,
 );
 
-/// Exports a playlist's ordered tracks as a UTF-8 `.m3u8` file.
-Future<int> exportPlaylistM3U8({
+/// Exports a playlist's ordered tracks as a UTF-8 `.m3u` file (relative or absolute paths).
+Future<int> exportPlaylistM3U({
   required PlatformInt64 playlistId,
   required String destPath,
-}) => RustLib.instance.api.crateApiCommandsLibraryExportPlaylistM3U8(
+  required bool relativePaths,
+  String? baseDir,
+}) => RustLib.instance.api.crateApiCommandsLibraryExportPlaylistM3U(
   playlistId: playlistId,
   destPath: destPath,
+  relativePaths: relativePaths,
+  baseDir: baseDir,
 );
 
 /// Returns the source audio file path plus same-directory `.lrc` sidecar path (if present) for sharing.

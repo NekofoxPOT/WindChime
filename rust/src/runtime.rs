@@ -3151,17 +3151,22 @@ mod tests {
         let pl = lib_cmd::create_playlist("W34 歌单".to_string()).expect("create playlist");
         assert!(lib_cmd::add_track_to_playlist(pl.id, w34_tid).expect("add track to playlist"));
         lib_cmd::rename_playlist(pl.id, "W34 重命名".to_string()).expect("rename playlist");
-        let export_path = dir.join("w34_export.m3u8");
+        let export_path = dir.join("w34_export.m3u");
         assert_eq!(
-            lib_cmd::export_playlist_m3u8(pl.id, export_path.to_string_lossy().into_owned())
-                .expect("export m3u8"),
+            lib_cmd::export_playlist_m3u(
+                pl.id,
+                export_path.to_string_lossy().into_owned(),
+                false,
+                None,
+            )
+            .expect("export m3u"),
             1
         );
         let imported = lib_cmd::import_m3u_as_internal_playlist(
             export_path.to_string_lossy().into_owned(),
             Some("W34 导入".to_string()),
         )
-        .expect("import m3u8 as internal");
+        .expect("import m3u as internal");
         assert_eq!(imported.matched_tracks, 1);
 
         let share_paths = lib_cmd::get_track_share_paths(w34_tid).expect("share paths");

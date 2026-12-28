@@ -4,9 +4,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart'
     show Int64List;
 import 'package:material_ui/material_ui.dart';
-import 'package:path_provider/path_provider.dart';
 import 'package:windchime/core/l10n/windchime_l10n.dart';
 import 'package:windchime/core/platform/platform_bridge.dart';
+import 'package:windchime/core/platform/playlist_exporter.dart';
 import 'package:windchime/core/platform/windchime_haptics.dart';
 import 'package:windchime/core/state/navigation_state.dart';
 import 'package:windchime/core/state/windchime_state.dart';
@@ -14,9 +14,10 @@ import 'package:windchime/src/rust/api/commands/library.dart' as rust_lib;
 import 'package:windchime/src/rust/api/commands/playback.dart' as rust_pb;
 import 'package:windchime/src/rust/api/dto.dart';
 import 'package:windchime/ui/fluid_ui/theme/windchime_motion.dart';
-import 'package:windchime/ui/simple_ui/simple_ui_theme.dart';
+import 'package:windchime/ui/native_ui/native_ui_theme.dart';
+import 'package:windchime/ui/shared/playlist_cover_collage.dart';
 
-/// Tab 2 (`文件浏览` / Library) for `simple_ui` (简约):
+/// Tab 2 (`文件浏览` / Library) for `native_ui` (简约):
 ///
 /// - Pure-black native Android `AppBar` with inline instant search & scan menu.
 /// - Lightweight horizontal `ChoiceChip` bar honoring `uiPrefsProvider.visibleTabs`.
@@ -24,14 +25,14 @@ import 'package:windchime/ui/simple_ui/simple_ui_theme.dart';
 ///   playlists (internal + external), artists, albums, album artists, genres, Hi-Res & DSD.
 /// - Clean dark Material dialogs / bottom sheets for Track Detail (5 actions) and
 ///   Internal Playlist management (Create / Import / Export / Rename / Delete).
-class SimpleLibraryPage extends ConsumerStatefulWidget {
-  const SimpleLibraryPage({super.key});
+class NativeLibraryPage extends ConsumerStatefulWidget {
+  const NativeLibraryPage({super.key});
 
   @override
-  ConsumerState<SimpleLibraryPage> createState() => _SimpleLibraryPageState();
+  ConsumerState<NativeLibraryPage> createState() => _NativeLibraryPageState();
 }
 
-class _SimpleLibraryPageState extends ConsumerState<SimpleLibraryPage>
+class _NativeLibraryPageState extends ConsumerState<NativeLibraryPage>
     with AutomaticKeepAliveClientMixin {
   static const int _pageSize = 200;
   static const double _rowExtent = 64.0;
@@ -320,7 +321,7 @@ class _SimpleLibraryPageState extends ConsumerState<SimpleLibraryPage>
     WindChimeHaptics.tap();
     showModalBottomSheet<void>(
       context: context,
-      builder: (_) => _SimplePlaylistOptionsSheet(
+      builder: (_) => _NativePlaylistOptionsSheet(
         playlist: pl,
         onMutated: () => unawaited(_loadView(tab: tab, drill: drill)),
       ),
@@ -365,7 +366,7 @@ class _SimpleLibraryPageState extends ConsumerState<SimpleLibraryPage>
         !searchOpen && effectiveTab == LibraryTabId.playlists && drill == null;
 
     return Scaffold(
-      backgroundColor: SimpleUiColors.background,
+      backgroundColor: NativeUiColors.background,
       appBar: AppBar(
         leading: searchOpen
             ? IconButton(
@@ -401,13 +402,13 @@ class _SimpleLibraryPageState extends ConsumerState<SimpleLibraryPage>
                 autofocus: true,
                 style: const TextStyle(
                   fontSize: 16,
-                  color: SimpleUiColors.textPrimary,
+                  color: NativeUiColors.textPrimary,
                 ),
                 decoration: InputDecoration(
                   hintText: l10n.searchInputHint,
                   hintStyle: const TextStyle(
                     fontSize: 15,
-                    color: SimpleUiColors.textMuted,
+                    color: NativeUiColors.textMuted,
                   ),
                   border: InputBorder.none,
                 ),
@@ -436,7 +437,7 @@ class _SimpleLibraryPageState extends ConsumerState<SimpleLibraryPage>
             ),
           if (!searchOpen)
             PopupMenuButton<String>(
-              color: SimpleUiColors.surfaceElevated,
+              color: NativeUiColors.surfaceElevated,
               onSelected: (value) {
                 WindChimeHaptics.tap();
                 if (value == 'quick_scan') {
@@ -493,7 +494,7 @@ class _SimpleLibraryPageState extends ConsumerState<SimpleLibraryPage>
               const Divider(
                 height: 1,
                 thickness: 0.8,
-                color: SimpleUiColors.divider,
+                color: NativeUiColors.divider,
               ),
             ],
           ),
@@ -516,7 +517,7 @@ class _SimpleLibraryPageState extends ConsumerState<SimpleLibraryPage>
                   ? (sync.scanned / sync.total).clamp(0.0, 1.0)
                   : null,
               minHeight: 2,
-              backgroundColor: SimpleUiColors.divider,
+              backgroundColor: NativeUiColors.divider,
               valueColor: AlwaysStoppedAnimation<Color>(accent),
             ),
           Expanded(
@@ -539,7 +540,7 @@ class _SimpleLibraryPageState extends ConsumerState<SimpleLibraryPage>
             textAlign: TextAlign.center,
             style: const TextStyle(
               fontSize: 13.5,
-              color: SimpleUiColors.textSecondary,
+              color: NativeUiColors.textSecondary,
             ),
           ),
         ),
@@ -559,7 +560,7 @@ class _SimpleLibraryPageState extends ConsumerState<SimpleLibraryPage>
       return Center(
         child: Text(
           l10n.searchNoResults,
-          style: const TextStyle(color: SimpleUiColors.textSecondary),
+          style: const TextStyle(color: NativeUiColors.textSecondary),
         ),
       );
     }
@@ -657,7 +658,7 @@ class _SimpleLibraryPageState extends ConsumerState<SimpleLibraryPage>
   Widget _searchHeader(String left, String right) {
     return Container(
       padding: const EdgeInsets.fromLTRB(16, 14, 16, 6),
-      color: SimpleUiColors.surface,
+      color: NativeUiColors.surface,
       child: Row(
         children: [
           Text(
@@ -665,7 +666,7 @@ class _SimpleLibraryPageState extends ConsumerState<SimpleLibraryPage>
             style: const TextStyle(
               fontSize: 12.5,
               fontWeight: FontWeight.w700,
-              color: SimpleUiColors.textPrimary,
+              color: NativeUiColors.textPrimary,
             ),
           ),
           const Spacer(),
@@ -673,7 +674,7 @@ class _SimpleLibraryPageState extends ConsumerState<SimpleLibraryPage>
             right,
             style: const TextStyle(
               fontSize: 11.5,
-              color: SimpleUiColors.textMuted,
+              color: NativeUiColors.textMuted,
             ),
           ),
         ],
@@ -694,7 +695,7 @@ class _SimpleLibraryPageState extends ConsumerState<SimpleLibraryPage>
           child: Text(
             l10n.libraryLoadFailed(_error!),
             textAlign: TextAlign.center,
-            style: const TextStyle(color: SimpleUiColors.textSecondary),
+            style: const TextStyle(color: NativeUiColors.textSecondary),
           ),
         ),
       );
@@ -730,7 +731,7 @@ class _SimpleLibraryPageState extends ConsumerState<SimpleLibraryPage>
             return ListTile(
               leading: const Icon(
                 Icons.folder_rounded,
-                color: SimpleUiColors.textSecondary,
+                color: NativeUiColors.textSecondary,
               ),
               title: Text(
                 f.name,
@@ -741,7 +742,7 @@ class _SimpleLibraryPageState extends ConsumerState<SimpleLibraryPage>
                 '${f.trackCount}',
                 style: const TextStyle(
                   fontSize: 12,
-                  color: SimpleUiColors.textMuted,
+                  color: NativeUiColors.textMuted,
                 ),
               ),
               onTap: () {
@@ -758,7 +759,7 @@ class _SimpleLibraryPageState extends ConsumerState<SimpleLibraryPage>
             return ListTile(
               leading: const Icon(
                 Icons.playlist_play_rounded,
-                color: SimpleUiColors.textSecondary,
+                color: NativeUiColors.textSecondary,
               ),
               title: Text(
                 p.name,
@@ -769,7 +770,7 @@ class _SimpleLibraryPageState extends ConsumerState<SimpleLibraryPage>
                 '${p.trackCount}',
                 style: const TextStyle(
                   fontSize: 12,
-                  color: SimpleUiColors.textMuted,
+                  color: NativeUiColors.textMuted,
                 ),
               ),
               onTap: () {
@@ -827,7 +828,22 @@ class _SimpleLibraryPageState extends ConsumerState<SimpleLibraryPage>
             _sectionHeader(l10n.internalPlaylistsSection),
             for (final pl in internal)
               ListTile(
-                leading: Icon(Icons.queue_music_rounded, color: accent),
+                leading: WindChimePlaylistCoverCollage(
+                  coverPaths: pl.coverPaths,
+                  size: 42,
+                  borderRadius: 8,
+                  dividerColor: NativeUiColors.divider,
+                  fallback: ColoredBox(
+                    color: NativeUiColors.surfaceElevated,
+                    child: Center(
+                      child: Icon(
+                        Icons.queue_music_rounded,
+                        color: accent,
+                        size: 20,
+                      ),
+                    ),
+                  ),
+                ),
                 title: Text(
                   pl.name,
                   maxLines: 1,
@@ -837,7 +853,7 @@ class _SimpleLibraryPageState extends ConsumerState<SimpleLibraryPage>
                   l10n.trackCountLabel(pl.trackCount),
                   style: const TextStyle(
                     fontSize: 12,
-                    color: SimpleUiColors.textMuted,
+                    color: NativeUiColors.textMuted,
                   ),
                 ),
                 trailing: IconButton(
@@ -861,9 +877,21 @@ class _SimpleLibraryPageState extends ConsumerState<SimpleLibraryPage>
             _sectionHeader(l10n.externalPlaylistsSection),
             for (final pl in external)
               ListTile(
-                leading: const Icon(
-                  Icons.playlist_play_rounded,
-                  color: SimpleUiColors.textSecondary,
+                leading: WindChimePlaylistCoverCollage(
+                  coverPaths: pl.coverPaths,
+                  size: 42,
+                  borderRadius: 8,
+                  dividerColor: NativeUiColors.divider,
+                  fallback: const ColoredBox(
+                    color: NativeUiColors.surfaceElevated,
+                    child: Center(
+                      child: Icon(
+                        Icons.playlist_play_rounded,
+                        color: NativeUiColors.textSecondary,
+                        size: 20,
+                      ),
+                    ),
+                  ),
                 ),
                 title: Text(
                   pl.name,
@@ -876,14 +904,14 @@ class _SimpleLibraryPageState extends ConsumerState<SimpleLibraryPage>
                       : l10n.trackCountLabel(pl.trackCount),
                   style: const TextStyle(
                     fontSize: 12,
-                    color: SimpleUiColors.textMuted,
+                    color: NativeUiColors.textMuted,
                   ),
                 ),
                 trailing: Text(
                   '${pl.trackCount}',
                   style: const TextStyle(
                     fontSize: 12,
-                    color: SimpleUiColors.textMuted,
+                    color: NativeUiColors.textMuted,
                   ),
                 ),
                 onTap: () {
@@ -912,7 +940,7 @@ class _SimpleLibraryPageState extends ConsumerState<SimpleLibraryPage>
           final g = _groups[index];
           final title = l10n.localizeGroupTitle(tab, g.title);
           return ListTile(
-            leading: SimpleCoverArt(
+            leading: NativeCoverArt(
               coverPath: g.thumbCoverPath,
               size: 42,
               borderRadius: 6,
@@ -923,7 +951,7 @@ class _SimpleLibraryPageState extends ConsumerState<SimpleLibraryPage>
               l10n.trackCountLabel(g.trackCount),
               style: const TextStyle(
                 fontSize: 12,
-                color: SimpleUiColors.textMuted,
+                color: NativeUiColors.textMuted,
               ),
             ),
             onTap: () {
@@ -996,7 +1024,7 @@ class _SimpleLibraryPageState extends ConsumerState<SimpleLibraryPage>
         style: const TextStyle(
           fontSize: 12,
           fontWeight: FontWeight.w700,
-          color: SimpleUiColors.textMuted,
+          color: NativeUiColors.textMuted,
         ),
       ),
     );
@@ -1019,7 +1047,7 @@ class _SimpleLibraryPageState extends ConsumerState<SimpleLibraryPage>
               style: const TextStyle(
                 fontSize: 16,
                 fontWeight: FontWeight.w600,
-                color: SimpleUiColors.textPrimary,
+                color: NativeUiColors.textPrimary,
               ),
             ),
             const SizedBox(height: 8),
@@ -1028,7 +1056,7 @@ class _SimpleLibraryPageState extends ConsumerState<SimpleLibraryPage>
               textAlign: TextAlign.center,
               style: const TextStyle(
                 fontSize: 13,
-                color: SimpleUiColors.textSecondary,
+                color: NativeUiColors.textSecondary,
               ),
             ),
             if (showFolderBtn) ...[
@@ -1068,7 +1096,7 @@ class _SimpleTrackTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final artist = l10n.localizeArtist(track.artistDisplay);
-    final spec = formatSimpleAudioTag(
+    final spec = formatNativeAudioTag(
       sampleRateHz: track.sampleRateHz,
       bitDepth: track.bitDepth,
       formatName: '',
@@ -1079,7 +1107,7 @@ class _SimpleTrackTile extends StatelessWidget {
         padding: const EdgeInsets.fromLTRB(14, 0, 4, 0),
         child: Row(
           children: [
-            SimpleCoverArt(
+            NativeCoverArt(
               coverPath: track.thumbCoverPath,
               size: 44,
               borderRadius: 6,
@@ -1098,7 +1126,7 @@ class _SimpleTrackTile extends StatelessWidget {
                     style: const TextStyle(
                       fontSize: 14.5,
                       fontWeight: FontWeight.w500,
-                      color: SimpleUiColors.textPrimary,
+                      color: NativeUiColors.textPrimary,
                     ),
                   ),
                   const SizedBox(height: 2),
@@ -1108,7 +1136,7 @@ class _SimpleTrackTile extends StatelessWidget {
                     overflow: TextOverflow.ellipsis,
                     style: const TextStyle(
                       fontSize: 12,
-                      color: SimpleUiColors.textSecondary,
+                      color: NativeUiColors.textSecondary,
                       fontFeatures: [FontFeature.tabularFigures()],
                     ),
                   ),
@@ -1122,7 +1150,7 @@ class _SimpleTrackTile extends StatelessWidget {
               icon: const Icon(
                 Icons.more_vert_rounded,
                 size: 19,
-                color: SimpleUiColors.textMuted,
+                color: NativeUiColors.textMuted,
               ),
             ),
           ],
@@ -1247,7 +1275,7 @@ class _SimpleTrackDetailSheetState
     }
 
     final fileName = d.path.split(RegExp(r'[/\\]')).last;
-    final spec = formatSimpleAudioTag(
+    final spec = formatNativeAudioTag(
       sampleRateHz: d.sampleRateHz,
       bitDepth: d.bitDepth,
       formatName: d.codec.isNotEmpty ? d.codec : d.format.name,
@@ -1267,7 +1295,7 @@ class _SimpleTrackDetailSheetState
               style: const TextStyle(
                 fontSize: 16.5,
                 fontWeight: FontWeight.w700,
-                color: SimpleUiColors.textPrimary,
+                color: NativeUiColors.textPrimary,
               ),
             ),
             const SizedBox(height: 4),
@@ -1277,7 +1305,7 @@ class _SimpleTrackDetailSheetState
               overflow: TextOverflow.ellipsis,
               style: const TextStyle(
                 fontSize: 13,
-                color: SimpleUiColors.textSecondary,
+                color: NativeUiColors.textSecondary,
               ),
             ),
             const SizedBox(height: 6),
@@ -1287,7 +1315,7 @@ class _SimpleTrackDetailSheetState
               overflow: TextOverflow.ellipsis,
               style: const TextStyle(
                 fontSize: 11.5,
-                color: SimpleUiColors.textMuted,
+                color: NativeUiColors.textMuted,
               ),
             ),
             const SizedBox(height: 14),
@@ -1346,11 +1374,11 @@ class _SimpleTrackDetailSheetState
                   avatar: const Icon(
                     Icons.delete_outline_rounded,
                     size: 17,
-                    color: SimpleUiColors.danger,
+                    color: NativeUiColors.danger,
                   ),
                   label: Text(
                     l10n.actionDeleteTrack,
-                    style: const TextStyle(color: SimpleUiColors.danger),
+                    style: const TextStyle(color: NativeUiColors.danger),
                   ),
                   onPressed: () async {
                     final ok = await showDialog<bool>(
@@ -1365,7 +1393,7 @@ class _SimpleTrackDetailSheetState
                           ),
                           FilledButton(
                             style: FilledButton.styleFrom(
-                              backgroundColor: SimpleUiColors.danger,
+                              backgroundColor: NativeUiColors.danger,
                               foregroundColor: Colors.white,
                             ),
                             onPressed: () => Navigator.of(ctx).pop(true),
@@ -1518,8 +1546,8 @@ class _SimpleCreatePlaylistDialogState
   }
 }
 
-class _SimplePlaylistOptionsSheet extends ConsumerWidget {
-  const _SimplePlaylistOptionsSheet({
+class _NativePlaylistOptionsSheet extends ConsumerWidget {
+  const _NativePlaylistOptionsSheet({
     required this.playlist,
     required this.onMutated,
   });
@@ -1541,40 +1569,53 @@ class _SimplePlaylistOptionsSheet extends ConsumerWidget {
             ),
             subtitle: Text(l10n.trackCountLabel(playlist.trackCount)),
           ),
-          const Divider(height: 1, color: SimpleUiColors.divider),
+          const Divider(height: 1, color: NativeUiColors.divider),
           ListTile(
-            leading: const Icon(Icons.file_upload_outlined),
-            title: Text(l10n.exportPlaylistBtn),
+            leading: const Icon(Icons.subdirectory_arrow_right_rounded),
+            title: Text(
+              '${l10n.exportPlaylistBtn} · ${l10n.exportPlaylistRelativeBtn}',
+            ),
             onTap: () async {
               Navigator.of(context).pop();
               try {
-                final tmpDir = await getTemporaryDirectory();
-                final safe = playlist.name.replaceAll(
-                  RegExp(r'[\\/:*?"<>|]'),
-                  '_',
+                final outcome = await exportInternalPlaylistM3u(
+                  playlist: playlist,
+                  relativePaths: true,
                 );
-                final tmpPath =
-                    '${tmpDir.path}/export_${playlist.id}_${DateTime.now().millisecondsSinceEpoch}.m3u8';
-                final count = await rust_lib.exportPlaylistM3U8(
-                  playlistId: playlist.id,
-                  destPath: tmpPath,
-                );
-                if (count == 0) {
-                  ref
-                      .read(toastProvider.notifier)
-                      .show(l10n.playlistExportEmptyToast);
-                  return;
-                }
-                final saved = await WindChimePlatformBridge.instance
-                    .saveDocumentWithSaf(
-                      suggestedName: '$safe.m3u8',
-                      mimeType: 'audio/x-mpegurl',
-                      sourceFilePath: tmpPath,
-                    );
-                if (saved) {
+                if (outcome == PlaylistExportOutcome.exported) {
                   ref
                       .read(toastProvider.notifier)
                       .show(l10n.playlistExportedToast);
+                } else if (outcome == PlaylistExportOutcome.empty) {
+                  ref
+                      .read(toastProvider.notifier)
+                      .show(l10n.playlistExportEmptyToast);
+                }
+              } catch (e) {
+                ref.read(toastProvider.notifier).show(l10n.formatError(e));
+              }
+            },
+          ),
+          ListTile(
+            leading: const Icon(Icons.folder_open_rounded),
+            title: Text(
+              '${l10n.exportPlaylistBtn} · ${l10n.exportPlaylistAbsoluteBtn}',
+            ),
+            onTap: () async {
+              Navigator.of(context).pop();
+              try {
+                final outcome = await exportInternalPlaylistM3u(
+                  playlist: playlist,
+                  relativePaths: false,
+                );
+                if (outcome == PlaylistExportOutcome.exported) {
+                  ref
+                      .read(toastProvider.notifier)
+                      .show(l10n.playlistExportedToast);
+                } else if (outcome == PlaylistExportOutcome.empty) {
+                  ref
+                      .read(toastProvider.notifier)
+                      .show(l10n.playlistExportEmptyToast);
                 }
               } catch (e) {
                 ref.read(toastProvider.notifier).show(l10n.formatError(e));
@@ -1630,11 +1671,11 @@ class _SimplePlaylistOptionsSheet extends ConsumerWidget {
           ListTile(
             leading: const Icon(
               Icons.delete_outline_rounded,
-              color: SimpleUiColors.danger,
+              color: NativeUiColors.danger,
             ),
             title: Text(
               l10n.deletePlaylistBtn,
-              style: const TextStyle(color: SimpleUiColors.danger),
+              style: const TextStyle(color: NativeUiColors.danger),
             ),
             onTap: () async {
               Navigator.of(context).pop();
@@ -1650,7 +1691,7 @@ class _SimplePlaylistOptionsSheet extends ConsumerWidget {
                     ),
                     FilledButton(
                       style: FilledButton.styleFrom(
-                        backgroundColor: SimpleUiColors.danger,
+                        backgroundColor: NativeUiColors.danger,
                         foregroundColor: Colors.white,
                       ),
                       onPressed: () => Navigator.of(ctx).pop(true),

@@ -1,4 +1,4 @@
-import 'dart:async';
+﻿import 'dart:async';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
@@ -8,22 +8,22 @@ import 'package:windchime/core/state/navigation_state.dart';
 import 'package:windchime/core/state/windchime_state.dart';
 import 'package:windchime/src/rust/api/commands/playback.dart' as rust_pb;
 import 'package:windchime/src/rust/api/dto.dart';
-import 'package:windchime/ui/simple_ui/simple_ui_theme.dart';
+import 'package:windchime/ui/native_ui/native_ui_theme.dart';
 
-/// Tab 0 (`列表` / Playback Queue) for `simple_ui` (简约):
+/// Tab 0 (`列表` / Playback Queue) for `native_ui` (简约):
 ///
 /// - Pure-black native Material 3 `AppBar` with track counter, locate-current button,
 ///   and one-tap shuffle / long-press auto-shuffle lock button.
 /// - True virtualized `ListView.builder` (`itemExtent: 64`) supporting arbitrary queue sizes
 ///   with zero blur overhead, tap-to-play, and lightweight remove action.
-class SimpleQueuePage extends ConsumerStatefulWidget {
-  const SimpleQueuePage({super.key});
+class NativeQueuePage extends ConsumerStatefulWidget {
+  const NativeQueuePage({super.key});
 
   @override
-  ConsumerState<SimpleQueuePage> createState() => _SimpleQueuePageState();
+  ConsumerState<NativeQueuePage> createState() => _NativeQueuePageState();
 }
 
-class _SimpleQueuePageState extends ConsumerState<SimpleQueuePage>
+class _NativeQueuePageState extends ConsumerState<NativeQueuePage>
     with AutomaticKeepAliveClientMixin {
   static const double _itemExtent = 64.0;
   final ScrollController _scrollController = ScrollController();
@@ -108,7 +108,7 @@ class _SimpleQueuePageState extends ConsumerState<SimpleQueuePage>
         : '${queue.totalCount}';
 
     return Scaffold(
-      backgroundColor: SimpleUiColors.background,
+      backgroundColor: NativeUiColors.background,
       appBar: AppBar(
         title: GestureDetector(
           behavior: HitTestBehavior.opaque,
@@ -123,7 +123,7 @@ class _SimpleQueuePageState extends ConsumerState<SimpleQueuePage>
                 style: const TextStyle(
                   fontSize: 13,
                   fontWeight: FontWeight.w500,
-                  color: SimpleUiColors.textSecondary,
+                  color: NativeUiColors.textSecondary,
                   fontFeatures: [FontFeature.tabularFigures()],
                 ),
               ),
@@ -152,7 +152,7 @@ class _SimpleQueuePageState extends ConsumerState<SimpleQueuePage>
                     ? Icons.shuffle_on_rounded
                     : Icons.shuffle_rounded,
                 size: 22,
-                color: shuffleLocked ? accent : SimpleUiColors.textPrimary,
+                color: shuffleLocked ? accent : NativeUiColors.textPrimary,
               ),
             ),
           ),
@@ -163,7 +163,7 @@ class _SimpleQueuePageState extends ConsumerState<SimpleQueuePage>
           child: Divider(
             height: 1,
             thickness: 0.8,
-            color: SimpleUiColors.divider,
+            color: NativeUiColors.divider,
           ),
         ),
       ),
@@ -177,7 +177,7 @@ class _SimpleQueuePageState extends ConsumerState<SimpleQueuePage>
                     const Icon(
                       Icons.queue_music_rounded,
                       size: 44,
-                      color: SimpleUiColors.textMuted,
+                      color: NativeUiColors.textMuted,
                     ),
                     const SizedBox(height: 12),
                     Text(
@@ -185,7 +185,7 @@ class _SimpleQueuePageState extends ConsumerState<SimpleQueuePage>
                       textAlign: TextAlign.center,
                       style: const TextStyle(
                         fontSize: 14,
-                        color: SimpleUiColors.textSecondary,
+                        color: NativeUiColors.textSecondary,
                       ),
                     ),
                   ],
@@ -214,13 +214,13 @@ class _SimpleQueuePageState extends ConsumerState<SimpleQueuePage>
                         l10n.loadingQueueItem,
                         style: const TextStyle(
                           fontSize: 13,
-                          color: SimpleUiColors.textMuted,
+                          color: NativeUiColors.textMuted,
                         ),
                       ),
                     );
                   }
                   final isCurrent = queue.currentIndex == index;
-                  return _SimpleQueueRow(
+                  return _NativeQueueRow(
                     index: index,
                     item: item,
                     isCurrent: isCurrent,
@@ -242,8 +242,8 @@ class _SimpleQueuePageState extends ConsumerState<SimpleQueuePage>
   }
 }
 
-class _SimpleQueueRow extends StatelessWidget {
-  const _SimpleQueueRow({
+class _NativeQueueRow extends StatelessWidget {
+  const _NativeQueueRow({
     required this.index,
     required this.item,
     required this.isCurrent,
@@ -264,7 +264,7 @@ class _SimpleQueueRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final artist = l10n.localizeArtist(item.artistDisplay);
-    final spec = formatSimpleAudioTag(
+    final spec = formatNativeAudioTag(
       sampleRateHz: item.sampleRateHz,
       bitDepth: item.bitDepth,
       formatName: '',
@@ -280,7 +280,7 @@ class _SimpleQueueRow extends StatelessWidget {
             : Colors.transparent,
         child: Row(
           children: [
-            SimpleCoverArt(
+            NativeCoverArt(
               coverPath: item.thumbCoverPath,
               size: 44,
               borderRadius: 6,
@@ -299,7 +299,7 @@ class _SimpleQueueRow extends StatelessWidget {
                     style: TextStyle(
                       fontSize: 14.5,
                       fontWeight: isCurrent ? FontWeight.w700 : FontWeight.w500,
-                      color: isCurrent ? accent : SimpleUiColors.textPrimary,
+                      color: isCurrent ? accent : NativeUiColors.textPrimary,
                     ),
                   ),
                   const SizedBox(height: 2),
@@ -309,7 +309,7 @@ class _SimpleQueueRow extends StatelessWidget {
                     overflow: TextOverflow.ellipsis,
                     style: const TextStyle(
                       fontSize: 12,
-                      color: SimpleUiColors.textSecondary,
+                      color: NativeUiColors.textSecondary,
                       fontFeatures: [FontFeature.tabularFigures()],
                     ),
                   ),
@@ -322,7 +322,7 @@ class _SimpleQueueRow extends StatelessWidget {
               icon: const Icon(
                 Icons.close_rounded,
                 size: 18,
-                color: SimpleUiColors.textMuted,
+                color: NativeUiColors.textMuted,
               ),
             ),
           ],

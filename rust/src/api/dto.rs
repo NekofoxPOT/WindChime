@@ -532,6 +532,7 @@ pub struct PlaylistSummaryDto {
     pub source_path: Option<String>,
     pub track_count: u32,
     pub updated_at_ms: i64,
+    pub cover_paths: Vec<String>,
 }
 
 /// Result of deleting a track's source audio file (and optional sidecar `.lrc`).
