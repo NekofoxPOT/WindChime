@@ -210,7 +210,8 @@ pub fn import_m3u_as_internal(
     })
 }
 
-/// Exports a playlist's ordered tracks to a UTF-8 `.m3u` file with `#EXTM3U` / `#EXTINF` metadata.
+/// Exports a playlist's ordered tracks to a clean, comment-free UTF-8 `.m3u` file
+/// (one track path per line, no `#EXTM3U` / `#EXTINF` comment lines).
 ///
 /// When `relative_paths` is `true`, track locations are serialized relative to `base_dir`
 /// (or to `dest_path`'s parent directory when sharing a meaningful directory root, otherwise
@@ -249,14 +250,14 @@ pub fn export_playlist_m3u(
         None
     };
 
-    let mut content = String::from("#EXTM3U\n");
-    for (path, title, artist, duration_ms) in &entries {
-        let secs = duration_ms / 1000;
+    let mut content = String::new();
+    for (path, _title, _artist, _duration_ms) in &entries {
         let out_path = match &anchor {
             Some(base) => compute_relative_path(path, base).unwrap_or_else(|| path.clone()),
             None => path.clone(),
         };
-        content.push_str(&format!("#EXTINF:{secs},{artist} - {title}\n{out_path}\n"));
+        content.push_str(&out_path);
+        content.push('\n');
     }
 
     if let Some(parent) = dest_path.parent() {

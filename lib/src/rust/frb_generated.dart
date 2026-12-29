@@ -2777,13 +2777,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   EngineInitReportDto dco_decode_engine_init_report_dto(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 4)
-      throw Exception('unexpected arr length: expect 4 but see ${arr.length}');
+    if (arr.length != 5)
+      throw Exception('unexpected arr length: expect 5 but see ${arr.length}');
     return EngineInitReportDto(
       dbPath: dco_decode_String(arr[0]),
       coverCacheDir: dco_decode_String(arr[1]),
       schemaVersion: dco_decode_i_32(arr[2]),
       rootCount: dco_decode_u_32(arr[3]),
+      wasWarmReattach: dco_decode_bool(arr[4]),
     );
   }
 
@@ -3917,11 +3918,13 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_coverCacheDir = sse_decode_String(deserializer);
     var var_schemaVersion = sse_decode_i_32(deserializer);
     var var_rootCount = sse_decode_u_32(deserializer);
+    var var_wasWarmReattach = sse_decode_bool(deserializer);
     return EngineInitReportDto(
       dbPath: var_dbPath,
       coverCacheDir: var_coverCacheDir,
       schemaVersion: var_schemaVersion,
       rootCount: var_rootCount,
+      wasWarmReattach: var_wasWarmReattach,
     );
   }
 
@@ -5385,6 +5388,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_String(self.coverCacheDir, serializer);
     sse_encode_i_32(self.schemaVersion, serializer);
     sse_encode_u_32(self.rootCount, serializer);
+    sse_encode_bool(self.wasWarmReattach, serializer);
   }
 
   @protected

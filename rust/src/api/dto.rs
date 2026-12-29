@@ -443,6 +443,7 @@ pub struct EngineInitReportDto {
     pub cover_cache_dir: String,
     pub schema_version: i32,
     pub root_count: u32,
+    pub was_warm_reattach: bool,
 }
 
 /// Compile-time workspace diagnostics snapshot.

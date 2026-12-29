@@ -461,6 +461,7 @@ const AudioAdvancedOptionsDto kDefaultAudioAdvancedOptions =
 class UiPrefsState {
   const UiPrefsState({
     this.uiMode = WindChimeUiMode.fluid,
+    this.agilePauseAmbientOnStop = true,
     this.accentColor = kWindChimeSakuraPink,
     this.accentFromCover = false,
     this.fontDisplayMode = FontDisplayMode.auto,
@@ -514,6 +515,7 @@ class UiPrefsState {
   static const int defaultLyricsLineStaggerMs = 35;
 
   final WindChimeUiMode uiMode;
+  final bool agilePauseAmbientOnStop;
   final Color accentColor;
   final bool accentFromCover;
   final FontDisplayMode fontDisplayMode;
@@ -547,6 +549,7 @@ class UiPrefsState {
 
   UiPrefsState copyWith({
     WindChimeUiMode? uiMode,
+    bool? agilePauseAmbientOnStop,
     Color? accentColor,
     bool? accentFromCover,
     FontDisplayMode? fontDisplayMode,
@@ -578,6 +581,8 @@ class UiPrefsState {
   }) {
     return UiPrefsState(
       uiMode: uiMode ?? this.uiMode,
+      agilePauseAmbientOnStop:
+          agilePauseAmbientOnStop ?? this.agilePauseAmbientOnStop,
       accentColor: accentColor ?? this.accentColor,
       accentFromCover: accentFromCover ?? this.accentFromCover,
       fontDisplayMode: fontDisplayMode ?? this.fontDisplayMode,
@@ -841,11 +846,15 @@ class QueueNotifier extends Notifier<QueueViewState> {
   /// FIFO queue of optimistic `(from, to)` swaps already applied locally to `state.loadedItems`
   /// so Rust's matching `QueueEvent.reordered` confirmation does NOT swap them a second time!
   final List<(int, int)> _pendingOptimisticReorders = [];
+  /// FIFO queue of optimistic removals already applied locally so Rust's matching `QueueEvent.removed`
+  /// confirmation does NOT double-delete and preserves smooth FLIP animations on remaining rows.
+  final List<int> _pendingOptimisticRemovals = [];
   final Set<int> _inflightPageStarts = <int>{};
 
   @override
   QueueViewState build() {
     _pendingOptimisticReorders.clear();
+    _pendingOptimisticRemovals.clear();
     _inflightPageStarts.clear();
     return QueueViewState.initial();
   }
@@ -877,6 +886,7 @@ class QueueNotifier extends Notifier<QueueViewState> {
       snapshot: (items, totalCount, currentIndex, generationId) {
         if (generationId < state.generationId) return;
         _pendingOptimisticReorders.clear();
+        _pendingOptimisticRemovals.clear();
         _inflightPageStarts.clear();
         final resolvedTotal = totalCount > 0 ? totalCount : items.length;
         final map = <int, QueueItemDto>{};
@@ -919,6 +929,23 @@ class QueueNotifier extends Notifier<QueueViewState> {
       removed: (index, currentIndex, generationId) {
         if (generationId < state.generationId) return;
         _pendingOptimisticReorders.clear();
+        if (_pendingOptimisticRemovals.isNotEmpty &&
+            _pendingOptimisticRemovals.first == index) {
+          _pendingOptimisticRemovals.removeAt(0);
+          state = QueueViewState(
+            totalCount: state.totalCount,
+            loadedItems: state.loadedItems,
+            currentIndex: currentIndex,
+            generationId: generationId,
+          );
+          if (state.totalCount > 0 &&
+              currentIndex != null &&
+              !state.loadedItems.containsKey(currentIndex)) {
+            ensureIndexLoaded(currentIndex);
+          }
+          return;
+        }
+        _pendingOptimisticRemovals.clear();
         final next = <int, QueueItemDto>{};
         state.loadedItems.forEach((k, v) {
           if (k < index) {
@@ -943,6 +970,7 @@ class QueueNotifier extends Notifier<QueueViewState> {
       cleared: (generationId) {
         if (generationId < state.generationId) return;
         _pendingOptimisticReorders.clear();
+        _pendingOptimisticRemovals.clear();
         _inflightPageStarts.clear();
         state = QueueViewState(
           totalCount: 0,
@@ -1054,6 +1082,40 @@ class QueueNotifier extends Notifier<QueueViewState> {
     state = state.copyWith(
       loadedItems: Map<int, QueueItemDto>.unmodifiable(next),
       currentIndex: cur,
+    );
+  }
+
+  /// Optimistic local removal shifting all subsequent indices synchronously so rows
+  /// below glide smoothly upward via FLIP animations before Rust confirms.
+  void removeOptimistic(int index) {
+    if (index < 0 || index >= state.totalCount) return;
+    _pendingOptimisticRemovals.add(index);
+    final next = <int, QueueItemDto>{};
+    state.loadedItems.forEach((k, v) {
+      if (k < index) {
+        next[k] = v;
+      } else if (k > index) {
+        next[k - 1] = v;
+      }
+    });
+    final nextTotal = (state.totalCount - 1).clamp(0, 1 << 30);
+    int? cur = state.currentIndex;
+    bool clearCur = false;
+    if (nextTotal == 0) {
+      cur = null;
+      clearCur = true;
+    } else if (cur != null) {
+      if (cur > index) {
+        cur -= 1;
+      } else if (cur >= nextTotal) {
+        cur = nextTotal - 1;
+      }
+    }
+    state = state.copyWith(
+      totalCount: nextTotal,
+      loadedItems: Map<int, QueueItemDto>.unmodifiable(next),
+      currentIndex: cur,
+      clearCurrentIndex: clearCur,
     );
   }
 
@@ -1234,6 +1296,7 @@ class UiPrefsNotifier extends Notifier<UiPrefsState> {
 
   void hydrateFromSettings(List<SettingEntryDto> entries) {
     WindChimeUiMode uiMode = state.uiMode;
+    bool agilePauseAmbientOnStop = state.agilePauseAmbientOnStop;
     Color accent = state.accentColor;
     bool accentFromCover = state.accentFromCover;
     FontDisplayMode fontDisplayMode = state.fontDisplayMode;
@@ -1262,6 +1325,10 @@ class UiPrefsNotifier extends Notifier<UiPrefsState> {
       switch (entry.key) {
         case 'ui.theme_mode':
           uiMode = WindChimeUiMode.fromKey(entry.value);
+          break;
+        case 'ui.agile_pause_ambient_on_stop':
+          agilePauseAmbientOnStop =
+              entry.value != 'false' && entry.value != '0';
           break;
         case 'ui.active_color':
         case 'active_color':
@@ -1381,6 +1448,7 @@ class UiPrefsNotifier extends Notifier<UiPrefsState> {
 
     state = state.copyWith(
       uiMode: uiMode,
+      agilePauseAmbientOnStop: agilePauseAmbientOnStop,
       accentColor: accent,
       accentFromCover: accentFromCover,
       fontDisplayMode: fontDisplayMode,
@@ -1412,6 +1480,15 @@ class UiPrefsNotifier extends Notifier<UiPrefsState> {
     if (state.uiMode == mode) return;
     state = state.copyWith(uiMode: mode);
     await _persistSetting('ui.theme_mode', mode.key);
+  }
+
+  Future<void> setAgilePauseAmbientOnStop(bool enabled) async {
+    if (state.agilePauseAmbientOnStop == enabled) return;
+    state = state.copyWith(agilePauseAmbientOnStop: enabled);
+    await _persistSetting(
+      'ui.agile_pause_ambient_on_stop',
+      enabled ? 'true' : 'false',
+    );
   }
 
   Future<void> setSleepStopAfterCurrent(bool enabled) async {
@@ -1501,6 +1578,16 @@ class UiPrefsNotifier extends Notifier<UiPrefsState> {
   Future<void> setLyricsPriority(LyricsSourcePriorityDto priority) async {
     if (state.lyricsPriority == priority) return;
     state = state.copyWith(lyricsPriority: priority);
+    final activeTrackId = ref.read(playbackProvider).track?.id;
+    if (activeTrackId != null) {
+      unawaited(
+        ref.read(trackLyricsProvider.notifier).loadForTrack(
+              activeTrackId,
+              priority,
+              forceReload: true,
+            ),
+      );
+    }
     await _persistSetting(
       'ui.lyrics_priority',
       priority == LyricsSourcePriorityDto.lrcFirst ? 'lrc' : 'embedded',
@@ -2090,8 +2177,10 @@ class WindChimeEngineController {
         _ref
             .read(shellNavigationProvider.notifier)
             .openModal(ActiveModalKind.onboarding);
-      } else if (_ref.read(uiPrefsProvider).scanOnLaunch &&
+      } else if (!report.wasWarmReattach &&
+          _ref.read(uiPrefsProvider).scanOnLaunch &&
           report.rootCount > 0) {
+        // Strictly skip launch quick-scan on warm Activity re-attach (e.g. OEM font/theme reload)!
         unawaited(rust_lib.startScan(fullRescan: false));
       }
     } catch (err) {
@@ -2131,6 +2220,13 @@ class WindChimeEngineController {
         _ref
             .read(queueProvider.notifier)
             .syncCurrentIndex(ev.queueIndex, ev.generationId);
+        // Centralized global lyrics sync across ALL themes (Fluid / Native / Agile — W48)!
+        unawaited(
+          _ref.read(trackLyricsProvider.notifier).loadForTrack(
+                ev.track?.id,
+                _ref.read(uiPrefsProvider).lyricsPriority,
+              ),
+        );
         _syncAndroidNotification(reason: 'track');
         _refreshDiagnostics();
       }),

@@ -13,6 +13,7 @@ import 'package:windchime/src/rust/api/commands/playback.dart' as rust_pb;
 import 'package:windchime/src/rust/api/dto.dart';
 import 'package:windchime/ui/fluid_ui/theme/windchime_glass_theme.dart';
 import 'package:windchime/ui/fluid_ui/theme/windchime_motion.dart';
+import 'package:windchime/ui/fluid_ui/widgets/feather_mask.dart';
 import 'package:windchime/ui/fluid_ui/widgets/glass_container.dart';
 import 'package:windchime/ui/fluid_ui/widgets/tactile_glass_button.dart';
 import 'package:windchime/ui/fluid_ui/widgets/windchime_icons.dart';
@@ -317,21 +318,21 @@ class _WindChimeTrackDetailCardOverlayState
         final sigma = (progress * 10.0).clamp(0.0, 10.0);
         final isInteractive = widget.trackId != null;
 
+        // Fluid #5: Equal inset on all 4 edges inside the parent Library glass card;
+        // overflowing metadata scrolls smoothly inside.
         final Widget cardLayer = Container(
           color: Colors.black.withValues(alpha: 0.02 * progress),
-          alignment: Alignment.center,
-          padding: const EdgeInsets.symmetric(horizontal: 14),
+          padding: const EdgeInsets.all(14),
           child: Opacity(
             opacity: progress,
             child: GestureDetector(
               onTap: () {},
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 296, minWidth: 256),
+              child: SizedBox.expand(
                 child: WindChimeGlassContainer(
                   borderRadius: BorderRadius.circular(20),
                   padding: const EdgeInsets.symmetric(
                     horizontal: 18,
-                    vertical: 20,
+                    vertical: 6,
                   ),
                   child: _buildInner(glass, l10n),
                 ),
@@ -404,12 +405,17 @@ class _WindChimeTrackDetailCardOverlayState
         ? detail.codec.trim().toUpperCase()
         : detail.format.name.toUpperCase();
 
-    return SingleChildScrollView(
-      physics: const BouncingScrollPhysics(),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
+    return WindChimeFeatherMask(
+      preset: WindChimeFeatherPreset.vertical25,
+      child: SingleChildScrollView(
+        physics: const BouncingScrollPhysics(
+          parent: AlwaysScrollableScrollPhysics(),
+        ),
+        padding: const EdgeInsets.symmetric(vertical: 14),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
           Text(
             detail.title.isNotEmpty ? detail.title : fileStem,
             textAlign: TextAlign.center,
@@ -472,6 +478,7 @@ class _WindChimeTrackDetailCardOverlayState
             glass,
           ),
         ],
+      ),
       ),
     );
   }

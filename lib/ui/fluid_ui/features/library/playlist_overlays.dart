@@ -5,7 +5,6 @@ import 'dart:ui';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:windchime/core/l10n/windchime_l10n.dart';
-import 'package:windchime/core/platform/platform_bridge.dart';
 import 'package:windchime/core/platform/playlist_exporter.dart';
 import 'package:windchime/core/platform/windchime_haptics.dart';
 import 'package:windchime/core/state/navigation_state.dart';
@@ -132,9 +131,16 @@ class _WindChimeCreatePlaylistOverlayState
     WindChimeHaptics.tap();
     setState(() => _busy = true);
     try {
-      final stagedPath = await WindChimePlatformBridge.instance
-          .pickDocumentWithSaf();
+      final stagedPath = await pickM3uPlaylistDocumentWithSaf();
       if (stagedPath == null || stagedPath.isEmpty) {
+        return;
+      }
+      if (!isAllowedM3uPlaylistPath(stagedPath)) {
+        if (mounted) {
+          ref
+              .read(toastProvider.notifier)
+              .show(l10n.playlistImportedInvalidToast);
+        }
         return;
       }
       final customName = _nameCtrl.text.trim();
@@ -588,6 +594,7 @@ class _WindChimePlaylistDetailOverlayState
   PlaylistSummaryDto? _cachedPlaylist;
   bool _lastRenaming = false;
   bool _lastExportPicking = false;
+  bool _lastDeletingConfirm = false;
 
   @override
   void initState() {
@@ -604,6 +611,7 @@ class _WindChimePlaylistDetailOverlayState
             _cachedPlaylist = null;
             _lastRenaming = false;
             _lastExportPicking = false;
+            _lastDeletingConfirm = false;
           });
         }
       });
@@ -689,18 +697,12 @@ class _WindChimePlaylistDetailOverlayState
   }
 
   void _handleDelete(PlaylistSummaryDto pl, WindChimeL10n l10n) {
+    // Fluid #3: Delete confirmation stays cleanly inline inside the current modal card
+    // instead of opening a fullscreen dialog!
     WindChimeHaptics.heavy();
-    ref.read(shellNavigationProvider.notifier).openConfirmDialog(
-      ConfirmDialogPayload(
-        title: l10n.confirmDeletePlaylistTitle,
-        message: l10n.confirmDeletePlaylistMessage(pl.name),
-        confirmLabel: l10n.deletePlaylistBtn,
-        isDestructive: true,
-        onConfirm: () {
-          unawaited(_executeDelete(pl.id, l10n));
-        },
-      ),
-    );
+    ref
+        .read(shellNavigationProvider.notifier)
+        .setPlaylistDeletingConfirm(true);
   }
 
   Future<void> _executeDelete(int playlistId, WindChimeL10n l10n) async {
@@ -736,18 +738,29 @@ class _WindChimePlaylistDetailOverlayState
             s.playlistExportPicking,
       ),
     );
+    final bool liveDeletingConfirm = ref.watch(
+      shellNavigationProvider.select(
+        (s) =>
+            s.activeModal == ActiveModalKind.playlistDetail &&
+            s.playlistDeletingConfirm,
+      ),
+    );
     // Freeze last visible body while closing so the closing fade doesn't abruptly swap
     // back to the menu mid-shrink; unfocus keyboard when stepping back from rename.
     final bool renaming = widget.playlist != null ? liveRenaming : _lastRenaming;
     final bool exportPicking = widget.playlist != null
         ? liveExportPicking
         : _lastExportPicking;
+    final bool deletingConfirm = widget.playlist != null
+        ? liveDeletingConfirm
+        : _lastDeletingConfirm;
     if (widget.playlist != null) {
       if (_lastRenaming && !liveRenaming) {
         FocusManager.instance.primaryFocus?.unfocus();
       }
       _lastRenaming = liveRenaming;
       _lastExportPicking = liveExportPicking;
+      _lastDeletingConfirm = liveDeletingConfirm;
     }
 
     final double keyboardLift = (MediaQuery.viewInsetsOf(context).bottom * 0.35)
@@ -813,46 +826,36 @@ class _WindChimePlaylistDetailOverlayState
               },
               child: GestureDetector(
                 onTap: () {},
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(
-                    maxWidth: 286,
-                    minWidth: 244,
-                  ),
+                // Fixed width eliminates horizontal morph/deformation when switching
+                // between Menu / Rename / Export / Inline Delete views (Fluid #2)!
+                child: SizedBox(
+                  width: 280,
                   child: WindChimeGlassContainer(
                     borderRadius: BorderRadius.circular(20),
                     padding: const EdgeInsets.fromLTRB(18, 20, 18, 18),
                     child: AnimatedSize(
-                      duration: const Duration(milliseconds: 220),
+                      duration: const Duration(milliseconds: 200),
                       curve: Curves.easeOutCubic,
                       alignment: Alignment.topCenter,
-                      child: AnimatedSwitcher(
-                        duration: const Duration(milliseconds: 180),
-                        switchInCurve: Curves.easeOutCubic,
-                        switchOutCurve: Curves.easeInCubic,
-                        layoutBuilder: (currentChild, previousChildren) {
-                          return Stack(
-                            alignment: Alignment.topCenter,
-                            children: [
-                              ...previousChildren,
-                              ?currentChild,
-                            ],
-                          );
-                        },
-                        child: renaming
-                            ? KeyedSubtree(
-                                key: const ValueKey<String>('pl_rename_body'),
-                                child: _buildRenameBody(pl, glass, l10n),
-                              )
-                            : exportPicking
-                            ? KeyedSubtree(
-                                key: const ValueKey<String>('pl_export_body'),
-                                child: _buildExportModeBody(pl, glass, l10n),
-                              )
-                            : KeyedSubtree(
-                                key: const ValueKey<String>('pl_menu_body'),
-                                child: _buildMenuBody(pl, glass, l10n),
-                              ),
-                      ),
+                      child: renaming
+                          ? KeyedSubtree(
+                              key: const ValueKey<String>('pl_rename_body'),
+                              child: _buildRenameBody(pl, glass, l10n),
+                            )
+                          : exportPicking
+                          ? KeyedSubtree(
+                              key: const ValueKey<String>('pl_export_body'),
+                              child: _buildExportModeBody(pl, glass, l10n),
+                            )
+                          : deletingConfirm
+                          ? KeyedSubtree(
+                              key: const ValueKey<String>('pl_delete_body'),
+                              child: _buildDeleteConfirmBody(pl, glass, l10n),
+                            )
+                          : KeyedSubtree(
+                              key: const ValueKey<String>('pl_menu_body'),
+                              child: _buildMenuBody(pl, glass, l10n),
+                            ),
                     ),
                   ),
                 ),
@@ -860,6 +863,116 @@ class _WindChimePlaylistDetailOverlayState
             ),
         ),
       ),
+    );
+  }
+
+  Widget _buildDeleteConfirmBody(
+    PlaylistSummaryDto pl,
+    WindChimeGlassTheme glass,
+    WindChimeL10n l10n,
+  ) {
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Row(
+          children: [
+            WindChimeTactileButton(
+              useGlassContainer: true,
+              width: 30,
+              height: 30,
+              minTouchSize: 32,
+              circularHitTest: true,
+              borderRadius: BorderRadius.circular(15),
+              pressedScale: WindChimeMotion.scaleButtonPress,
+              onTap: () {
+                WindChimeHaptics.tap();
+                ref
+                    .read(shellNavigationProvider.notifier)
+                    .setPlaylistDeletingConfirm(false);
+              },
+              builder: (_, fg, _) => WindChimeIcon(
+                WindChimeIconData.chevronBack,
+                size: 16,
+                color: fg,
+              ),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Text(
+                l10n.confirmDeletePlaylistTitle,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 15,
+                  fontWeight: FontWeight.w700,
+                  color: glass.foregroundStrongColor,
+                ),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 12),
+        Text(
+          l10n.confirmDeletePlaylistMessage(pl.name),
+          style: TextStyle(
+            fontSize: 12.5,
+            height: 1.45,
+            color: glass.foregroundMutedColor,
+          ),
+        ),
+        const SizedBox(height: 16),
+        Row(
+          children: [
+            Expanded(
+              child: WindChimeTactileButton(
+                useGlassContainer: true,
+                width: double.infinity,
+                height: 38,
+                minTouchSize: 38,
+                borderRadius: BorderRadius.circular(19),
+                onTap: () {
+                  WindChimeHaptics.tap();
+                  ref
+                      .read(shellNavigationProvider.notifier)
+                      .setPlaylistDeletingConfirm(false);
+                },
+                builder: (_, _, _) => Text(
+                  l10n.cancel,
+                  style: TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
+                    color: glass.foregroundStrongColor,
+                  ),
+                ),
+              ),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: WindChimeTactileButton(
+                key: const ValueKey<String>('playlist_confirm_delete_btn'),
+                useGlassContainer: true,
+                width: double.infinity,
+                height: 38,
+                minTouchSize: 38,
+                borderRadius: BorderRadius.circular(19),
+                onTap: () {
+                  WindChimeHaptics.heavy();
+                  unawaited(_executeDelete(pl.id, l10n));
+                },
+                builder: (_, _, _) => const Text(
+                  '删除',
+                  style: TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w700,
+                    color: Color(0xFFE05263),
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ],
     );
   }
 
@@ -1077,15 +1190,14 @@ class _WindChimePlaylistDetailOverlayState
           width: double.infinity,
           height: 38,
           minTouchSize: 38,
-          isActive: true,
           borderRadius: BorderRadius.circular(19),
           onTap: () => unawaited(_handleRenameSubmit(pl, l10n)),
-          builder: (_, fg, _) => Text(
+          builder: (_, _, _) => Text(
             l10n.saveBtn,
             style: TextStyle(
               fontSize: 13,
               fontWeight: FontWeight.w700,
-              color: fg,
+              color: glass.foregroundStrongColor,
             ),
           ),
         ),

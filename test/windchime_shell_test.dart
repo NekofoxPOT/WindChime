@@ -140,8 +140,12 @@ void main() {
       await settleFrames();
       expect(find.text(WindChimeCopy.menuAboutEasterEgg), findsOneWidget);
 
-      // Switch language to English and verify bilingual brand/UI & English About credits
+      // Switch language via dedicated Language submenu (Global #1)
+      await tester.tap(find.text('语言 / Language'));
+      await settleFrames();
       await tester.tap(find.text('English'));
+      await settleFrames();
+      await tester.tap(find.bySemanticsLabel('Back'));
       await settleFrames();
       expect(find.text('Settings'), findsOneWidget);
       expect(find.text('UI Settings'), findsOneWidget);
@@ -156,8 +160,13 @@ void main() {
       await tester.tap(find.bySemanticsLabel('Back'));
       await settleFrames();
 
-      // Switch back to Chinese before navigating to Page 2 Library
+      // Switch back to Chinese before navigating to Page 2 Library (Global #1 keeps both labels!)
+      await tester.tap(find.text('Language / 语言'));
+      await settleFrames();
       await tester.tap(find.text('中文'));
+      await settleFrames();
+      await tester.tap(find.bySemanticsLabel('返回'));
+      await settleFrames();
       await settleFrames();
 
       // Switch to Page 2 Library -> verify tabs, staggered 4-dot menu (`列表选项` + `快速扫描`), Search shielded

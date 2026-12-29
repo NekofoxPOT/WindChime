@@ -10,6 +10,7 @@ import 'package:windchime/core/state/windchime_state.dart';
 import 'package:windchime/core/l10n/windchime_copywriting.dart';
 import 'package:windchime/core/ui_host/windchime_ui_mode.dart';
 import 'package:windchime/core/ui_host/windchime_ui_registry.dart';
+import 'package:windchime/ui/agile_ui/widgets/agile_spring_scroll.dart';
 import 'package:windchime/ui/fluid_ui/theme/windchime_glass_theme.dart';
 import 'package:windchime/core/l10n/windchime_l10n.dart';
 import 'package:windchime/ui/fluid_ui/theme/windchime_motion.dart';
@@ -2004,14 +2005,63 @@ void main() {
         await tester.tap(find.text('设置'));
         await tester.pumpAndSettle();
         expect(container.read(shellNavigationProvider).activePage, ShellPageIndex.settings);
+        // Language submenu opens cleanly
+        await tester.tap(find.byKey(const ValueKey<String>('native_open_language')));
+        await tester.pumpAndSettle();
+        expect(container.read(shellNavigationProvider).settingsSubPage, SettingsSubPage.language);
+        expect(find.byKey(const ValueKey<String>('native_lang_opt_en')), findsOneWidget);
+        container.read(shellNavigationProvider.notifier).consumeBack();
+        await tester.pumpAndSettle();
+        expect(container.read(shellNavigationProvider).settingsSubPage, SettingsSubPage.root);
+
+        await tester.tap(find.byKey(const ValueKey<String>('native_open_ui_settings')));
+        await tester.pumpAndSettle();
+        // Custom accent color picker button present; tap-cover-to-lyrics switch removed
+        expect(find.byKey(const ValueKey<String>('native_custom_accent_btn')), findsOneWidget);
+        expect(find.text('点按封面切换歌词'), findsNothing);
+        await tester.tap(find.byKey(const ValueKey<String>('native_open_theme_picker')));
+        await tester.pumpAndSettle();
         expect(find.byKey(const ValueKey<String>('native_theme_mode_fluid_ui')), findsOneWidget);
         expect(find.byKey(const ValueKey<String>('native_confirm_theme_btn')), findsOneWidget);
         expect(find.byType(BackdropFilter), findsNothing);
+
+        // Verify Player inline expanding volume bar & Back does NOT close lyrics in native_ui
+        container.read(shellNavigationProvider.notifier).landOnThemeHome(ShellPageIndex.player);
+        await tester.pumpAndSettle();
+        container.read(shellNavigationProvider.notifier).setPlayerLyricsVisible(true);
+        await tester.pumpAndSettle();
+        expect(
+          container.read(shellNavigationProvider.notifier).consumeBack(consumeLyricsOnBack: false),
+          isFalse,
+        );
+        expect(container.read(shellNavigationProvider).playerLyricsVisible, isTrue);
+        await tester.tap(find.byKey(const ValueKey<String>('native_player_volume_btn')));
+        await tester.pumpAndSettle();
+        expect(find.byType(Slider), findsWidgets);
       },
     );
 
+    test('Phase 3 navigation home routing & Agile ambient flow preference', () async {
+      final container = ProviderContainer();
+      addTearDown(container.dispose);
+      final nav = container.read(shellNavigationProvider.notifier);
+
+      nav.openSettingsSubPage(SettingsSubPage.language);
+      nav.landOnThemeHome(ShellPageIndex.queue);
+      expect(container.read(shellNavigationProvider).activePage, ShellPageIndex.queue);
+      expect(container.read(shellNavigationProvider).settingsSubPage, SettingsSubPage.root);
+
+      expect(container.read(uiPrefsProvider).agilePauseAmbientOnStop, isTrue);
+      await container.read(uiPrefsProvider.notifier).setAgilePauseAmbientOnStop(false);
+      expect(container.read(uiPrefsProvider).agilePauseAmbientOnStop, isFalse);
+      container.read(uiPrefsProvider.notifier).hydrateFromSettings(const [
+        SettingEntryDto(key: 'ui.agile_pause_ambient_on_stop', value: 'true'),
+      ]);
+      expect(container.read(uiPrefsProvider).agilePauseAmbientOnStop, isTrue);
+    });
+
     testWidgets(
-      'agile_ui renders split dock with expandable detail mode, one-shot Player morph, exposed controls & full Fluid-style Settings',
+      'agile_ui renders split dock with Queue root, icon tabs on expand, Sleep-Timer-style Player morph & 2x2 Theme Picker',
       (tester) async {
         tester.view.physicalSize = const Size(412, 915);
         tester.view.devicePixelRatio = 1.0;
@@ -2034,17 +2084,28 @@ void main() {
         expect(find.byKey(const ValueKey<String>('agile_mini_disc')), findsOneWidget);
         expect(find.byType(BackdropFilter), findsNothing);
 
-        // Pull mini_disc slightly left (inward) -> expands Detail Mode showing info area
+        // Pull mini_disc slightly left (inward) -> expands Detail Mode & turns nav tabs into icons!
         await tester.drag(
           find.byKey(const ValueKey<String>('agile_mini_disc')),
           const Offset(-56, 0),
         );
-        await tester.pumpAndSettle();
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 360));
         expect(find.byKey(const ValueKey<String>('agile_mini_disc_info')), findsOneWidget);
+        expect(find.byKey(const ValueKey<String>('agile_tab_icon_播放列表')), findsOneWidget);
+        // Right Mode expanded: Title strictly to the LEFT of Circle (`[ Title | ● ]`)!
+        final rightInfoX = tester.getCenter(
+          find.byKey(const ValueKey<String>('agile_mini_disc_info')),
+        ).dx;
+        final rightDiscX = tester.getCenter(
+          find.byKey(const ValueKey<String>('agile_mini_disc')),
+        ).dx;
+        expect(rightInfoX, lessThan(rightDiscX));
 
-        // Tap title/artist info area in Detail Mode -> opens seamless 1-shot Player overlay
+        // Tap title/artist info area in Detail Mode -> opens seamless blooming Player overlay
         await tester.tap(find.byKey(const ValueKey<String>('agile_mini_disc_info')));
-        await tester.pumpAndSettle();
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 560));
         expect(find.byKey(const ValueKey<String>('agile_player_close')), findsOneWidget);
         // Exposed controls directly on Player page (Timer, Lyrics, Volume, Pipeline — zero ⋮ menu!)
         expect(find.byKey(const ValueKey<String>('agile_player_timer_btn')), findsOneWidget);
@@ -2055,36 +2116,331 @@ void main() {
 
         // Collapse back to dock
         await tester.tap(find.byKey(const ValueKey<String>('agile_player_close')));
-        await tester.pumpAndSettle();
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 500));
         expect(find.byKey(const ValueKey<String>('agile_player_close')), findsNothing);
 
-        // Push Detail Mode slightly right -> collapses back to Circle Mode
+        // Push Detail Mode slightly right -> collapses back to Circle Mode (text tabs return!)
         await tester.drag(
           find.byKey(const ValueKey<String>('agile_mini_disc')),
           const Offset(56, 0),
         );
-        await tester.pumpAndSettle();
-        expect(find.byKey(const ValueKey<String>('agile_mini_disc_info')), findsNothing);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 360));
+        expect(find.byKey(const ValueKey<String>('agile_mini_disc_info_slot')), findsNothing);
 
-        // Switch pill tabs: 播放列表 -> 设置 -> UI 设置 -> verify theme switcher + confirm button
+        // Drag Music Circle across dock to Left side (mid-left, not edge) -> lands Left EXPANDED (`[ ● | Title ]`)!
+        await tester.drag(
+          find.byKey(const ValueKey<String>('agile_mini_disc')),
+          const Offset(-260, 0),
+        );
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 360));
+        expect(find.byKey(const ValueKey<String>('agile_mini_disc_info')), findsOneWidget);
+        final leftDiscX = tester.getCenter(
+          find.byKey(const ValueKey<String>('agile_mini_disc')),
+        ).dx;
+        final leftInfoX = tester.getCenter(
+          find.byKey(const ValueKey<String>('agile_mini_disc_info')),
+        ).dx;
+        expect(leftDiscX, lessThan(leftInfoX));
+
+        // Push Left Expanded flush into far-left screen edge -> collapses to Left Circle Mode!
+        await tester.drag(
+          find.byKey(const ValueKey<String>('agile_mini_disc_info')),
+          const Offset(-80, 0),
+        );
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 360));
+        expect(find.byKey(const ValueKey<String>('agile_mini_disc_info_slot')), findsNothing);
+
+        // Drag Left Circle back across dock to mid-right -> lands Right EXPANDED (`[ Title | ● ]`)!
+        await tester.drag(
+          find.byKey(const ValueKey<String>('agile_mini_disc')),
+          const Offset(260, 0),
+        );
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 360));
+        expect(find.byKey(const ValueKey<String>('agile_mini_disc_info')), findsOneWidget);
+        expect(
+          tester.getCenter(find.byKey(const ValueKey<String>('agile_mini_disc_info'))).dx,
+          lessThan(tester.getCenter(find.byKey(const ValueKey<String>('agile_mini_disc'))).dx),
+        );
+
+        // Push Right Expanded flush right -> collapses back to Right Circle Mode (text tabs return!)
+        await tester.drag(
+          find.byKey(const ValueKey<String>('agile_mini_disc_info')),
+          const Offset(80, 0),
+        );
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 360));
+        expect(find.byKey(const ValueKey<String>('agile_mini_disc_info_slot')), findsNothing);
+
+        // Switch pill tabs: 播放列表 -> 设置 -> UI 设置 -> 切换主题 2x2 子页
         await tester.tap(find.descendant(
           of: find.byKey(const ValueKey<String>('agile_nav_pill')),
           matching: find.text('播放列表'),
         ));
-        await tester.pumpAndSettle();
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 360));
         expect(container.read(shellNavigationProvider).activePage, ShellPageIndex.queue);
 
         await tester.tap(find.descendant(
           of: find.byKey(const ValueKey<String>('agile_nav_pill')),
           matching: find.text('设置'),
         ));
-        await tester.pumpAndSettle();
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 360));
         expect(container.read(shellNavigationProvider).activePage, ShellPageIndex.settings);
         await tester.tap(find.byKey(const ValueKey<String>('agile_settings_ui_btn')));
-        await tester.pumpAndSettle();
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 360));
+        await tester.tap(find.byKey(const ValueKey<String>('agile_open_theme_picker')));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 360));
         expect(find.byKey(const ValueKey<String>('agile_theme_mode_fluid_ui')), findsOneWidget);
         expect(find.byKey(const ValueKey<String>('agile_confirm_theme_btn')), findsOneWidget);
       },
     );
+
+    testWidgets(
+      'Phase 4 native_ui centers Play/Pause button symmetrically and exposes custom sleep timer H/M steppers',
+      (tester) async {
+        tester.view.physicalSize = const Size(412, 915);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.reset);
+
+        final container = ProviderContainer();
+        addTearDown(container.dispose);
+        container.read(uiPrefsProvider.notifier).hydrateFromSettings(const [
+          SettingEntryDto(key: 'ui.theme_mode', value: 'native_ui'),
+          SettingEntryDto(key: 'ui.language', value: 'zh'),
+          SettingEntryDto(key: 'app.onboarding_done', value: 'true'),
+        ]);
+
+        await tester.pumpWidget(
+          WindChimeApp(container: container, autoStartEngine: false),
+        );
+        await tester.pumpAndSettle();
+
+        container
+            .read(shellNavigationProvider.notifier)
+            .landOnThemeHome(ShellPageIndex.player);
+        await tester.pumpAndSettle();
+
+        final playFinder = find.byKey(
+          const ValueKey<String>('native_player_play_btn'),
+        );
+        expect(playFinder, findsOneWidget);
+        final playCenter = tester.getCenter(playFinder);
+        // Full 412px viewport center = 206.0px (with symmetric horizontal padding -> Play sits dead-center!)
+        expect((playCenter.dx - 206.0).abs(), lessThanOrEqualTo(1.0));
+
+        // Open sleep timer sheet -> verify custom H/M steppers exist and respond
+        await tester.tap(find.byIcon(Icons.timer_outlined));
+        await tester.pumpAndSettle();
+        expect(
+          find.byKey(const ValueKey<String>('native_timer_custom_box')),
+          findsOneWidget,
+        );
+        await tester.tap(
+          find.byKey(const ValueKey<String>('native_timer_hour_plus')),
+        );
+        await tester.pump();
+        expect(find.text('01 时'), findsOneWidget);
+        await tester.tap(
+          find.byKey(const ValueKey<String>('native_timer_min_plus')),
+        );
+        await tester.pump();
+        expect(find.text('31 分'), findsOneWidget);
+      },
+    );
+
+    testWidgets(
+      'Phase 4 agile_ui circular cover morphs into Apple Music lyrics mode with locked bottom capsule and edge return',
+      (tester) async {
+        tester.view.physicalSize = const Size(412, 915);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.reset);
+
+        final container = ProviderContainer();
+        addTearDown(container.dispose);
+        container.read(uiPrefsProvider.notifier).hydrateFromSettings(const [
+          SettingEntryDto(key: 'ui.theme_mode', value: 'agile_ui'),
+          SettingEntryDto(key: 'ui.language', value: 'zh'),
+          SettingEntryDto(key: 'app.onboarding_done', value: 'true'),
+        ]);
+
+        await tester.pumpWidget(
+          WindChimeApp(container: container, autoStartEngine: false),
+        );
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 200));
+
+        // Open Player overlay
+        await tester.tap(find.byKey(const ValueKey<String>('agile_mini_disc')));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 520));
+
+        // Default Mode renders circular album cover (`ClipOval`)
+        final coverFinder = find.byKey(const ValueKey<String>('agile_cover_box'));
+        expect(coverFinder, findsOneWidget);
+        expect(
+          find.descendant(of: coverFinder, matching: find.byType(ClipOval)),
+          findsWidgets,
+        );
+
+        // Tap Lyrics button -> 1-shot morph into Apple Music Lyrics Mode with bottom expanded capsule
+        await tester.tap(
+          find.byKey(const ValueKey<String>('agile_player_lyrics_btn')),
+        );
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 520));
+
+        expect(
+          find.byKey(const ValueKey<String>('agile_apple_lyrics_pane')),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const ValueKey<String>('agile_lyrics_disc_info')),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const ValueKey<String>('agile_lyrics_left_edge')),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const ValueKey<String>('agile_lyrics_right_edge')),
+          findsOneWidget,
+        );
+
+        // Tap left edge zone -> returns smoothly back to Default Mode
+        await tester.tap(
+          find.byKey(const ValueKey<String>('agile_lyrics_left_edge')),
+        );
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 480));
+        expect(
+          find.byKey(const ValueKey<String>('agile_cover_box')),
+          findsOneWidget,
+        );
+
+        // Pull DOWN directly on the circular cover -> stays mounted mid-drag & enters Lyrics Mode!
+        await tester.drag(
+          find.byKey(const ValueKey<String>('agile_cover_box')),
+          const Offset(0, 170),
+        );
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 480));
+        expect(
+          find.byKey(const ValueKey<String>('agile_apple_lyrics_pane')),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const ValueKey<String>('agile_lyrics_disc_info')),
+          findsOneWidget,
+        );
+        // Right Mode lyrics capsule: Title strictly LEFT of Circle (`[ Title | ● ]`)!
+        expect(
+          tester.getCenter(find.byKey(const ValueKey<String>('agile_lyrics_disc_info'))).dx,
+          lessThan(tester.getCenter(find.byKey(const ValueKey<String>('agile_lyrics_disc'))).dx),
+        );
+      },
+    );
+
+    testWidgets(
+      'Phase 4 AgileSpringScrollController stays bounded & orderly during rapid oscillating scroll impulses',
+      (tester) async {
+        final scrollCtrl = ScrollController();
+        addTearDown(scrollCtrl.dispose);
+        late AgileSpringScrollController spring;
+
+        await tester.pumpWidget(
+          MaterialApp(
+            home: Scaffold(
+              body: Builder(
+                builder: (context) => _SpringTestHarness(
+                  scrollController: scrollCtrl,
+                  onCreated: (c) => spring = c,
+                ),
+              ),
+            ),
+          ),
+        );
+
+        spring.setAnchorIndex(0);
+        // Simulate rapid erratic back-and-forth dragging across the list
+        for (int i = 0; i < 8; i++) {
+          final dy = i.isEven ? 18.0 : -18.0;
+          spring.handleNotification(
+            ScrollUpdateNotification(
+              metrics: FixedScrollMetrics(
+                minScrollExtent: 0,
+                maxScrollExtent: 1000,
+                pixels: 100 + dy,
+                viewportDimension: 400,
+                axisDirection: AxisDirection.down,
+                devicePixelRatio: 1.0,
+              ),
+              context: tester.element(find.byType(Scaffold)),
+              scrollDelta: dy,
+            ),
+          );
+          await tester.pump(const Duration(milliseconds: 16));
+          for (int k = 1; k <= AgileSpringScrollController.kChainDepth; k++) {
+            expect(spring.offsetForIndex(k).abs(), lessThanOrEqualTo(7.501));
+            expect(
+              (spring.offsetForIndex(k) - spring.offsetForIndex(k - 1)).abs(),
+              lessThanOrEqualTo(2.201),
+            );
+          }
+        }
+
+        // Simulate ~800ms of 60Hz frames so the critically damped chain settles cleanly to 0
+        for (int f = 0; f < 50; f++) {
+          await tester.pump(const Duration(milliseconds: 16));
+        }
+        for (int k = 0; k <= AgileSpringScrollController.kChainDepth; k++) {
+          expect(spring.offsetForIndex(k).abs(), lessThan(0.05));
+        }
+      },
+    );
   });
+}
+
+class _SpringTestHarness extends StatefulWidget {
+  const _SpringTestHarness({
+    required this.scrollController,
+    required this.onCreated,
+  });
+
+  final ScrollController scrollController;
+  final ValueChanged<AgileSpringScrollController> onCreated;
+
+  @override
+  State<_SpringTestHarness> createState() => _SpringTestHarnessState();
+}
+
+class _SpringTestHarnessState extends State<_SpringTestHarness>
+    with SingleTickerProviderStateMixin {
+  late final AgileSpringScrollController _ctrl;
+
+  @override
+  void initState() {
+    super.initState();
+    _ctrl = AgileSpringScrollController(
+      vsync: this,
+      scrollController: widget.scrollController,
+    );
+    widget.onCreated(_ctrl);
+  }
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => const SizedBox.shrink();
 }

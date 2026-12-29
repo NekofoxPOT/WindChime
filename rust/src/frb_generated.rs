@@ -2767,11 +2767,13 @@ impl SseDecode for crate::api::dto::EngineInitReportDto {
         let mut var_coverCacheDir = <String>::sse_decode(deserializer);
         let mut var_schemaVersion = <i32>::sse_decode(deserializer);
         let mut var_rootCount = <u32>::sse_decode(deserializer);
+        let mut var_wasWarmReattach = <bool>::sse_decode(deserializer);
         return crate::api::dto::EngineInitReportDto {
             db_path: var_dbPath,
             cover_cache_dir: var_coverCacheDir,
             schema_version: var_schemaVersion,
             root_count: var_rootCount,
+            was_warm_reattach: var_wasWarmReattach,
         };
     }
 }
@@ -4646,6 +4648,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::dto::EngineInitReportDto {
             self.cover_cache_dir.into_into_dart().into_dart(),
             self.schema_version.into_into_dart().into_dart(),
             self.root_count.into_into_dart().into_dart(),
+            self.was_warm_reattach.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -6016,6 +6019,7 @@ impl SseEncode for crate::api::dto::EngineInitReportDto {
         <String>::sse_encode(self.cover_cache_dir, serializer);
         <i32>::sse_encode(self.schema_version, serializer);
         <u32>::sse_encode(self.root_count, serializer);
+        <bool>::sse_encode(self.was_warm_reattach, serializer);
     }
 }
 

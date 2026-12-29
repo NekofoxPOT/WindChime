@@ -26,10 +26,12 @@ abstract final class AgileUiMotion {
   static const Duration pageTrackDuration = Duration(milliseconds: 320);
   static const Curve pageTrackCurve = Cubic(0.175, 0.885, 0.32, 1.075);
 
-  /// `.player_overlay`: `0.42s cubic-bezier(0.22, 0.61, 0.36, 1)`
-  static const Duration playerOverlayDuration = Duration(milliseconds: 420);
-  static const Duration playerOverlayReverse = Duration(milliseconds: 340);
-  static const Curve playerOverlayCurve = Cubic(0.22, 0.61, 0.36, 1.0);
+  /// Unified master 1-shot open/close choreography so player container, cover,
+  /// play/pause icon, and shell recede/blur move in 100% locked sync (`灵动 #4`).
+  static const Duration playerOverlayDuration = Duration(milliseconds: 390);
+  static const Duration playerOverlayReverse = Duration(milliseconds: 330);
+  static const Curve playerMasterOpenCurve = Cubic(0.20, 1.05, 0.32, 1.0);
+  static const Curve playerMasterCloseCurve = Cubic(0.24, 1.00, 0.34, 1.0);
 }
 
 /// Builds a pure-black expressive Material 3 `ThemeData` for `agile_ui` (灵动),

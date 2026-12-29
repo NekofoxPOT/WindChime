@@ -1,6 +1,8 @@
+import 'dart:async';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:windchime/core/l10n/windchime_l10n.dart';
+import 'package:windchime/core/state/navigation_state.dart';
 import 'package:windchime/core/state/windchime_state.dart';
 import 'package:windchime/core/ui_host/theme_transition_controller.dart';
 import 'package:windchime/core/ui_host/windchime_ui_mode.dart';
@@ -55,8 +57,27 @@ class _WindChimeUiHostRouterState extends ConsumerState<WindChimeUiHostRouter>
       );
       if (!mounted) return;
 
-      // Phase 2: Commit theme switch behind the opaque white curtain so zero flash occurs.
+      // Phase 2: Commit theme switch behind the opaque white curtain so zero flash occurs,
+      // clean transient modals/subpages, land on the target theme's canonical home page,
+      // and guarantee active track lyrics stay 100% in sync!
+      final int homePage = switch (targetMode) {
+        WindChimeUiMode.agile => ShellPageIndex.queue,
+        WindChimeUiMode.fluid ||
+        WindChimeUiMode.native ||
+        WindChimeUiMode.web => ShellPageIndex.player,
+      };
+      final navNotifier = ref.read(shellNavigationProvider.notifier);
+      navNotifier.landOnThemeHome(homePage);
       await ref.read(uiPrefsProvider.notifier).setUiMode(targetMode);
+      final activeTrackId = ref.read(playbackProvider).track?.id;
+      if (activeTrackId != null) {
+        unawaited(
+          ref.read(trackLyricsProvider.notifier).loadForTrack(
+                activeTrackId,
+                ref.read(uiPrefsProvider).lyricsPriority,
+              ),
+        );
+      }
       if (!mounted) return;
 
       // Brief hold so the new theme root completes first-frame layout cleanly.
@@ -80,7 +101,6 @@ class _WindChimeUiHostRouterState extends ConsumerState<WindChimeUiHostRouter>
   @override
   Widget build(BuildContext context) {
     final mode = ref.watch(uiPrefsProvider.select((s) => s.uiMode));
-    final l10n = ref.watch(windChimeL10nProvider);
 
     ref.listen<ThemeTransitionState>(themeTransitionProvider, (prev, next) {
       if (next.isTransitioning &&
@@ -124,27 +144,11 @@ class _WindChimeUiHostRouterState extends ConsumerState<WindChimeUiHostRouter>
               ),
             );
           },
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Image.asset(
-                'assets/images/icon_white_bg.png',
-                width: 136,
-                height: 136,
-                filterQuality: FilterQuality.high,
-              ),
-              const SizedBox(height: 10),
-              Text(
-                l10n.appName,
-                style: const TextStyle(
-                  color: Color(0xFF4A362B),
-                  fontSize: 18,
-                  fontWeight: FontWeight.w600,
-                  letterSpacing: 1.4,
-                  decoration: TextDecoration.none,
-                ),
-              ),
-            ],
+          child: Image.asset(
+            'assets/images/icon_white_bg.png',
+            width: 136,
+            height: 136,
+            filterQuality: FilterQuality.high,
           ),
         ),
       ],

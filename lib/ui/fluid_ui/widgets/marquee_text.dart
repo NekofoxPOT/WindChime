@@ -21,6 +21,7 @@ class WindChimeMarqueeText extends StatefulWidget {
     this.featherPreset = WindChimeFeatherPreset.horizontal8,
     this.pixelsPerSecond = 36.0,
     this.enabled = true,
+    this.alwaysScroll = false,
   });
 
   final String text;
@@ -29,6 +30,7 @@ class WindChimeMarqueeText extends StatefulWidget {
   final WindChimeFeatherPreset featherPreset;
   final double pixelsPerSecond;
   final bool enabled;
+  final bool alwaysScroll;
 
   @override
   State<WindChimeMarqueeText> createState() => _WindChimeMarqueeTextState();
@@ -104,26 +106,28 @@ class _WindChimeMarqueeTextState extends State<WindChimeMarqueeText>
         final double textWidth = painter.width;
         final double textHeight = painter.height.ceilToDouble();
         final double maxW = constraints.maxWidth;
-        final bool overflows =
+        final bool shouldScroll =
             widget.enabled &&
             !disableAnimations &&
             maxW.isFinite &&
             maxW > 8.0 &&
-            textWidth > maxW - 1.0;
+            (widget.alwaysScroll || textWidth > maxW - 1.0);
 
-        final double gap = math.max(40.0, maxW.isFinite ? maxW * 0.24 : 40.0);
+        final double gap = widget.alwaysScroll
+            ? math.max(32.0, maxW.isFinite ? maxW * 0.42 : 36.0)
+            : math.max(40.0, maxW.isFinite ? maxW * 0.24 : 40.0);
         final double cycleDistance = textWidth + gap;
         final double speed = widget.pixelsPerSecond.clamp(16.0, 120.0);
         final Duration targetDuration = Duration(
           milliseconds: ((cycleDistance / speed) * 1000.0).round().clamp(
-            4000,
+            2600,
             24000,
           ),
         );
 
-        _syncAnimation(overflows, targetDuration);
+        _syncAnimation(shouldScroll, targetDuration);
 
-        if (!overflows) {
+        if (!shouldScroll) {
           return Text(
             widget.text,
             maxLines: 1,

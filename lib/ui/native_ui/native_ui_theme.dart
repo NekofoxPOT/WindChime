@@ -1,7 +1,10 @@
+import 'dart:async';
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
 import 'package:windchime/core/platform/platform_bridge.dart';
+import 'package:windchime/core/platform/windchime_haptics.dart';
 import 'package:windchime/ui/fluid_ui/theme/windchime_glass_theme.dart';
 
 /// Pure-black high-contrast OLED palette & official Android Material 3 theme
@@ -133,9 +136,13 @@ ThemeData buildNativeUiThemeData({
       }),
       trackColor: WidgetStateProperty.resolveWith((states) {
         if (states.contains(WidgetState.selected)) return accentColor;
-        return NativeUiColors.surfaceHighlight;
+        return NativeUiColors.surfaceElevated;
       }),
-      trackOutlineColor: WidgetStateProperty.all(Colors.transparent),
+      trackOutlineColor: WidgetStateProperty.resolveWith((states) {
+        if (states.contains(WidgetState.selected)) return Colors.transparent;
+        return NativeUiColors.textMuted;
+      }),
+      trackOutlineWidth: WidgetStateProperty.all(1.5),
     ),
     chipTheme: ChipThemeData(
       backgroundColor: NativeUiColors.surfaceElevated,
@@ -267,4 +274,232 @@ String formatNativeAudioTag({
     parts.add('${bitDepth}bit');
   }
   return parts.join(' · ');
+}
+
+/// Wide-hit interactive right-edge scrollbar inset from the bezel so Android's
+/// system edge-back gesture never blocks grabs, and unmounted when hidden so
+/// trailing row buttons stay 100% unobstructed at rest (`简约 #4`).
+class NativeFastScrollbar extends StatefulWidget {
+  const NativeFastScrollbar({
+    super.key,
+    required this.controller,
+    required this.child,
+  });
+
+  final ScrollController controller;
+  final Widget child;
+
+  @override
+  State<NativeFastScrollbar> createState() => _NativeFastScrollbarState();
+}
+
+class _NativeFastScrollbarState extends State<NativeFastScrollbar> {
+  static const double _minThumbHeight = 54.0;
+  static const double _hitWidth = 38.0;
+  static const double _edgeInset = 10.0;
+  static const double _hitVertPad = 12.0;
+
+  bool _visible = false;
+  bool _dragging = false;
+  double _pixels = 0.0;
+  double _maxScroll = 0.0;
+  double _viewport = 0.0;
+  double _dragStartOffset = 0.0;
+  double _dragAccumDy = 0.0;
+  Timer? _hideTimer;
+
+  @override
+  void initState() {
+    super.initState();
+    widget.controller.addListener(_onScrollChanged);
+    WidgetsBinding.instance.addPostFrameCallback((_) => _syncMetrics());
+  }
+
+  @override
+  void didUpdateWidget(covariant NativeFastScrollbar oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.controller != widget.controller) {
+      oldWidget.controller.removeListener(_onScrollChanged);
+      widget.controller.addListener(_onScrollChanged);
+      WidgetsBinding.instance.addPostFrameCallback((_) => _syncMetrics());
+    }
+  }
+
+  @override
+  void dispose() {
+    _hideTimer?.cancel();
+    widget.controller.removeListener(_onScrollChanged);
+    super.dispose();
+  }
+
+  void _syncMetrics() {
+    if (!mounted || !widget.controller.hasClients) return;
+    final pos = widget.controller.position;
+    if (!pos.hasContentDimensions) return;
+    if ((pos.pixels - _pixels).abs() > 0.5 ||
+        (pos.maxScrollExtent - _maxScroll).abs() > 0.5 ||
+        (pos.viewportDimension - _viewport).abs() > 0.5) {
+      setState(() {
+        _pixels = pos.pixels;
+        _maxScroll = pos.maxScrollExtent;
+        _viewport = pos.viewportDimension;
+      });
+    }
+  }
+
+  void _onScrollChanged() {
+    if (!mounted || !widget.controller.hasClients) return;
+    final pos = widget.controller.position;
+    if (!pos.hasContentDimensions) return;
+    setState(() {
+      _pixels = pos.pixels;
+      _maxScroll = pos.maxScrollExtent;
+      _viewport = pos.viewportDimension;
+      if (pos.maxScrollExtent > 1.0) {
+        _visible = true;
+      }
+    });
+    _scheduleHide();
+  }
+
+  void _scheduleHide() {
+    _hideTimer?.cancel();
+    if (_dragging) return;
+    _hideTimer = Timer(const Duration(milliseconds: 2600), () {
+      if (mounted && !_dragging && _visible) {
+        setState(() => _visible = false);
+      }
+    });
+  }
+
+  void _onDragStart(DragStartDetails _, double currentPixels) {
+    _hideTimer?.cancel();
+    WindChimeHaptics.tick();
+    setState(() {
+      _dragging = true;
+      _visible = true;
+      _dragStartOffset = currentPixels;
+      _dragAccumDy = 0.0;
+    });
+  }
+
+  void _onDragUpdate(DragUpdateDetails d, double usableTrack, double maxScroll) {
+    if (!_dragging || usableTrack <= 0.0 || !widget.controller.hasClients) {
+      return;
+    }
+    _dragAccumDy += d.delta.dy;
+    final next = (_dragStartOffset + (_dragAccumDy / usableTrack) * maxScroll)
+        .clamp(0.0, maxScroll);
+    widget.controller.jumpTo(next);
+  }
+
+  void _onDragEnd() {
+    if (!mounted) return;
+    setState(() => _dragging = false);
+    _scheduleHide();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final accent = Theme.of(context).colorScheme.primary;
+
+    return NotificationListener<ScrollNotification>(
+      onNotification: (n) {
+        if (n.metrics.axis != Axis.vertical) return false;
+        if (n.metrics.maxScrollExtent > 1.0 &&
+            (n is ScrollStartNotification ||
+                n is ScrollUpdateNotification ||
+                n is ScrollEndNotification)) {
+          final nextPx = n.metrics.pixels;
+          final nextMax = n.metrics.maxScrollExtent;
+          final nextVp = n.metrics.viewportDimension;
+          if (!_visible ||
+              (nextPx - _pixels).abs() > 0.5 ||
+              (nextMax - _maxScroll).abs() > 0.5 ||
+              (nextVp - _viewport).abs() > 0.5) {
+            setState(() {
+              _pixels = nextPx;
+              _maxScroll = nextMax;
+              _viewport = nextVp;
+              _visible = true;
+            });
+          }
+          _scheduleHide();
+        }
+        return false;
+      },
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final trackH = constraints.maxHeight;
+          final showThumb =
+              trackH > 0 && _maxScroll > 1.0 && (_visible || _dragging);
+          final double vp = _viewport > 0 ? _viewport : trackH;
+          final double thumbH = showThumb
+              ? (vp / (_maxScroll + vp) * trackH)
+                    .clamp(_minThumbHeight, math.max(_minThumbHeight, trackH * 0.45))
+              : _minThumbHeight;
+          final double usableTrack = math.max(1.0, trackH - thumbH);
+          final double thumbTop = showThumb
+              ? (_pixels / _maxScroll).clamp(0.0, 1.0) * usableTrack
+              : 0.0;
+          final double hitH = math.min(trackH, thumbH + _hitVertPad * 2);
+          final double hitTop = (thumbTop - _hitVertPad).clamp(
+            0.0,
+            math.max(0.0, trackH - hitH),
+          );
+
+          return Stack(
+            children: [
+              widget.child,
+              if (showThumb)
+                Positioned(
+                  right: 0,
+                  top: hitTop,
+                  width: _hitWidth,
+                  height: hitH,
+                  child: GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onTapDown: (_) {
+                      _hideTimer?.cancel();
+                      setState(() => _dragging = true);
+                    },
+                    onTapUp: (_) => _onDragEnd(),
+                    onTapCancel: _onDragEnd,
+                    onVerticalDragStart: (d) => _onDragStart(d, _pixels),
+                    onVerticalDragUpdate: (d) =>
+                        _onDragUpdate(d, usableTrack, _maxScroll),
+                    onVerticalDragEnd: (_) => _onDragEnd(),
+                    onVerticalDragCancel: _onDragEnd,
+                    child: Align(
+                      alignment: Alignment.centerRight,
+                      child: Padding(
+                        padding: EdgeInsets.only(
+                          right: _edgeInset,
+                          top: math.max(0.0, thumbTop - hitTop),
+                          bottom: math.max(
+                            0.0,
+                            (hitTop + hitH) - (thumbTop + thumbH),
+                          ),
+                        ),
+                        child: AnimatedContainer(
+                          duration: const Duration(milliseconds: 140),
+                          width: _dragging ? 10.0 : 6.0,
+                          height: thumbH,
+                          decoration: BoxDecoration(
+                            borderRadius: BorderRadius.circular(999),
+                            color: _dragging
+                                ? accent
+                                : Colors.white.withValues(alpha: 0.46),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+            ],
+          );
+        },
+      ),
+    );
+  }
 }

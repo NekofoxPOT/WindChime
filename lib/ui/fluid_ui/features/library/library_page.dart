@@ -1989,11 +1989,12 @@ class _LibraryTabCardState extends ConsumerState<_LibraryTabCard>
                     children: [
                       WindChimePlaylistCoverCollage(
                         coverPaths: pl.coverPaths,
-                        size: 38,
-                        borderRadius: 10,
+                        size: 36,
+                        borderRadius: 18,
+                        circularThreeTile: true,
                         dividerColor: glass.isLightCover
-                            ? const Color.fromRGBO(0, 0, 0, 0.10)
-                            : const Color.fromRGBO(255, 255, 255, 0.14),
+                            ? const Color.fromRGBO(0, 0, 0, 0.14)
+                            : const Color.fromRGBO(255, 255, 255, 0.22),
                         fallback: Container(
                           color: isInternal
                               ? glass.accentColor.withValues(alpha: 0.28)

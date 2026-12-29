@@ -64,6 +64,12 @@ class WindChimeL10n {
   String get uiThemeReturnFluidBtn => isEn ? 'Back to Fluid UI' : '返回液态主题';
   String get confirmSwitchThemeBtn => isEn ? 'Confirm Switch' : '确认切换主题';
   String get themeAlreadyActiveBtn => isEn ? 'Current Theme' : '当前已启用';
+  String get confirmSwitchDialogTitle => isEn ? 'Confirm Theme Switch' : '确认切换';
+  String confirmSwitchDialogMessage(String themeName) => isEn
+      ? 'Switch interface theme to "$themeName"?'
+      : '确定将界面主题切换为「$themeName」吗？';
+  String get themeCurrentBadge => isEn ? 'Active' : '当前';
+  String get themePreviewSoon => isEn ? 'Coming Soon' : '敬请期待';
 
   // Navigation & Semantics
   String get navQueue => isEn ? 'Queue' : '播放队列';
@@ -313,6 +319,9 @@ class WindChimeL10n {
   String get importPlaylistBtn => isEn ? 'Import Playlist' : '导入播放列表';
   String playlistCreatedToast(String name) =>
       isEn ? 'Created "$name"' : '已创建播放列表「$name」';
+  String get playlistImportedInvalidToast => isEn
+      ? 'Only .m3u / .m3u8 playlist files are supported'
+      : '仅支持导入 .m3u / .m3u8 播放列表文件';
   String playlistImportedToast(String name, int matched) => isEn
       ? 'Imported "$name" ($matched tracks)'
       : '已导入「$name」（匹配 $matched 首）';
@@ -456,7 +465,7 @@ class WindChimeL10n {
   String get folderManagerTitle => isEn ? 'Library Folders' : '曲库文件夹管理';
   String get folderManagerSubtitle =>
       isEn ? 'Manage local music folders & scan library' : '管理本地音乐目录与曲库扫描';
-  String get languageTitle => isEn ? 'Language' : '语言 / Language';
+  String get languageTitle => isEn ? 'Language / 语言' : '语言 / Language';
   String get languageSubtitle =>
       isEn ? 'Chinese / English UI' : '切换中文与英文界面';
   String get aboutTitle => isEn ? 'About WindChime' : '关于铃音';
@@ -643,6 +652,16 @@ class WindChimeL10n {
       ? 'Could not resolve this folder path; please enter the path manually'
       : '无法解析该目录路径，请使用下方手动路径输入';
   String get removeFolderSemantic => isEn ? 'Remove folder' : '移除目录';
+
+  // Phase 3: Agile ambient flow toggle & shared custom color dialog
+  String get agilePauseAmbientTitle =>
+      isEn ? 'Pause Background Flow' : '暂停时停止背景流动';
+  String get agilePauseAmbientSubtitle => isEn
+      ? 'Freeze flowing cover colors when paused'
+      : '播放暂停或停止时冻结流动背景光效';
+  String get customColorBtn => isEn ? 'Custom' : '自定义';
+  String get resetSakuraBtn => isEn ? 'Sakura Default' : '恢复樱花粉';
+  String get applyColorBtn => isEn ? 'Apply' : '应用';
 
   /// Formats Rust [ApiError] into crisp localized human-readable messages instead of
   /// raw Dart `Instance of 'ApiError'`.

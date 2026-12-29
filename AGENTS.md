@@ -4,7 +4,7 @@ description: WindChime（铃音）Rust + 纯原生 Flutter 重构项目持久记
 
 # AGENTS.md — WindChime（铃音）项目记忆点与工作台
 
-> **最后更新**：2026-12-25（**`Version 0.8.3`（W31–W42）全量落地并通过自动化回归（Rust 50/50、Flutter 60/60、架构守卫/clippy/analyze 零警告）与 Redmi K20 Pro 真机验收，已推送至 `origin/main` 供换机无缝续接**；详见 [`doc/10_v0.8.3功能演进与多主题底座工程规划书.md`](doc/10_v0.8.3功能演进与多主题底座工程规划书.md) 及下方 §5.3–§5.5 交接检查点）
+> **最后更新**：2026-12-29（**`Version 0.8.3` 已正式发版；`Version 0.8.4` Phase 1 已提交 `ab29a71`；Phase 2（W48–W52）+ Phase 3（18 项）+ Phase 4（11 项 + 灵动音乐圈排版/连续换边/下拉歌词中途卸载/歌词态关闭修复）均已代码落地、通过架构守卫 / `flutter analyze` 0 issues / Flutter **69/69** 全绿，并在 Redmi K20 Pro（`a2b476d8`）真机逐态截图验收通过，待用户验收后提交推送**）
 > **冲突裁决规则**：一切设计规格冲突以 [`doc/08_Rust与Flutter重构实施规划书.md`](doc/08_Rust与Flutter重构实施规划书.md) §9 决策日志（D1–D10）及下方新增拍板决策（D9 修订、D11、D12、D13）为准；视觉、布局与动效细节以 `[Archive] LinMusic/Build_with_Android/app/build/intermediates/assets/debug/mergeDebugAssets/ui/web_ui/glass_ui/` 实码为 1:1 基准。
 
 ---
@@ -226,18 +226,46 @@ description: WindChime（铃音）Rust + 纯原生 Flutter 重构项目持久记
 
 *(注：旧 R1/R2/R3 规划项中的 LRC 歌词已于 W30 落地，Android 7 API 24 + OpenSL ES 已于 W29 落地，正式签名发布已于 `0.8.2` 落地；10 段 EQ 界面仍作为后续独立发烧里程碑保留。)*
 
-### 5.4 当前任务与换机接续检查点（2026-12-25）
-- **当前分支与版本**：`main`（已同步至 `origin/main`），版本号 `0.8.3+84`，最新验活基线：**Rust 50/50 通过**、**Flutter 60/60 通过**、`check-architecture.ps1` / `cargo clippy -- -D warnings` / `flutter analyze` 零警告；最新签名 ARM64 Release APK（`27.2 MB`）已安装到用户 Redmi K20 Pro。
-- **换机后立即衔接的下一步（按优先级）**：
-  1. **收集用户对 W41–W42 的真机手感反馈**：确认搜索归属展示歌曲、详情零误触、悬浮创建播放列表胶囊与形变动画、倒计时与进度条同轨缓落收合是否完全满意；若有细节微调继续以 `W43` 推进。
-  2. **`Version 0.8.3` 正式发版（等用户明确确认后执行）**：
-     - 确认新机 `android/key.properties` 指向工作区外签名密钥后重编 `flutter build apk --release --target-platform android-arm64`；
-     - 重命名为 `WindChime-0.8.3-android-arm64.apk`；
-     - 在 `main` 打 tag `0.8.3` 并通过 `gh release create` 发布 `Version 0.8.3`（设为 latest，撰写完整更新日志）。
-  3. **后续演进储备（v0.8.4+ / 长期路线）**：
-     - 多主题扩展实现（`simple_ui` 简约 / `agile_ui` 灵动 / `web_ui` 个性化 HTML 主题）；
-     - 10 段参量/图示 EQ 界面（Rust DSP 链已内建 10 段 f64 平滑 EQ）；
-     - USB DAC 独占输出驱动接入（四级音频链路已预留 `usbExclusiveReserved` 槽位）。
+### 5.4 v0.8.4 Phase 1 完成记录与 Phase 2（W48–W53）大工程蓝图（2026-12-28）
+
+#### 已完成基线（本地 `main`，待验收后推送）
+- `83ef8a3`：`Version 0.8.3` 正式版已发布 GitHub Latest（tag `0.8.3`）。
+- `4f05671` / `bd361e9` / `ab29a71`（`0.8.4+85`）：
+  - `simple_ui` 已更名为 `native_ui`（兼容迁移旧存储键 `simple_ui`），采用 Android Material 3 官方组件；
+  - `agile_ui` 完成首版与二版（分体底栏、左右换边/展开详情、一镜到底播放页、Fluid 式队列与 5 板块设置页）；
+  - Rust 新增 `PlaylistSummaryDto.cover_paths` 批量查询与相对/绝对路径 `.m3u` 导出；Android `MainActivity.kt` 新增 SAF 保存目标路径解析；
+  - 全局主题切换增加确认键与纯白屏渐变遮罩（`assets/images/icon_white_bg.png`）；当前 **Rust 全单测通过、Flutter 65/65 通过、`flutter analyze` 零警告**。
+
+#### Phase 2（W48–W53）已确诊根因档案（严禁遗漏）
+1. **歌词卡死在「棱镜」不随切歌切换（`native_ui` / `agile_ui` / 主题切换错位）**：
+   - 根因：`trackLyricsProvider.notifier.loadForTrack(...)` 仅写在 `fluid_ui/features/player/player_page.dart:92,105,119`；切到 `native_ui` 或 `agile_ui` 后流体播放页未挂载，切歌永不重载歌词。
+   - 根治：将歌词加载监听上提至全局 `WindChimeEngineController`（监听 `NowPlayingEvent` 与 `uiPrefsProvider.lyricsPriority`）。
+2. **系统换主题/字体重载导致误扫描 & 显示暂停但音频/进度条仍在走（流体 #6）**：
+   - 根因：系统字体/主题变更触发 Android 重建 `MainActivity` + 新 Dart Isolate，而静态 Rust `RUNTIME` + 活体 `AudioEngine` 仍在进程内放歌；重启的 `EngineController.start()` 调用 `rust_app.initEngine()`，而 `rust/src/runtime.rs:351` 无条件调用 `restore_playback_snapshot()` 把内存 `status` 覆写为 `Paused`（不停止 `AudioEngine`），同时 Flutter 误判冷启重跑 `scanOnLaunch`。
+   - 根治：`AndroidManifest.xml` 补 `fontWeightAdjustment|colorMode`；Rust `init_engine` 检测 `self.db.is_some()` 热重连时禁止调用 `restore_playback_snapshot()` 并返回 `was_warm_reattach: bool`；Flutter 热重连跳过 `scanOnLaunch` 并直接同步活体流与歌词。
+3. **灵动音乐圈播放时进度圈不变长（灵动 #2.6）**：
+   - 根因：`agile_ui_shell.dart` `_DiscProgressRingPainter.shouldRepaint` 写了 `(oldDelegate.progress - progress).abs() > 0.002`；任何 >100s 歌曲每次 200ms 增量（~0.0008）均 `< 0.002`，且 Flutter 每次重建会用新 painter 替换 `oldDelegate`，导致整首歌永不重绘。
+   - 根治：改为精确 `oldDelegate.progress != progress`（并叠加白光扫动流光动画）。
+4. **灵动左滑删除垃圾桶盖子角度反了（灵动 #2.10）**：
+   - 根因：Y 轴向下画布绕右铰链 `(0.82w, 0.28h)` 逆时针旋转 `-angle` 使左端向下扎入桶身。
+   - 根治：绕右铰链顺时针 `+angle`（或绕左铰链 `-angle`）向上掀开盖子。
+5. **流体播放列表导入允许 `.jpg`（流体 #4）**：
+   - 根因：`rust/src/api/commands/library.rs:441` 未校验 `is_m3u_path` 及二进制魔数；Flutter SAF 未限制 MIME 类型。
+   - 根治：Rust + Flutter 双端强校验 `.m3u/.m3u8` 扩展名与纯文本检测。
+6. **流体歌单重命名/导出弹窗变形（流体 #2）**：
+   - 根因：`ConstrainedBox(minWidth: 244, maxWidth: 286)` 宽度随子内容波动 + `AnimatedSwitcher` 叠层高度跳变。
+   - 根治：固定卡片宽度（`width: 280`）、按钮文本去主题色、删除歌单改为卡内同级确认（不再弹全屏弹窗）。
+7. **简约文件浏览切换分类闪空态（简约 #6）**：
+   - 根因：同早期 `agile_ui`，切 tab 后同步渲染旧数据/空列表 1 帧。
+   - 根治：引入 `_NativeLibViewSnapshot` + 内存缓存原子切换。
+
+#### Phase 2 分阶段执行路线（W48–W53）
+- [x] **W48（底层根治 + Rust/Android 契约）**：热重连 `was_warm_reattach` 护卫 + `AndroidManifest` configChanges；全局 `EngineController` 统一驱动歌词重载；Rust `.m3u` 导入格式/二进制强校验；导出 `.m3u` 去 `#EXTM3U`/`#EXTINF` 注释行；FRB codegen 零漂移 + Rust 全量 50/50 单测通过。
+- [x] **W49（主题切换子菜单 2×2 预览 + 纯白底圆角矩形图标）**：按用户参考图 + `icon_round.png` 圆角矩形遮罩重制 `assets/images/icon_white_bg.png`；打包三套主题实机主页预览图（`assets/images/themes/preview_*.jpg`）；在三套主题设置中实现独立「切换主题」子菜单（2×2 卡片预览 + 选定确认后弹「确认切换」二次确认弹窗 → 白屏渐变过场 + 切后重载歌词并清理瞬态弹窗）。
+- [x] **W50（流体 `fluid_ui` 7 项精修）**：播放列表圆形 3 格封面（左/右上/右下）；重命名/导出固定宽度 `280px` 无变形+去按钮文字主题色；删除歌单卡内确认；导入限制 `.m3u/.m3u8` 校验；歌曲详情框与父框四边等距 `14px` + 内部滑动；全量接入热重连与无注释 `.m3u`。
+- [x] **W51（简约 `native_ui` 6 项升级）**：音乐栏顶部进度条相对拖动调进度；去「下一首」键改为「封面+标题+播放键」整体左右滑切歌；设置页 Android M3 规范分类卡片重构 + 子页纯页内切换不隐藏音乐栏/底栏；文件浏览 `_NativeLibViewSnapshot` 零闪烁原子快照缓存。
+- [x] **W52（灵动 `agile_ui` 12 项升级）**：默认根页改为播放列表；进度圈精确重绘（修复 >100s 歌曲停滞）+ 播放白光影前进流光；打开/收回一镜到底果冻回弹；详情模式标题宽度减半+超长跑马灯滚动+右模式圈右标左（左模式镜像）；上下切歌同步触发专辑+标题上下位移动画；详情模式长按标题渐变时间+左右箭头相对拖进度；播放页链路去胶囊外框；修复垃圾桶掀盖角度（`+42°` 向上掀开）；播放页基于封面三分主色实现暗调流动发光背景（零 `BackdropFilter`）。
+- [x] **W53（Phase 3 · 18 项全主题精修 + 全量回归通关）**：全局语言独立子菜单（`SettingsSubPage.language`）；切换主题自动落入目标主题主页（流体/简约 → 播放页，灵动 → 播放列表）；简约补齐三横杠排序/左滑删除、修复长按打乱锁定、播放页内联向左展开音量条+数字气泡、设置去图标左上角大标题+UI/音频上下同框、修复 `Switch` 主题色与比例字体左对齐猫颜文字、自定义 HSV 主题色弹窗、去点按封面开关且歌词页点空白回封面/返回不回封面；灵动修复短拉居中闪跳、展开详情底栏自动切图标、一镜到底仿计时器绽放并联动底层微缩+高斯模糊、拖过中线跟手实时换边、重构 `RawGestureDetector` 队列排序/删除、实现华为 EMUI 11 式触控锚点链式弹簧滚动、三色背景切歌渐变与暂停定格开关（`ui.agile_pause_ambient_on_stop`）。通过架构守卫、`flutter analyze` 0 issues 与 Flutter 66/66 全绿。
 
 ### 5.5 新机器首次拉取验活清单
 - **工具链要求**：Flutter `stable`（≥3.47，本项目实测 `3.50.2`）、Rust `stable`（含 `aarch64-linux-android` + `clippy` + `rustfmt`，**不装 `armv7`**）、Android NDK（`android/app/build.gradle.kts` 当前固定 `ndkVersion = "30.0.16248370"`，若新机 NDK 版本不同可按需同步）、Android SDK `android-36`（`minSdk = 24`、`targetSdk = 34`）、`flutter_rust_bridge_codegen@2.13.0`。

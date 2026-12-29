@@ -31,3 +31,6 @@ flutter:
     - assets/images/icon_round.png
     - assets/images/icon_white_bg.png
     - assets/images/save.jpg
+    - assets/images/themes/preview_fluid.jpg
+    - assets/images/themes/preview_native.jpg
+    - assets/images/themes/preview_agile.jpg

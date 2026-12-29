@@ -46,11 +46,10 @@ class _NativeLibraryPageState extends ConsumerState<NativeLibraryPage>
   String _lastLoadKey = '';
   int _loadEpoch = 0;
 
-  List<TrackSummaryDto> _tracks = const [];
-  List<GroupSummaryDto> _groups = const [];
-  List<PlaylistSummaryDto> _playlists = const [];
-  FolderListingDto? _folderListing;
-  bool _hasMoreTracks = false;
+  /// Atomic rendered snapshot (prevents empty-state flicker during tab/sub-item switches — Native #6).
+  _NativeLibViewSnapshot? _displayed;
+  final Map<String, _NativeLibViewSnapshot> _viewCache =
+      <String, _NativeLibViewSnapshot>{};
 
   // Live grouped search state
   bool _searching = false;
@@ -122,6 +121,22 @@ class _NativeLibraryPageState extends ConsumerState<NativeLibraryPage>
     };
   }
 
+  String _cacheSlotKey(LibraryTabId tab, LibraryDrillDown? drill) {
+    return '${tab.key}::${drill?.groupId ?? ''}::${drill?.folderStack.join('|') ?? ''}';
+  }
+
+  void _commitSnapshot(_NativeLibViewSnapshot snap) {
+    if (_viewCache.length >= 24 && !_viewCache.containsKey(snap.slotKey)) {
+      _viewCache.remove(_viewCache.keys.first);
+    }
+    _viewCache[snap.slotKey] = snap;
+    setState(() {
+      _displayed = snap;
+      _error = null;
+      _loading = false;
+    });
+  }
+
   Future<void> _loadView({
     required LibraryTabId tab,
     required LibraryDrillDown? drill,
@@ -129,54 +144,71 @@ class _NativeLibraryPageState extends ConsumerState<NativeLibraryPage>
   }) async {
     if (!ref.read(engineBootstrapProvider).ready) return;
     final epoch = ++_loadEpoch;
+    final slotKey = _cacheSlotKey(tab, drill);
     if (!append) {
-      setState(() {
-        _loading = true;
-        _error = null;
-      });
+      // Never wipe `_displayed` during tab/sub-item switch — eliminates empty-state flicker!
+      if (_displayed == null) {
+        setState(() {
+          _loading = true;
+          _error = null;
+        });
+      } else if (_error != null) {
+        setState(() => _error = null);
+      }
     }
     try {
       if (tab == LibraryTabId.folders && drill?.groupId == null) {
         final currentDir = (drill != null && drill.folderStack.isNotEmpty)
             ? drill.folderStack.last
             : null;
-        if (append && currentDir != null) {
+        if (append && currentDir != null && _displayed != null) {
+          final existing = _displayed!;
           final page = await rust_lib.queryTracks(
             filter: TrackFilterDto.byFolder(dirPath: currentDir),
-            page: PageRequestDto(offset: _tracks.length, limit: _pageSize),
+            page: PageRequestDto(
+              offset: existing.tracks.length,
+              limit: _pageSize,
+            ),
           );
           if (!mounted || epoch != _loadEpoch) return;
-          setState(() {
-            _tracks = [..._tracks, ...page.items];
-            _hasMoreTracks = page.hasMore;
-            _loading = false;
-          });
+          _commitSnapshot(
+            _NativeLibViewSnapshot(
+              slotKey: slotKey,
+              tab: tab,
+              drill: drill,
+              tracks: [...existing.tracks, ...page.items],
+              folderListing: existing.folderListing,
+              hasMoreTracks: page.hasMore,
+            ),
+          );
           return;
         }
         final listing = await rust_lib.listFolderEntries(dirPath: currentDir);
         if (!mounted || epoch != _loadEpoch) return;
-        setState(() {
-          _folderListing = listing;
-          _tracks = listing.tracks;
-          _hasMoreTracks = currentDir != null && listing.tracks.length >= 500;
-          _groups = const [];
-          _playlists = const [];
-          _loading = false;
-        });
+        _commitSnapshot(
+          _NativeLibViewSnapshot(
+            slotKey: slotKey,
+            tab: tab,
+            drill: drill,
+            tracks: listing.tracks,
+            folderListing: listing,
+            hasMoreTracks: currentDir != null && listing.tracks.length >= 500,
+          ),
+        );
         return;
       }
 
       if (tab == LibraryTabId.playlists && drill == null) {
         final list = await rust_lib.listPlaylists();
         if (!mounted || epoch != _loadEpoch) return;
-        setState(() {
-          _playlists = list;
-          _groups = const [];
-          _tracks = const [];
-          _folderListing = null;
-          _hasMoreTracks = false;
-          _loading = false;
-        });
+        _commitSnapshot(
+          _NativeLibViewSnapshot(
+            slotKey: slotKey,
+            tab: tab,
+            drill: drill,
+            playlists: list,
+          ),
+        );
         return;
       }
 
@@ -187,31 +219,35 @@ class _NativeLibraryPageState extends ConsumerState<NativeLibraryPage>
           page: const PageRequestDto(offset: 0, limit: 500),
         );
         if (!mounted || epoch != _loadEpoch) return;
-        setState(() {
-          _groups = page.items;
-          _tracks = const [];
-          _playlists = const [];
-          _folderListing = null;
-          _hasMoreTracks = false;
-          _loading = false;
-        });
+        _commitSnapshot(
+          _NativeLibViewSnapshot(
+            slotKey: slotKey,
+            tab: tab,
+            drill: drill,
+            groups: page.items,
+          ),
+        );
         return;
       }
 
-      final offset = append ? _tracks.length : 0;
+      final existingTracks = append && _displayed != null
+          ? _displayed!.tracks
+          : const <TrackSummaryDto>[];
+      final offset = append ? existingTracks.length : 0;
       final page = await rust_lib.queryTracks(
         filter: _trackFilterFor(tab, drill),
         page: PageRequestDto(offset: offset, limit: _pageSize),
       );
       if (!mounted || epoch != _loadEpoch) return;
-      setState(() {
-        _tracks = append ? [..._tracks, ...page.items] : page.items;
-        _hasMoreTracks = page.hasMore;
-        _groups = const [];
-        _playlists = const [];
-        _folderListing = null;
-        _loading = false;
-      });
+      _commitSnapshot(
+        _NativeLibViewSnapshot(
+          slotKey: slotKey,
+          tab: tab,
+          drill: drill,
+          tracks: append ? [...existingTracks, ...page.items] : page.items,
+          hasMoreTracks: page.hasMore,
+        ),
+      );
     } catch (e) {
       if (!mounted || epoch != _loadEpoch) return;
       setState(() {
@@ -266,7 +302,7 @@ class _NativeLibraryPageState extends ConsumerState<NativeLibraryPage>
     WindChimeHaptics.tap();
     if (tab == LibraryTabId.folders && drill?.groupId == null) {
       final dirPath =
-          _folderListing?.currentPath ??
+          _displayed?.folderListing?.currentPath ??
           (drill != null && drill.folderStack.isNotEmpty
               ? drill.folderStack.last
               : null);
@@ -313,6 +349,31 @@ class _NativeLibraryPageState extends ConsumerState<NativeLibraryPage>
     );
   }
 
+  IconData _tabIconFor(LibraryTabId tab) {
+    return switch (tab) {
+      LibraryTabId.all => Icons.music_note_rounded,
+      LibraryTabId.folders => Icons.folder_outlined,
+      LibraryTabId.playlists => Icons.queue_music_rounded,
+      LibraryTabId.favorites => Icons.favorite_outline_rounded,
+      LibraryTabId.artists => Icons.person_outline_rounded,
+      LibraryTabId.albums => Icons.album_outlined,
+      LibraryTabId.albumArtists => Icons.people_outline_rounded,
+      LibraryTabId.genres => Icons.local_offer_outlined,
+      LibraryTabId.hiRes => Icons.high_quality_outlined,
+      LibraryTabId.dsd => Icons.graphic_eq_rounded,
+      LibraryTabId.externalTracks => Icons.drive_file_move_outlined,
+    };
+  }
+
+  void _openTabOptionsSheet() {
+    WindChimeHaptics.tap();
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      builder: (_) => const _NativeTabOptionsSheet(),
+    );
+  }
+
   void _openPlaylistOptionsSheet(
     PlaylistSummaryDto pl,
     LibraryTabId tab,
@@ -355,6 +416,10 @@ class _NativeLibraryPageState extends ConsumerState<NativeLibraryPage>
     final nextKey = _computeLoadKey(effectiveTab, drill, sync, engineReady);
     if (engineReady && nextKey != _lastLoadKey) {
       _lastLoadKey = nextKey;
+      final cached = _viewCache[_cacheSlotKey(effectiveTab, drill)];
+      if (cached != null) {
+        _displayed = cached;
+      }
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) {
           unawaited(_loadView(tab: effectiveTab, drill: drill));
@@ -444,9 +509,15 @@ class _NativeLibraryPageState extends ConsumerState<NativeLibraryPage>
                   unawaited(rust_lib.startScan(fullRescan: false));
                 } else if (value == 'full_scan') {
                   unawaited(rust_lib.startScan(fullRescan: true));
+                } else if (value == 'tab_options') {
+                  _openTabOptionsSheet();
                 }
               },
               itemBuilder: (_) => [
+                PopupMenuItem<String>(
+                  value: 'tab_options',
+                  child: Text(l10n.listOptions),
+                ),
                 PopupMenuItem<String>(
                   value: 'quick_scan',
                   child: Text(l10n.quickScan),
@@ -458,45 +529,12 @@ class _NativeLibraryPageState extends ConsumerState<NativeLibraryPage>
               ],
             ),
         ],
-        bottom: PreferredSize(
-          preferredSize: Size.fromHeight(searchOpen ? 1 : 50),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              if (!searchOpen)
-                SizedBox(
-                  height: 49,
-                  child: ListView.separated(
-                    scrollDirection: Axis.horizontal,
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 12,
-                      vertical: 6,
-                    ),
-                    itemCount: visibleTabs.length,
-                    separatorBuilder: (_, _) => const SizedBox(width: 8),
-                    itemBuilder: (context, index) {
-                      final tab = visibleTabs[index];
-                      final selected = tab == effectiveTab;
-                      return ChoiceChip(
-                        label: Text(l10n.libraryTabLabel(tab)),
-                        selected: selected,
-                        showCheckmark: false,
-                        onSelected: (_) {
-                          WindChimeHaptics.tap();
-                          ref
-                              .read(shellNavigationProvider.notifier)
-                              .selectLibraryTab(tab);
-                        },
-                      );
-                    },
-                  ),
-                ),
-              const Divider(
-                height: 1,
-                thickness: 0.8,
-                color: NativeUiColors.divider,
-              ),
-            ],
+        bottom: const PreferredSize(
+          preferredSize: Size.fromHeight(1),
+          child: Divider(
+            height: 1,
+            thickness: 0.8,
+            color: NativeUiColors.divider,
           ),
         ),
       ),
@@ -523,7 +561,98 @@ class _NativeLibraryPageState extends ConsumerState<NativeLibraryPage>
           Expanded(
             child: searchOpen
                 ? _buildSearchBody(l10n, accent)
-                : _buildLibraryBody(effectiveTab, drill, l10n, accent),
+                : Row(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      // Two-column design (简约 #6): Left vertical category rail showing ALL categories!
+                      Container(
+                        key: const ValueKey<String>('native_lib_category_rail'),
+                        width: 86,
+                        decoration: const BoxDecoration(
+                          color: NativeUiColors.surface,
+                          border: Border(
+                            right: BorderSide(
+                              color: NativeUiColors.divider,
+                              width: 0.8,
+                            ),
+                          ),
+                        ),
+                        child: ListView.builder(
+                          padding: const EdgeInsets.symmetric(vertical: 6),
+                          itemCount: visibleTabs.length,
+                          itemBuilder: (context, index) {
+                            final tab = visibleTabs[index];
+                            final selected = tab == effectiveTab;
+                            return InkWell(
+                              onTap: () {
+                                WindChimeHaptics.tap();
+                                ref
+                                    .read(shellNavigationProvider.notifier)
+                                    .selectLibraryTab(tab);
+                              },
+                              child: AnimatedContainer(
+                                duration: const Duration(milliseconds: 160),
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 6,
+                                  vertical: 11,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: selected
+                                      ? accent.withValues(alpha: 0.14)
+                                      : Colors.transparent,
+                                  border: Border(
+                                    left: BorderSide(
+                                      color: selected
+                                          ? accent
+                                          : Colors.transparent,
+                                      width: 3.0,
+                                    ),
+                                  ),
+                                ),
+                                child: Column(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Icon(
+                                      _tabIconFor(tab),
+                                      size: 19,
+                                      color: selected
+                                          ? accent
+                                          : NativeUiColors.textSecondary,
+                                    ),
+                                    const SizedBox(height: 4),
+                                    Text(
+                                      l10n.libraryTabLabel(tab),
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      textAlign: TextAlign.center,
+                                      style: TextStyle(
+                                        fontSize: 11.5,
+                                        fontWeight: selected
+                                            ? FontWeight.w700
+                                            : FontWeight.w500,
+                                        color: selected
+                                            ? accent
+                                            : NativeUiColors.textSecondary,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            );
+                          },
+                        ),
+                      ),
+                      // Right songs / groups / playlists content pane
+                      Expanded(
+                        child: _buildLibraryBody(
+                          effectiveTab,
+                          drill,
+                          l10n,
+                          accent,
+                        ),
+                      ),
+                    ],
+                  ),
           ),
         ],
       ),
@@ -701,116 +830,127 @@ class _NativeLibraryPageState extends ConsumerState<NativeLibraryPage>
       );
     }
 
-    if (_loading &&
-        _tracks.isEmpty &&
-        _groups.isEmpty &&
-        _playlists.isEmpty &&
-        _folderListing == null) {
-      return const Center(child: CircularProgressIndicator(strokeWidth: 2.5));
+    final snap = _displayed;
+    if (snap == null) {
+      return _loading
+          ? const Center(child: CircularProgressIndicator(strokeWidth: 2.5))
+          : const SizedBox.shrink();
     }
 
+    final viewTab = snap.tab;
+    final viewDrill = snap.drill;
+    final tracks = snap.tracks;
+    final groups = snap.groups;
+    final playlists = snap.playlists;
+    final folderListing = snap.folderListing;
+    final hasMoreTracks = snap.hasMoreTracks;
+
     // 1. Folders view
-    if (tab == LibraryTabId.folders && drill?.groupId == null) {
-      final listing = _folderListing;
+    if (viewTab == LibraryTabId.folders && viewDrill?.groupId == null) {
+      final listing = folderListing;
       if (listing == null ||
           (listing.folders.isEmpty &&
               listing.playlists.isEmpty &&
-              _tracks.isEmpty)) {
+              tracks.isEmpty)) {
         return _emptyState(l10n.noTracksTitle, l10n.emptyGroupHint, l10n, false);
       }
       final folders = listing.folders;
       final pls = listing.playlists;
-      final total = folders.length + pls.length + _tracks.length;
-      return ListView.builder(
+      final total = folders.length + pls.length + tracks.length;
+      return NativeFastScrollbar(
         controller: _scrollController,
-        itemExtent: _rowExtent,
-        itemCount: total,
-        itemBuilder: (context, index) {
-          if (index < folders.length) {
-            final f = folders[index];
-            return ListTile(
-              leading: const Icon(
-                Icons.folder_rounded,
-                color: NativeUiColors.textSecondary,
-              ),
-              title: Text(
-                f.name,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-              ),
-              trailing: Text(
-                '${f.trackCount}',
-                style: const TextStyle(
-                  fontSize: 12,
-                  color: NativeUiColors.textMuted,
+        child: ListView.builder(
+          controller: _scrollController,
+          itemExtent: _rowExtent,
+          itemCount: total,
+          itemBuilder: (context, index) {
+            if (index < folders.length) {
+              final f = folders[index];
+              return ListTile(
+                leading: const Icon(
+                  Icons.folder_rounded,
+                  color: NativeUiColors.textSecondary,
+                ),
+                title: Text(
+                  f.name,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                trailing: Text(
+                  '${f.trackCount}',
+                  style: const TextStyle(
+                    fontSize: 12,
+                    color: NativeUiColors.textMuted,
+                  ),
+                ),
+                onTap: () {
+                  WindChimeHaptics.tap();
+                  ref
+                      .read(shellNavigationProvider.notifier)
+                      .pushFolderPath(f.path, f.name);
+                },
+              );
+            }
+            final pIdx = index - folders.length;
+            if (pIdx < pls.length) {
+              final p = pls[pIdx];
+              return ListTile(
+                leading: const Icon(
+                  Icons.playlist_play_rounded,
+                  color: NativeUiColors.textSecondary,
+                ),
+                title: Text(
+                  p.name,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                trailing: Text(
+                  '${p.trackCount}',
+                  style: const TextStyle(
+                    fontSize: 12,
+                    color: NativeUiColors.textMuted,
+                  ),
+                ),
+                onTap: () {
+                  WindChimeHaptics.tap();
+                  ref
+                      .read(shellNavigationProvider.notifier)
+                      .pushLibraryGroup(
+                        LibraryTabId.playlists,
+                        '${p.playlistId}',
+                        p.name,
+                      );
+                },
+              );
+            }
+            final tIdx = pIdx - pls.length;
+            final track = tracks[tIdx];
+            return _SimpleTrackTile(
+              track: track,
+              l10n: l10n,
+              onTap: () => unawaited(
+                _playTrack(
+                  tab: viewTab,
+                  drill: viewDrill,
+                  track: track,
+                  fallbackList: tracks,
+                  fallbackIndex: tIdx,
                 ),
               ),
-              onTap: () {
-                WindChimeHaptics.tap();
-                ref
-                    .read(shellNavigationProvider.notifier)
-                    .pushFolderPath(f.path, f.name);
-              },
+              onTapDetail: () =>
+                  _openTrackDetailSheet(track.id, viewTab, viewDrill),
             );
-          }
-          final pIdx = index - folders.length;
-          if (pIdx < pls.length) {
-            final p = pls[pIdx];
-            return ListTile(
-              leading: const Icon(
-                Icons.playlist_play_rounded,
-                color: NativeUiColors.textSecondary,
-              ),
-              title: Text(
-                p.name,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-              ),
-              trailing: Text(
-                '${p.trackCount}',
-                style: const TextStyle(
-                  fontSize: 12,
-                  color: NativeUiColors.textMuted,
-                ),
-              ),
-              onTap: () {
-                WindChimeHaptics.tap();
-                ref
-                    .read(shellNavigationProvider.notifier)
-                    .pushLibraryGroup(
-                      LibraryTabId.playlists,
-                      '${p.playlistId}',
-                      p.name,
-                    );
-              },
-            );
-          }
-          final tIdx = pIdx - pls.length;
-          final track = _tracks[tIdx];
-          return _SimpleTrackTile(
-            track: track,
-            l10n: l10n,
-            onTap: () => unawaited(
-              _playTrack(
-                tab: tab,
-                drill: drill,
-                track: track,
-                fallbackList: _tracks,
-                fallbackIndex: tIdx,
-              ),
-            ),
-            onTapDetail: () => _openTrackDetailSheet(track.id, tab, drill),
-          );
-        },
+          },
+        ),
       );
     }
 
     // 2. Dual-zone Playlists view (Internal + External)
-    if (tab == LibraryTabId.playlists && drill == null) {
-      final internal = _playlists
+    if (viewTab == LibraryTabId.playlists && viewDrill == null) {
+      final internal = playlists
           .where((p) => p.kind == PlaylistKindDto.internal)
           .toList(growable: false);
-      final external = _playlists
+      final external = playlists
           .where((p) => p.kind == PlaylistKindDto.external_)
           .toList(growable: false);
       if (internal.isEmpty && external.isEmpty) {
@@ -858,7 +998,8 @@ class _NativeLibraryPageState extends ConsumerState<NativeLibraryPage>
                 ),
                 trailing: IconButton(
                   tooltip: l10n.playlistDetailSemantic,
-                  onPressed: () => _openPlaylistOptionsSheet(pl, tab, drill),
+                  onPressed: () =>
+                      _openPlaylistOptionsSheet(pl, viewTab, viewDrill),
                   icon: const Icon(Icons.more_vert_rounded, size: 20),
                 ),
                 onTap: () {
@@ -931,84 +1072,88 @@ class _NativeLibraryPageState extends ConsumerState<NativeLibraryPage>
     }
 
     // 3. Grouped tabs (Artist / Album / AlbumArtist / Genre)
-    if (_groups.isNotEmpty) {
-      return ListView.builder(
+    if (groups.isNotEmpty) {
+      return NativeFastScrollbar(
         controller: _scrollController,
-        itemExtent: _rowExtent,
-        itemCount: _groups.length,
-        itemBuilder: (context, index) {
-          final g = _groups[index];
-          final title = l10n.localizeGroupTitle(tab, g.title);
-          return ListTile(
-            leading: NativeCoverArt(
-              coverPath: g.thumbCoverPath,
-              size: 42,
-              borderRadius: 6,
-              cacheWidth: 96,
-            ),
-            title: Text(title, maxLines: 1, overflow: TextOverflow.ellipsis),
-            trailing: Text(
-              l10n.trackCountLabel(g.trackCount),
-              style: const TextStyle(
-                fontSize: 12,
-                color: NativeUiColors.textMuted,
+        child: ListView.builder(
+          controller: _scrollController,
+          itemExtent: _rowExtent,
+          itemCount: groups.length,
+          itemBuilder: (context, index) {
+            final g = groups[index];
+            final title = l10n.localizeGroupTitle(viewTab, g.title);
+            return ListTile(
+              leading: NativeCoverArt(
+                coverPath: g.thumbCoverPath,
+                size: 42,
+                borderRadius: 6,
+                cacheWidth: 96,
               ),
-            ),
-            onTap: () {
-              WindChimeHaptics.tap();
-              ref
-                  .read(shellNavigationProvider.notifier)
-                  .pushLibraryGroup(tab, g.id, title);
-            },
-          );
-        },
+              title: Text(title, maxLines: 1, overflow: TextOverflow.ellipsis),
+              trailing: Text(
+                l10n.trackCountLabel(g.trackCount),
+                style: const TextStyle(
+                  fontSize: 12,
+                  color: NativeUiColors.textMuted,
+                ),
+              ),
+              onTap: () {
+                WindChimeHaptics.tap();
+                ref
+                    .read(shellNavigationProvider.notifier)
+                    .pushLibraryGroup(viewTab, g.id, title);
+              },
+            );
+          },
+        ),
       );
     }
 
     // 4. Flat or drilled-down tracks list
-    if (_tracks.isEmpty) {
+    if (tracks.isEmpty) {
       return _emptyState(
-        tab == LibraryTabId.favorites
+        viewTab == LibraryTabId.favorites
             ? l10n.noFavoritesTitle
             : l10n.noTracksTitle,
-        tab == LibraryTabId.favorites
+        viewTab == LibraryTabId.favorites
             ? l10n.noFavoritesHint
-            : (drill != null ? l10n.emptyGroupHint : l10n.noTracksHint),
+            : (viewDrill != null ? l10n.emptyGroupHint : l10n.noTracksHint),
         l10n,
-        tab == LibraryTabId.all && drill == null,
+        viewTab == LibraryTabId.all && viewDrill == null,
       );
     }
 
     return NotificationListener<ScrollNotification>(
       onNotification: (n) {
-        if (_hasMoreTracks &&
+        if (hasMoreTracks &&
             !_loading &&
             n.metrics.pixels >= n.metrics.maxScrollExtent - 320) {
-          unawaited(_loadView(tab: tab, drill: drill, append: true));
+          unawaited(_loadView(tab: viewTab, drill: viewDrill, append: true));
         }
         return false;
       },
-      child: Scrollbar(
+      child: NativeFastScrollbar(
         controller: _scrollController,
         child: ListView.builder(
           controller: _scrollController,
           itemExtent: _rowExtent,
-          itemCount: _tracks.length,
+          itemCount: tracks.length,
           itemBuilder: (context, index) {
-            final t = _tracks[index];
+            final t = tracks[index];
             return _SimpleTrackTile(
               track: t,
               l10n: l10n,
               onTap: () => unawaited(
                 _playTrack(
-                  tab: tab,
-                  drill: drill,
+                  tab: viewTab,
+                  drill: viewDrill,
                   track: t,
-                  fallbackList: _tracks,
+                  fallbackList: tracks,
                   fallbackIndex: index,
                 ),
               ),
-              onTapDetail: () => _openTrackDetailSheet(t.id, tab, drill),
+              onTapDetail: () =>
+                  _openTrackDetailSheet(t.id, viewTab, viewDrill),
             );
           },
         ),
@@ -1078,6 +1223,116 @@ class _NativeLibraryPageState extends ConsumerState<NativeLibraryPage>
       ),
     );
   }
+}
+
+class _NativeTabOptionsSheet extends ConsumerWidget {
+  const _NativeTabOptionsSheet();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final tabs = ref.watch(uiPrefsProvider.select((s) => s.tabs));
+    final l10n = ref.watch(windChimeL10nProvider);
+
+    return SafeArea(
+      child: ConstrainedBox(
+        constraints: BoxConstraints(
+          maxHeight: MediaQuery.sizeOf(context).height * 0.72,
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(18, 14, 12, 10),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      l10n.listOptions,
+                      style: const TextStyle(
+                        fontSize: 16.5,
+                        fontWeight: FontWeight.w700,
+                        color: NativeUiColors.textPrimary,
+                      ),
+                    ),
+                  ),
+                  IconButton(
+                    onPressed: () => Navigator.of(context).pop(),
+                    icon: const Icon(Icons.close_rounded),
+                  ),
+                ],
+              ),
+            ),
+            const Divider(height: 1, color: NativeUiColors.divider),
+            Flexible(
+              child: ReorderableListView.builder(
+                shrinkWrap: true,
+                buildDefaultDragHandles: false,
+                itemCount: tabs.length,
+                onReorderItem: (oldIndex, newIndex) {
+                  WindChimeHaptics.tick();
+                  unawaited(
+                    ref
+                        .read(uiPrefsProvider.notifier)
+                        .reorderLibraryTabs(oldIndex, newIndex),
+                  );
+                },
+                itemBuilder: (context, index) {
+                  final entry = tabs[index];
+                  return ListTile(
+                    key: ValueKey<LibraryTabId>(entry.id),
+                    leading: ReorderableDragStartListener(
+                      index: index,
+                      child: const Icon(
+                        Icons.drag_handle_rounded,
+                        color: NativeUiColors.textMuted,
+                      ),
+                    ),
+                    title: Text(l10n.libraryTabLabel(entry.id)),
+                    trailing: Switch(
+                      value: entry.enabled,
+                      onChanged: (next) async {
+                        WindChimeHaptics.tap();
+                        final ok = await ref
+                            .read(uiPrefsProvider.notifier)
+                            .toggleLibraryTab(entry.id, next);
+                        if (!ok) {
+                          ref
+                              .read(toastProvider.notifier)
+                              .show(l10n.keepAtLeastOneTab);
+                        }
+                      },
+                    ),
+                  );
+                },
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _NativeLibViewSnapshot {
+  const _NativeLibViewSnapshot({
+    required this.slotKey,
+    required this.tab,
+    required this.drill,
+    this.tracks = const <TrackSummaryDto>[],
+    this.groups = const <GroupSummaryDto>[],
+    this.playlists = const <PlaylistSummaryDto>[],
+    this.folderListing,
+    this.hasMoreTracks = false,
+  });
+
+  final String slotKey;
+  final LibraryTabId tab;
+  final LibraryDrillDown? drill;
+  final List<TrackSummaryDto> tracks;
+  final List<GroupSummaryDto> groups;
+  final List<PlaylistSummaryDto> playlists;
+  final FolderListingDto? folderListing;
+  final bool hasMoreTracks;
 }
 
 class _SimpleTrackTile extends StatelessWidget {
@@ -1482,8 +1737,16 @@ class _SimpleCreatePlaylistDialogState
     if (_busy) return;
     setState(() => _busy = true);
     try {
-      final path = await WindChimePlatformBridge.instance.pickDocumentWithSaf();
+      final path = await pickM3uPlaylistDocumentWithSaf();
       if (path == null || path.isEmpty) return;
+      if (!isAllowedM3uPlaylistPath(path)) {
+        if (mounted) {
+          ref
+              .read(toastProvider.notifier)
+              .show(l10n.playlistImportedInvalidToast);
+        }
+        return;
+      }
       final custom = _ctrl.text.trim();
       final rep = await rust_lib.importM3UAsInternalPlaylist(
         filePath: path,

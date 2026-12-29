@@ -277,12 +277,14 @@ class EngineInitReportDto {
   final String coverCacheDir;
   final int schemaVersion;
   final int rootCount;
+  final bool wasWarmReattach;
 
   const EngineInitReportDto({
     required this.dbPath,
     required this.coverCacheDir,
     required this.schemaVersion,
     required this.rootCount,
+    required this.wasWarmReattach,
   });
 
   @override
@@ -290,7 +292,8 @@ class EngineInitReportDto {
       dbPath.hashCode ^
       coverCacheDir.hashCode ^
       schemaVersion.hashCode ^
-      rootCount.hashCode;
+      rootCount.hashCode ^
+      wasWarmReattach.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -300,7 +303,8 @@ class EngineInitReportDto {
           dbPath == other.dbPath &&
           coverCacheDir == other.coverCacheDir &&
           schemaVersion == other.schemaVersion &&
-          rootCount == other.rootCount;
+          rootCount == other.rootCount &&
+          wasWarmReattach == other.wasWarmReattach;
 }
 
 /// Folder browser entry for Page 2 directory view.

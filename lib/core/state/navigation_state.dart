@@ -28,9 +28,11 @@ enum TaskbarMode {
 enum SettingsSubPage {
   root,
   uiAppearance,
+  themePicker,
   themeColor,
   blurSlider,
   audioDiagnostics,
+  language,
   folderManager,
   softwareSettings,
   about,
@@ -112,6 +114,7 @@ class ShellNavigationState {
     this.selectedPlaylist,
     this.playlistRenaming = false,
     this.playlistExportPicking = false,
+    this.playlistDeletingConfirm = false,
     this.confirmDialog,
     this.avatarCropSource,
     this.modalOriginRect,
@@ -140,6 +143,7 @@ class ShellNavigationState {
   final PlaylistSummaryDto? selectedPlaylist;
   final bool playlistRenaming;
   final bool playlistExportPicking;
+  final bool playlistDeletingConfirm;
   final ConfirmDialogPayload? confirmDialog;
   final AvatarSourceImage? avatarCropSource;
   final Rect? modalOriginRect;
@@ -201,6 +205,7 @@ class ShellNavigationState {
     bool clearSelectedPlaylist = false,
     bool? playlistRenaming,
     bool? playlistExportPicking,
+    bool? playlistDeletingConfirm,
     ConfirmDialogPayload? confirmDialog,
     bool clearConfirmDialog = false,
     AvatarSourceImage? avatarCropSource,
@@ -241,6 +246,9 @@ class ShellNavigationState {
       playlistExportPicking: clearSelectedPlaylist
           ? false
           : (playlistExportPicking ?? this.playlistExportPicking),
+      playlistDeletingConfirm: clearSelectedPlaylist
+          ? false
+          : (playlistDeletingConfirm ?? this.playlistDeletingConfirm),
       confirmDialog: clearConfirmDialog
           ? null
           : (confirmDialog ?? this.confirmDialog),
@@ -451,28 +459,34 @@ class ShellNavigationNotifier extends Notifier<ShellNavigationState> {
       selectedPlaylist: playlist,
       playlistRenaming: false,
       playlistExportPicking: false,
+      playlistDeletingConfirm: false,
     );
   }
 
   void setPlaylistRenaming(bool renaming) {
     if (state.activeModal != ActiveModalKind.playlistDetail) return;
-    if (state.playlistRenaming == renaming && !state.playlistExportPicking) {
-      return;
-    }
     state = state.copyWith(
       playlistRenaming: renaming,
       playlistExportPicking: false,
+      playlistDeletingConfirm: false,
     );
   }
 
   void setPlaylistExportPicking(bool picking) {
     if (state.activeModal != ActiveModalKind.playlistDetail) return;
-    if (state.playlistExportPicking == picking && !state.playlistRenaming) {
-      return;
-    }
     state = state.copyWith(
       playlistExportPicking: picking,
       playlistRenaming: false,
+      playlistDeletingConfirm: false,
+    );
+  }
+
+  void setPlaylistDeletingConfirm(bool confirming) {
+    if (state.activeModal != ActiveModalKind.playlistDetail) return;
+    state = state.copyWith(
+      playlistDeletingConfirm: confirming,
+      playlistRenaming: false,
+      playlistExportPicking: false,
     );
   }
 
@@ -507,11 +521,30 @@ class ShellNavigationNotifier extends Notifier<ShellNavigationState> {
     state = const ShellNavigationState();
   }
 
+  /// Resets transient navigation state and lands on the target theme's canonical home page.
+  void landOnThemeHome(int homePageIndex) {
+    final clamped = homePageIndex.clamp(0, 3);
+    state = state.copyWith(
+      activePage: clamped,
+      settingsSubPage: SettingsSubPage.root,
+      activeModal: ActiveModalKind.none,
+      volumeCapsuleExpanded: false,
+      playerLyricsVisible: false,
+      librarySearchOpen: false,
+      librarySearchQuery: '',
+      clearLibraryDrillDown: true,
+      clearSelectedPlaylist: true,
+      clearConfirmDialog: true,
+      clearAvatarCropSource: true,
+      clearModalOriginRect: true,
+    );
+  }
+
   /// 12-State Hierarchical Back Gesture Consumer (doc/03 §5 & AGENTS.md Red Line #6).
   ///
   /// Returns `true` if Back was consumed internally; returns `false` ONLY at Page 1 root
   /// so the host moves WindChime to background without killing playback.
-  bool consumeBack() {
+  bool consumeBack({bool consumeLyricsOnBack = true}) {
     // States 1–6: Top-most temporary overlays & expanded transient controls
     if (state.fullscreenScrubActive) {
       state = state.copyWith(fullscreenScrubActive: false);
@@ -523,11 +556,14 @@ class ShellNavigationNotifier extends Notifier<ShellNavigationState> {
       return true;
     }
     if (state.activeModal == ActiveModalKind.playlistDetail &&
-        (state.playlistRenaming || state.playlistExportPicking)) {
-      // Back from Rename / Export-mode picker returns one level up to Playlist Detail actions!
+        (state.playlistRenaming ||
+            state.playlistExportPicking ||
+            state.playlistDeletingConfirm)) {
+      // Back from Rename / Export / Inline Delete returns one level up to Playlist Detail actions!
       state = state.copyWith(
         playlistRenaming: false,
         playlistExportPicking: false,
+        playlistDeletingConfirm: false,
       );
       return true;
     }
@@ -548,7 +584,8 @@ class ShellNavigationNotifier extends Notifier<ShellNavigationState> {
       state = state.copyWith(volumeCapsuleExpanded: false);
       return true;
     }
-    if (state.activePage == ShellPageIndex.player &&
+    if (consumeLyricsOnBack &&
+        state.activePage == ShellPageIndex.player &&
         state.playerLyricsVisible) {
       state = state.copyWith(
         playerLyricsVisible: false,
@@ -564,6 +601,7 @@ class ShellNavigationNotifier extends Notifier<ShellNavigationState> {
       final leavingAbout = state.settingsSubPage == SettingsSubPage.about;
       final parent = switch (state.settingsSubPage) {
         SettingsSubPage.blurSlider => state.blurSliderParent,
+        SettingsSubPage.themePicker => SettingsSubPage.uiAppearance,
         SettingsSubPage.themeColor => SettingsSubPage.uiAppearance,
         _ => SettingsSubPage.root,
       };

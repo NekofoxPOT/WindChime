@@ -2,12 +2,12 @@ import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
 
-/// 2×2 four-tile album cover collage used for playlist icons across Fluid, Native, and Agile UIs.
+/// Multi-cover playlist emblem shared across Fluid, Native, and Agile UIs:
 ///
-/// - `>= 2` distinct covers: renders a crisp 2×2 four-tile grid (filling `[0,1,1,0]` for 2 covers,
-///   `[0,1,2,0]` for 3 covers, and `[0,1,2,3]` for 4 covers).
-/// - `1` cover: renders that cover filling the rounded tile cleanly.
-/// - `0` covers: renders [fallback].
+/// - When [circularThreeTile] is `true` (Fluid UI — W50): renders a crisp circle (`ClipOval`)
+///   with up to **3 album covers** arranged as `(left half, top-right, bottom-right)`
+///   (2 covers split left/right; 1 cover fills full circle; 0 covers shows [fallback]).
+/// - When [circularThreeTile] is `false`: renders a rounded-square 2×2 four-tile grid.
 class WindChimePlaylistCoverCollage extends StatelessWidget {
   const WindChimePlaylistCoverCollage({
     super.key,
@@ -15,6 +15,7 @@ class WindChimePlaylistCoverCollage extends StatelessWidget {
     required this.size,
     required this.borderRadius,
     required this.fallback,
+    this.circularThreeTile = false,
     this.dividerColor = const Color(0x28000000),
     this.tileGap = 1.0,
   });
@@ -23,35 +24,76 @@ class WindChimePlaylistCoverCollage extends StatelessWidget {
   final double size;
   final double borderRadius;
   final Widget fallback;
+  final bool circularThreeTile;
   final Color dividerColor;
   final double tileGap;
 
+  Widget _clip(Widget child) {
+    return SizedBox(
+      width: size,
+      height: size,
+      child: circularThreeTile
+          ? ClipOval(child: child)
+          : ClipRRect(
+              borderRadius: BorderRadius.circular(borderRadius),
+              child: child,
+            ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
+    final limit = circularThreeTile ? 3 : 4;
     final valid = coverPaths
         .map((p) => p.trim())
         .where((p) => p.isNotEmpty)
-        .take(4)
+        .take(limit)
         .toList(growable: false);
 
     if (valid.isEmpty) {
-      return SizedBox(
-        width: size,
-        height: size,
-        child: ClipRRect(
-          borderRadius: BorderRadius.circular(borderRadius),
-          child: fallback,
-        ),
-      );
+      return _clip(fallback);
     }
 
     if (valid.length == 1) {
-      return SizedBox(
-        width: size,
-        height: size,
-        child: ClipRRect(
-          borderRadius: BorderRadius.circular(borderRadius),
-          child: _buildTile(valid.first, size),
+      return _clip(_buildTile(valid.first, size));
+    }
+
+    final double cellSize = ((size - tileGap) / 2.0).clamp(8.0, size);
+
+    if (circularThreeTile) {
+      if (valid.length == 2) {
+        return _clip(
+          ColoredBox(
+            color: dividerColor,
+            child: Row(
+              children: [
+                Expanded(child: _buildTile(valid[0], size)),
+                SizedBox(width: tileGap),
+                Expanded(child: _buildTile(valid[1], size)),
+              ],
+            ),
+          ),
+        );
+      }
+      // Exact 3-tile circular collage: Left (full height) + Top-Right + Bottom-Right!
+      return _clip(
+        ColoredBox(
+          color: dividerColor,
+          child: Row(
+            children: [
+              Expanded(child: _buildTile(valid[0], size)),
+              SizedBox(width: tileGap),
+              Expanded(
+                child: Column(
+                  children: [
+                    Expanded(child: _buildTile(valid[1], cellSize)),
+                    SizedBox(height: tileGap),
+                    Expanded(child: _buildTile(valid[2], cellSize)),
+                  ],
+                ),
+              ),
+            ],
+          ),
         ),
       );
     }
@@ -61,38 +103,32 @@ class WindChimePlaylistCoverCollage extends StatelessWidget {
       3 => <String>[valid[0], valid[1], valid[2], valid[0]],
       _ => <String>[valid[0], valid[1], valid[2], valid[3]],
     };
-    final double cellSize = ((size - tileGap) / 2.0).clamp(8.0, size);
 
-    return SizedBox(
-      width: size,
-      height: size,
-      child: ClipRRect(
-        borderRadius: BorderRadius.circular(borderRadius),
-        child: ColoredBox(
-          color: dividerColor,
-          child: Column(
-            children: [
-              Expanded(
-                child: Row(
-                  children: [
-                    Expanded(child: _buildTile(slots[0], cellSize)),
-                    SizedBox(width: tileGap),
-                    Expanded(child: _buildTile(slots[1], cellSize)),
-                  ],
-                ),
+    return _clip(
+      ColoredBox(
+        color: dividerColor,
+        child: Column(
+          children: [
+            Expanded(
+              child: Row(
+                children: [
+                  Expanded(child: _buildTile(slots[0], cellSize)),
+                  SizedBox(width: tileGap),
+                  Expanded(child: _buildTile(slots[1], cellSize)),
+                ],
               ),
-              SizedBox(height: tileGap),
-              Expanded(
-                child: Row(
-                  children: [
-                    Expanded(child: _buildTile(slots[2], cellSize)),
-                    SizedBox(width: tileGap),
-                    Expanded(child: _buildTile(slots[3], cellSize)),
-                  ],
-                ),
+            ),
+            SizedBox(height: tileGap),
+            Expanded(
+              child: Row(
+                children: [
+                  Expanded(child: _buildTile(slots[2], cellSize)),
+                  SizedBox(width: tileGap),
+                  Expanded(child: _buildTile(slots[3], cellSize)),
+                ],
               ),
-            ],
-          ),
+            ),
+          ],
         ),
       ),
     );

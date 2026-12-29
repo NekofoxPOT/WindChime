@@ -12,15 +12,16 @@ import 'package:windchime/core/platform/platform_bridge.dart';
 import 'package:windchime/core/platform/windchime_haptics.dart';
 import 'package:windchime/core/state/navigation_state.dart';
 import 'package:windchime/core/state/windchime_state.dart';
-import 'package:windchime/core/ui_host/theme_transition_controller.dart';
-import 'package:windchime/core/ui_host/windchime_ui_mode.dart';
 import 'package:windchime/src/rust/api/commands/app.dart' as rust_app;
 import 'package:windchime/src/rust/api/commands/library.dart' as rust_lib;
 import 'package:windchime/src/rust/api/commands/settings.dart' as rust_set;
 import 'package:windchime/src/rust/api/dto.dart';
 import 'package:windchime/ui/agile_ui/agile_ui_theme.dart';
+import 'package:windchime/ui/agile_ui/widgets/agile_spring_scroll.dart';
 import 'package:windchime/ui/fluid_ui/theme/windchime_glass_theme.dart';
 import 'package:windchime/ui/fluid_ui/widgets/windchime_icons.dart';
+import 'package:windchime/ui/shared/custom_color_dialog.dart';
+import 'package:windchime/ui/shared/theme_picker_grid.dart';
 
 /// Page 2 (`设置` / Settings) for `agile_ui` (灵动) — Agile #9:
 ///
@@ -39,7 +40,7 @@ class AgileSettingsPage extends ConsumerStatefulWidget {
 }
 
 class _AgileSettingsPageState extends ConsumerState<AgileSettingsPage>
-    with AutomaticKeepAliveClientMixin {
+    with AutomaticKeepAliveClientMixin, TickerProviderStateMixin {
   static const List<Color> _accentPresets = <Color>[
     kWindChimeSakuraPink,
     Color(0xFFFF9EBB),
@@ -51,15 +52,32 @@ class _AgileSettingsPageState extends ConsumerState<AgileSettingsPage>
     Color(0xFFFFFFFF),
   ];
 
+  final ScrollController _rootScrollCtrl = ScrollController();
+  late final AgileSpringScrollController _rootSpringScroll;
   List<LibraryRootStatsDto> _folderStats = const [];
   bool _loadingFolders = false;
   bool _backupBusy = false;
-  WindChimeUiMode? _pendingThemeMode;
   SettingsSubPage _activeSubPage = SettingsSubPage.uiAppearance;
   int _lastHapticBucket = -1;
 
   @override
   bool get wantKeepAlive => true;
+
+  @override
+  void initState() {
+    super.initState();
+    _rootSpringScroll = AgileSpringScrollController(
+      vsync: this,
+      scrollController: _rootScrollCtrl,
+    );
+  }
+
+  @override
+  void dispose() {
+    _rootSpringScroll.dispose();
+    _rootScrollCtrl.dispose();
+    super.dispose();
+  }
 
   Future<void> _loadFolders() async {
     if (!ref.read(engineBootstrapProvider).ready) return;
@@ -236,7 +254,8 @@ class _AgileSettingsPageState extends ConsumerState<AgileSettingsPage>
     final topPad = math.max(media.padding.top, 34.0);
     final bottomPad = media.padding.bottom + 78.0 + 22.0;
 
-    if (subPage != SettingsSubPage.root) {
+    if (subPage != SettingsSubPage.root &&
+        subPage != SettingsSubPage.themePicker) {
       _activeSubPage = subPage;
     }
 
@@ -249,7 +268,11 @@ class _AgileSettingsPageState extends ConsumerState<AgileSettingsPage>
       },
     );
 
-    final int colIdx = subPage == SettingsSubPage.root ? 0 : 1;
+    final int colIdx = switch (subPage) {
+      SettingsSubPage.root => 0,
+      SettingsSubPage.themePicker => 2,
+      _ => 1,
+    };
 
     return ColoredBox(
       color: AgileUiColors.bg,
@@ -264,11 +287,12 @@ class _AgileSettingsPageState extends ConsumerState<AgileSettingsPage>
               curve: const Cubic(0.22, 1.0, 0.36, 1.0),
               builder: (context, pos, _) {
                 final showRoot = colIdx == 0 || pos < 0.995;
-                final showSub = colIdx == 1 || pos > 0.005;
+                final showSub = colIdx == 1 || (pos > 0.005 && pos < 1.995);
+                final showThemePicker = colIdx == 2 || pos > 1.005;
                 return OverflowBox(
                   alignment: Alignment.topLeft,
-                  minWidth: fullW * 2,
-                  maxWidth: fullW * 2,
+                  minWidth: fullW * 3,
+                  maxWidth: fullW * 3,
                   minHeight: fullH,
                   maxHeight: fullH,
                   child: Transform.translate(
@@ -298,6 +322,21 @@ class _AgileSettingsPageState extends ConsumerState<AgileSettingsPage>
                                   ignoring: colIdx != 1,
                                   child: _buildSubPage(
                                     _activeSubPage,
+                                    prefs,
+                                    l10n,
+                                    topPad,
+                                    bottomPad,
+                                  ),
+                                )
+                              : const SizedBox.shrink(),
+                        ),
+                        SizedBox(
+                          width: fullW,
+                          height: fullH,
+                          child: showThemePicker
+                              ? IgnorePointer(
+                                  ignoring: colIdx != 2,
+                                  child: _buildThemePickerSub(
                                     prefs,
                                     l10n,
                                     topPad,
@@ -338,6 +377,12 @@ class _AgileSettingsPageState extends ConsumerState<AgileSettingsPage>
         topPad,
         bottomPad,
       ),
+      SettingsSubPage.language => _buildLanguageSub(
+        prefs,
+        l10n,
+        topPad,
+        bottomPad,
+      ),
       SettingsSubPage.folderManager => _buildFolderSub(
         prefs,
         l10n,
@@ -354,7 +399,11 @@ class _AgileSettingsPageState extends ConsumerState<AgileSettingsPage>
     };
   }
 
-  Widget _subHeader(String title, double topPad) {
+  Widget _subHeader(
+    String title,
+    double topPad, {
+    SettingsSubPage backTarget = SettingsSubPage.root,
+  }) {
     return Padding(
       padding: EdgeInsets.fromLTRB(10, topPad + 8, 16, 8),
       child: Row(
@@ -366,7 +415,7 @@ class _AgileSettingsPageState extends ConsumerState<AgileSettingsPage>
               WindChimeHaptics.tap();
               ref
                   .read(shellNavigationProvider.notifier)
-                  .openSettingsSubPage(SettingsSubPage.root);
+                  .openSettingsSubPage(backTarget);
             },
           ),
           const SizedBox(width: 4),
@@ -387,6 +436,39 @@ class _AgileSettingsPageState extends ConsumerState<AgileSettingsPage>
     );
   }
 
+  Widget _buildThemePickerSub(
+    UiPrefsState prefs,
+    WindChimeL10n l10n,
+    double topPad,
+    double bottomPad,
+  ) {
+    final accent = Theme.of(context).colorScheme.primary;
+    return Column(
+      children: [
+        _subHeader(
+          l10n.switchThemeTitle,
+          topPad,
+          backTarget: SettingsSubPage.uiAppearance,
+        ),
+        Expanded(
+          child: ListView(
+            padding: EdgeInsets.fromLTRB(18, 6, 18, bottomPad),
+            children: [
+              WindChimeThemePickerGrid(
+                accentColor: accent,
+                cardColor: AgileUiColors.dockBg,
+                borderColor: AgileUiColors.line,
+                textPrimary: AgileUiColors.text,
+                textSecondary: AgileUiColors.textSub,
+                buttonKeyPrefix: 'agile',
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
   // -------------------------------------------------------------------------
   // Root Hub — Fluid UI 5-section architecture in Agile #141414 dark language
   // -------------------------------------------------------------------------
@@ -401,17 +483,27 @@ class _AgileSettingsPageState extends ConsumerState<AgileSettingsPage>
     final avatarPath = prefs.settingsAvatarPath;
     final hasCustomAvatar = avatarPath != null && avatarPath.isNotEmpty;
 
-    return ListView(
-      padding: EdgeInsets.fromLTRB(18, topPad + 16, 18, bottomPad),
-      children: [
-        // Circular Settings Avatar / Gear Crest (`Fluid-inspired`)
-        Center(
-          child: Column(
-            children: [
-              GestureDetector(
-                onLongPress: hasCustomAvatar
-                    ? () async {
-                        WindChimeHaptics.heavy();
+    return NotificationListener<ScrollNotification>(
+      onNotification: _rootSpringScroll.handleNotification,
+      child: AgileSpringScrollScope(
+        controller: _rootSpringScroll,
+        child: ListView(
+          controller: _rootScrollCtrl,
+          physics: const BouncingScrollPhysics(
+            parent: AlwaysScrollableScrollPhysics(),
+          ),
+          padding: EdgeInsets.fromLTRB(18, topPad + 16, 18, bottomPad),
+          children: [
+            // Circular Settings Avatar / Gear Crest (`Fluid-inspired`)
+            AgileSpringListItem(
+              index: 0,
+              child: Center(
+                child: Column(
+                  children: [
+                    GestureDetector(
+                      onLongPress: hasCustomAvatar
+                          ? () async {
+                              WindChimeHaptics.heavy();
                         await WindChimePlatformBridge.instance
                             .clearAvatarImage();
                         await ref
@@ -465,10 +557,13 @@ class _AgileSettingsPageState extends ConsumerState<AgileSettingsPage>
             ],
           ),
         ),
+        ),
         const SizedBox(height: 22),
 
         // Dual Core Card: UI Settings | Audio Settings (Fluid 5-Section Structure!)
-        Container(
+        AgileSpringListItem(
+          index: 1,
+          child: Container(
           height: 92,
           decoration: BoxDecoration(
             color: AgileUiColors.dockBg,
@@ -547,99 +642,149 @@ class _AgileSettingsPageState extends ConsumerState<AgileSettingsPage>
             ],
           ),
         ),
+        ),
         const SizedBox(height: 12),
 
-        // Section 3: Language Switcher Card
-        _agileCard(
-          child: Row(
+        // Section 3: Dedicated Language Submenu Card (Global #1)
+        AgileSpringListItem(
+          index: 2,
+          child: _agileNavCard(
+            icon: Icons.translate_rounded,
+            title: l10n.languageTitle,
+            subtitle: prefs.language.nativeLabel,
+            onTap: () {
+              WindChimeHaptics.tap();
+              ref
+                  .read(shellNavigationProvider.notifier)
+                  .openSettingsSubPage(SettingsSubPage.language);
+            },
+          ),
+        ),
+        const SizedBox(height: 12),
+
+        // Section 4: Multi-Folder Library Manager
+        AgileSpringListItem(
+          index: 3,
+          child: _agileNavCard(
+            icon: Icons.folder_open_rounded,
+            title: l10n.folderManagerTitle,
+            subtitle: l10n.folderManagerSubtitle,
+            onTap: () {
+              WindChimeHaptics.tap();
+              ref
+                  .read(shellNavigationProvider.notifier)
+                  .openSettingsSubPage(SettingsSubPage.folderManager);
+            },
+          ),
+        ),
+        const SizedBox(height: 12),
+
+        // Section 5: Advanced Settings (`.nwce` Backup / Reset)
+        AgileSpringListItem(
+          index: 4,
+          child: _agileNavCard(
+            icon: Icons.tune_rounded,
+            title: l10n.softwareSettingsTitle,
+            subtitle: l10n.softwareSettingsSubtitle,
+            onTap: () {
+              WindChimeHaptics.tap();
+              ref
+                  .read(shellNavigationProvider.notifier)
+                  .openSettingsSubPage(SettingsSubPage.softwareSettings);
+            },
+          ),
+        ),
+        const SizedBox(height: 12),
+
+        // About WindChime
+        AgileSpringListItem(
+          index: 5,
+          child: _agileNavCard(
+            icon: Icons.info_outline_rounded,
+            title: l10n.aboutTitle,
+            subtitle: WindChimeCopy.appVersion,
+            onTap: () {
+              WindChimeHaptics.tap();
+              ref
+                  .read(shellNavigationProvider.notifier)
+                  .openSettingsSubPage(SettingsSubPage.about);
+            },
+          ),
+        ),
+      ],
+    ),
+    ),
+    );
+  }
+
+  // -------------------------------------------------------------------------
+  // Subpage: Dedicated Language Switcher (Global #1)
+  // -------------------------------------------------------------------------
+
+  Widget _buildLanguageSub(
+    UiPrefsState prefs,
+    WindChimeL10n l10n,
+    double topPad,
+    double bottomPad,
+  ) {
+    final accent = Theme.of(context).colorScheme.primary;
+    return Column(
+      children: [
+        _subHeader(l10n.languageTitle, topPad),
+        Expanded(
+          child: ListView(
+            padding: EdgeInsets.fromLTRB(18, 6, 18, bottomPad),
             children: [
-              const Icon(
-                Icons.translate_rounded,
-                size: 20,
-                color: AgileUiColors.textSub,
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      l10n.languageTitle,
-                      style: const TextStyle(
-                        fontSize: 14.5,
-                        fontWeight: FontWeight.w600,
-                        color: AgileUiColors.text,
-                      ),
-                    ),
-                    const SizedBox(height: 2),
-                    Text(
-                      l10n.languageSubtitle,
-                      style: const TextStyle(
-                        fontSize: 11.5,
-                        color: AgileUiColors.textSub,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
               for (final lang in WindChimeLanguage.values) ...[
-                const SizedBox(width: 6),
-                _agilePillChip(
-                  label: lang.nativeLabel,
-                  selected: prefs.language == lang,
-                  accent: accent,
+                GestureDetector(
+                  key: ValueKey<String>('agile_lang_opt_${lang.code}'),
                   onTap: () {
                     WindChimeHaptics.tap();
                     unawaited(
                       ref.read(uiPrefsProvider.notifier).setLanguage(lang),
                     );
                   },
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 18,
+                      vertical: 16,
+                    ),
+                    decoration: BoxDecoration(
+                      color: AgileUiColors.dockBg,
+                      borderRadius: BorderRadius.circular(18),
+                      border: Border.all(
+                        color: prefs.language == lang
+                            ? accent
+                            : AgileUiColors.line,
+                        width: prefs.language == lang ? 1.5 : 1.0,
+                      ),
+                    ),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            lang.nativeLabel,
+                            style: TextStyle(
+                              fontSize: 15,
+                              fontWeight: prefs.language == lang
+                                  ? FontWeight.w700
+                                  : FontWeight.w500,
+                              color: prefs.language == lang
+                                  ? accent
+                                  : AgileUiColors.text,
+                            ),
+                          ),
+                        ),
+                        if (prefs.language == lang)
+                          Icon(Icons.check_rounded, size: 20, color: accent),
+                      ],
+                    ),
+                  ),
                 ),
+                const SizedBox(height: 10),
               ],
             ],
           ),
-        ),
-        const SizedBox(height: 12),
-
-        // Section 4: Multi-Folder Library Manager
-        _agileNavCard(
-          icon: Icons.folder_open_rounded,
-          title: l10n.folderManagerTitle,
-          subtitle: l10n.folderManagerSubtitle,
-          onTap: () {
-            WindChimeHaptics.tap();
-            ref
-                .read(shellNavigationProvider.notifier)
-                .openSettingsSubPage(SettingsSubPage.folderManager);
-          },
-        ),
-        const SizedBox(height: 12),
-
-        // Section 5: Advanced Settings (`.nwce` Backup / Reset)
-        _agileNavCard(
-          icon: Icons.tune_rounded,
-          title: l10n.softwareSettingsTitle,
-          subtitle: l10n.softwareSettingsSubtitle,
-          onTap: () {
-            WindChimeHaptics.tap();
-            ref
-                .read(shellNavigationProvider.notifier)
-                .openSettingsSubPage(SettingsSubPage.softwareSettings);
-          },
-        ),
-        const SizedBox(height: 12),
-
-        // About WindChime
-        _agileNavCard(
-          icon: Icons.info_outline_rounded,
-          title: l10n.aboutTitle,
-          subtitle: WindChimeCopy.appVersion,
-          onTap: () {
-            WindChimeHaptics.tap();
-            ref
-                .read(shellNavigationProvider.notifier)
-                .openSettingsSubPage(SettingsSubPage.about);
-          },
         ),
       ],
     );
@@ -656,8 +801,6 @@ class _AgileSettingsPageState extends ConsumerState<AgileSettingsPage>
     double bottomPad,
   ) {
     final accent = Theme.of(context).colorScheme.primary;
-    final selectedTheme = _pendingThemeMode ?? prefs.uiMode;
-    final canConfirmSwitch = selectedTheme != prefs.uiMode;
     final strengthPct = (prefs.hapticStrength * 100).round().clamp(10, 100);
 
     return Column(
@@ -667,89 +810,19 @@ class _AgileSettingsPageState extends ConsumerState<AgileSettingsPage>
           child: ListView(
             padding: EdgeInsets.fromLTRB(18, 6, 18, bottomPad),
             children: [
-              // Theme Switcher with Confirm Button (White-Screen Fade!)
-              _agileCard(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Row(
-                      children: [
-                        const Icon(
-                          Icons.layers_outlined,
-                          size: 19,
-                          color: AgileUiColors.textSub,
-                        ),
-                        const SizedBox(width: 8),
-                        Expanded(
-                          child: Text(
-                            l10n.switchThemeTitle,
-                            style: const TextStyle(
-                              fontSize: 14.5,
-                              fontWeight: FontWeight.w600,
-                              color: AgileUiColors.text,
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 10),
-                    Wrap(
-                      spacing: 8,
-                      runSpacing: 8,
-                      children: [
-                        for (final mode in WindChimeUiMode.values)
-                          _agilePillChip(
-                            key: ValueKey<String>(
-                              'agile_theme_mode_${mode.key}',
-                            ),
-                            label: l10n.uiThemeModeLabel(mode),
-                            selected: selectedTheme == mode,
-                            accent: accent,
-                            onTap: () {
-                              WindChimeHaptics.tap();
-                              setState(() => _pendingThemeMode = mode);
-                            },
-                          ),
-                      ],
-                    ),
-                    const SizedBox(height: 12),
-                    GestureDetector(
-                      key: const ValueKey<String>('agile_confirm_theme_btn'),
-                      onTap: canConfirmSwitch
-                          ? () {
-                              WindChimeHaptics.impact();
-                              ref
-                                  .read(themeTransitionProvider.notifier)
-                                  .requestSwitch(selectedTheme);
-                            }
-                          : null,
-                      child: AnimatedContainer(
-                        duration: const Duration(milliseconds: 160),
-                        height: 42,
-                        decoration: BoxDecoration(
-                          borderRadius: BorderRadius.circular(14),
-                          color: canConfirmSwitch
-                              ? accent
-                              : AgileUiColors.surface,
-                        ),
-                        alignment: Alignment.center,
-                        child: Text(
-                          canConfirmSwitch
-                              ? l10n.confirmSwitchThemeBtn
-                              : l10n.themeAlreadyActiveBtn,
-                          style: TextStyle(
-                            fontSize: 13.5,
-                            fontWeight: FontWeight.w700,
-                            color: canConfirmSwitch
-                                ? (accent.computeLuminance() > 0.45
-                                      ? Colors.black
-                                      : Colors.white)
-                                : AgileUiColors.textSub,
-                          ),
-                        ),
-                      ),
-                    ),
-                  ],
+              // Dedicated 2×2 Switch Theme submenu (`W49` / Theme Switcher #1)
+              KeyedSubtree(
+                key: const ValueKey<String>('agile_open_theme_picker'),
+                child: _agileNavCard(
+                  icon: Icons.layers_outlined,
+                  title: l10n.switchThemeTitle,
+                  subtitle: l10n.uiThemeModeLabel(prefs.uiMode),
+                  onTap: () {
+                    WindChimeHaptics.tap();
+                    ref
+                        .read(shellNavigationProvider.notifier)
+                        .openSettingsSubPage(SettingsSubPage.themePicker);
+                  },
                 ),
               ),
               const SizedBox(height: 12),
@@ -799,6 +872,47 @@ class _AgileSettingsPageState extends ConsumerState<AgileSettingsPage>
                               ),
                             ),
                           ),
+                        GestureDetector(
+                          key: const ValueKey<String>(
+                            'agile_custom_accent_btn',
+                          ),
+                          onTap: () {
+                            WindChimeHaptics.tap();
+                            unawaited(
+                              showWindChimeCustomColorDialog(
+                                context: context,
+                                initialColor: prefs.accentColor,
+                                coverSwatches: ref
+                                    .read(playbackProvider)
+                                    .dominantColors,
+                                l10n: l10n,
+                                onSelected: (c) => unawaited(
+                                  ref
+                                      .read(uiPrefsProvider.notifier)
+                                      .setAccentColor(c),
+                                ),
+                              ),
+                            );
+                          },
+                          child: Container(
+                            width: 30,
+                            height: 30,
+                            decoration: BoxDecoration(
+                              shape: BoxShape.circle,
+                              color: AgileUiColors.surface,
+                              border: Border.all(
+                                color: AgileUiColors.textSub,
+                                width: 1.4,
+                              ),
+                            ),
+                            alignment: Alignment.center,
+                            child: const Icon(
+                              Icons.colorize_rounded,
+                              size: 15,
+                              color: AgileUiColors.text,
+                            ),
+                          ),
+                        ),
                       ],
                     ),
                     const SizedBox(height: 12),
@@ -813,6 +927,20 @@ class _AgileSettingsPageState extends ConsumerState<AgileSettingsPage>
                         ref
                             .read(uiPrefsProvider.notifier)
                             .setAccentFromCover(v),
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    const Divider(color: AgileUiColors.line, height: 1),
+                    const SizedBox(height: 10),
+                    _agileSwitchRow(
+                      title: l10n.agilePauseAmbientTitle,
+                      subtitle: l10n.agilePauseAmbientSubtitle,
+                      value: prefs.agilePauseAmbientOnStop,
+                      accent: accent,
+                      onChanged: (v) => unawaited(
+                        ref
+                            .read(uiPrefsProvider.notifier)
+                            .setAgilePauseAmbientOnStop(v),
                       ),
                     ),
                   ],
@@ -1588,13 +1716,16 @@ class _AgileSettingsPageState extends ConsumerState<AgileSettingsPage>
                       ),
                     ),
                     const SizedBox(height: 14),
-                    const Text(
-                      WindChimeCopy.asciiCat,
-                      style: TextStyle(
-                        fontFamily: 'monospace',
-                        fontSize: 11.5,
-                        height: 1.25,
-                        color: AgileUiColors.textSub,
+                    const Center(
+                      child: Text(
+                        WindChimeCopy.asciiCat,
+                        textAlign: TextAlign.left,
+                        style: TextStyle(
+                          fontSize: 16.5,
+                          height: 1.35,
+                          fontWeight: FontWeight.w500,
+                          color: AgileUiColors.textSub,
+                        ),
                       ),
                     ),
                     const SizedBox(height: 14),

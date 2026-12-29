@@ -5,6 +5,25 @@ import 'package:windchime/core/platform/platform_bridge.dart';
 import 'package:windchime/src/rust/api/commands/library.dart' as rust_lib;
 import 'package:windchime/src/rust/api/dto.dart';
 
+/// Strictly validates whether [path] has an `.m3u` or `.m3u8` extension.
+bool isAllowedM3uPlaylistPath(String path) {
+  final lower = path.trim().toLowerCase();
+  return lower.endsWith('.m3u') || lower.endsWith('.m3u8');
+}
+
+/// Opens Android SAF document picker filtered to `.m3u` / `.m3u8` playlist MIME types.
+Future<String?> pickM3uPlaylistDocumentWithSaf() {
+  return WindChimePlatformBridge.instance.pickDocumentWithSaf(
+    mimeTypes: const <String>[
+      'audio/x-mpegurl',
+      'audio/mpegurl',
+      'application/vnd.apple.mpegurl',
+      'application/x-mpegurl',
+      'text/plain',
+    ],
+  );
+}
+
 /// Outcome of exporting an internal playlist to a `.m3u` file.
 enum PlaylistExportOutcome {
   exported,

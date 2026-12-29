@@ -329,6 +329,31 @@ impl EngineRuntime {
         let cache_dir_buf = PathBuf::from(&cover_cache_dir);
         std::fs::create_dir_all(&cache_dir_buf).map_err(|e| ApiError::storage(e.to_string()))?;
 
+        // Warm Activity re-attach guard (W48 / 流体 #6):
+        // When Android recreates MainActivity (e.g. OEM theme/font reload) while this process
+        // and Rust AudioEngine are already alive, NEVER clobber live Playing state or queue
+        // with `restore_playback_snapshot()`, and signal Flutter to skip `scanOnLaunch`!
+        {
+            let guard = self
+                .db
+                .lock()
+                .map_err(|_| ApiError::internal("db mutex poisoned"))?;
+            if let Some(existing) = guard.as_ref() {
+                if existing.path == db_path_buf {
+                    let root_count = library::list_library_roots(&existing.conn)
+                        .map(|r| r.len() as u32)
+                        .unwrap_or(0);
+                    return Ok(EngineInitReportDto {
+                        db_path,
+                        cover_cache_dir,
+                        schema_version: library::SCHEMA_VERSION,
+                        root_count,
+                        was_warm_reattach: true,
+                    });
+                }
+            }
+        }
+
         let conn =
             library::open_database(&db_path_buf).map_err(|e| ApiError::storage(e.to_string()))?;
         let roots =
@@ -347,7 +372,7 @@ impl EngineRuntime {
         drop(guard);
 
         // Restore last saved playback queue, play mode, volume, active track & position snapshot
-        // so reopening the app picks up right where the user left off!
+        // so cold-launching the app picks up right where the user left off!
         self.restore_playback_snapshot();
 
         Ok(EngineInitReportDto {
@@ -355,6 +380,7 @@ impl EngineRuntime {
             cover_cache_dir,
             schema_version: library::SCHEMA_VERSION,
             root_count: roots.len() as u32,
+            was_warm_reattach: false,
         })
     }
 
@@ -2963,12 +2989,38 @@ mod tests {
         playback::seek_to(88_000).expect("seek to 88s");
         runtime().persist_playback_snapshot(true);
 
-        // Simulate app cold restart by re-initializing against the same SQLite DB
-        app::init_engine(
+        // Simulate app cold restart by clearing the in-memory DB handle and re-initializing
+        // against the same SQLite DB
+        {
+            *runtime().db.lock().unwrap() = None;
+        }
+        let cold_report = app::init_engine(
             db_path.to_string_lossy().into_owned(),
             cache_dir.to_string_lossy().into_owned(),
         )
         .expect("re-init engine should restore snapshot");
+        assert!(!cold_report.was_warm_reattach);
+
+        // Verify warm Activity re-attach (e.g. Android font/theme reload while alive)
+        // preserves live Playing state instead of clobbering it back to Paused!
+        {
+            runtime().playback.lock().unwrap().status = PlaybackStatusDto::Playing;
+        }
+        let warm_report = app::init_engine(
+            db_path.to_string_lossy().into_owned(),
+            cache_dir.to_string_lossy().into_owned(),
+        )
+        .expect("warm re-attach should succeed");
+        assert!(warm_report.was_warm_reattach);
+        assert_eq!(
+            runtime().playback.lock().unwrap().status,
+            PlaybackStatusDto::Playing,
+            "warm re-attach must NEVER overwrite live Playing status to Paused"
+        );
+        // Restore Paused for subsequent assertions below
+        {
+            runtime().playback.lock().unwrap().status = PlaybackStatusDto::Paused;
+        }
         {
             let q = runtime().queue.lock().unwrap();
             assert_eq!(q.track_ids, vec![t1, t2, t3]);

@@ -162,6 +162,8 @@ Future<bool> removeTrackFromPlaylist({
 );
 
 /// Imports an `.m3u` / `.m3u8` file as an independent internal playlist.
+///
+/// Strictly rejects non-playlist extensions (e.g. `.jpg`, `.png`, `.mp3`) and binary files.
 Future<M3uImportReportDto> importM3UAsInternalPlaylist({
   required String filePath,
   String? customName,

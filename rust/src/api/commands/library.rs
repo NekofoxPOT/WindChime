@@ -439,6 +439,8 @@ pub fn remove_track_from_playlist(playlist_id: i64, track_id: i64) -> Result<boo
 }
 
 /// Imports an `.m3u` / `.m3u8` file as an independent internal playlist.
+///
+/// Strictly rejects non-playlist extensions (e.g. `.jpg`, `.png`, `.mp3`) and binary files.
 pub fn import_m3u_as_internal_playlist(
     file_path: String,
     custom_name: Option<String>,
@@ -452,6 +454,27 @@ pub fn import_m3u_as_internal_playlist(
         return Err(ApiError::not_found(format!(
             "playlist file not found: {trimmed}"
         )));
+    }
+    if !library::is_m3u_path(path) {
+        return Err(ApiError::invalid_argument(
+            "仅支持导入 .m3u / .m3u8 格式的播放列表文件",
+        ));
+    }
+    if let Ok(head) = std::fs::read(path) {
+        let probe = &head[..head.len().min(4096)];
+        let is_binary = probe.contains(&0u8)
+            || probe.starts_with(&[0xFF, 0xD8, 0xFF]) // JPEG
+            || probe.starts_with(&[0x89, 0x50, 0x4E, 0x47]) // PNG
+            || probe.starts_with(b"GIF8")
+            || probe.starts_with(b"RIFF")
+            || probe.starts_with(b"PK\x03\x04")
+            || probe.starts_with(b"fLaC")
+            || probe.starts_with(b"ID3");
+        if is_binary {
+            return Err(ApiError::invalid_argument(
+                "文件内容无效，请选择纯文本 .m3u / .m3u8 播放列表文件",
+            ));
+        }
     }
     let report = runtime().with_db(|conn| {
         library::import_m3u_as_internal(conn, path, custom_name.as_deref(), now_unix_ms())

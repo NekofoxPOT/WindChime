@@ -10,8 +10,6 @@ import 'package:windchime/core/platform/windchime_haptics.dart';
 import 'package:windchime/core/state/navigation_state.dart';
 import 'package:windchime/core/state/windchime_state.dart';
 import 'package:windchime/core/l10n/windchime_copywriting.dart';
-import 'package:windchime/core/ui_host/theme_transition_controller.dart';
-import 'package:windchime/core/ui_host/windchime_ui_mode.dart';
 import 'package:windchime/ui/fluid_ui/theme/windchime_glass_theme.dart';
 import 'package:windchime/core/l10n/windchime_l10n.dart';
 import 'package:windchime/ui/fluid_ui/theme/windchime_motion.dart';
@@ -21,6 +19,7 @@ import 'package:windchime/ui/fluid_ui/widgets/glass_container.dart';
 import 'package:windchime/ui/fluid_ui/widgets/glass_toggle.dart';
 import 'package:windchime/ui/fluid_ui/widgets/tactile_glass_button.dart';
 import 'package:windchime/ui/fluid_ui/widgets/windchime_icons.dart';
+import 'package:windchime/ui/shared/theme_picker_grid.dart';
 import 'package:windchime/src/rust/api/commands/library.dart' as rust_lib;
 import 'package:windchime/src/rust/api/commands/settings.dart' as rust_set;
 import 'package:windchime/src/rust/api/dto.dart';
@@ -55,9 +54,9 @@ class WindChimeSettingsPage extends ConsumerStatefulWidget {
 class _WindChimeSettingsPageState extends ConsumerState<WindChimeSettingsPage> {
   List<LibraryRootStatsDto> _rootStats = const [];
   bool _backupBusy = false;
-  WindChimeUiMode? _pendingThemeMode;
 
   SettingsSubPage _activeLevel2 = SettingsSubPage.uiAppearance;
+  SettingsSubPage _activeLevel3 = SettingsSubPage.blurSlider;
   ProviderSubscription<SettingsSubPage>? _subPageSub;
   ProviderSubscription<int>? _rootsVersionSub;
 
@@ -65,9 +64,11 @@ class _WindChimeSettingsPageState extends ConsumerState<WindChimeSettingsPage> {
   void initState() {
     super.initState();
     final initialSub = ref.read(shellNavigationProvider).settingsSubPage;
-    if (initialSub != SettingsSubPage.root &&
-        initialSub != SettingsSubPage.themeColor &&
-        initialSub != SettingsSubPage.blurSlider) {
+    if (initialSub == SettingsSubPage.blurSlider ||
+        initialSub == SettingsSubPage.themePicker) {
+      _activeLevel3 = initialSub;
+    } else if (initialSub != SettingsSubPage.root &&
+        initialSub != SettingsSubPage.themeColor) {
       _activeLevel2 = initialSub;
     }
     _syncSubPageData(initialSub);
@@ -325,17 +326,19 @@ class _WindChimeSettingsPageState extends ConsumerState<WindChimeSettingsPage> {
     final contentWidth = (media.size.width * 0.90).clamp(280.0, 520.0);
 
     final sub = nav.settingsSubPage;
-    if (sub != SettingsSubPage.root &&
-        sub != SettingsSubPage.themeColor &&
-        sub != SettingsSubPage.blurSlider) {
+    if (sub == SettingsSubPage.blurSlider ||
+        sub == SettingsSubPage.themePicker) {
+      _activeLevel3 = sub;
+    } else if (sub != SettingsSubPage.root &&
+        sub != SettingsSubPage.themeColor) {
       _activeLevel2 = sub;
     }
 
     // 3-column horizontal track (`0 / -100% / -200%`):
-    // `root` -> 0, Level-2 subpages -> 1, `blurSlider` -> 2 (W40 #9 flattened UI Settings).
+    // `root` -> 0, Level-2 subpages -> 1, `blurSlider` / `themePicker` -> 2.
     final int pageIndex = switch (sub) {
       SettingsSubPage.root => 0,
-      SettingsSubPage.blurSlider => 2,
+      SettingsSubPage.blurSlider || SettingsSubPage.themePicker => 2,
       _ => 1,
     };
 
@@ -417,7 +420,7 @@ class _WindChimeSettingsPageState extends ConsumerState<WindChimeSettingsPage> {
                               : const SizedBox.shrink(),
                         ),
 
-                        // Column 2 (-200%): Level-3 Background Blur Slider
+                        // Column 2 (-200%): Level-3 Subpage (`themePicker` 2×2 or `blurSlider`)
                         SizedBox(
                           width: fullWidth,
                           height: fullHeight,
@@ -428,11 +431,19 @@ class _WindChimeSettingsPageState extends ConsumerState<WindChimeSettingsPage> {
                                     child: Center(
                                       child: SizedBox(
                                         width: contentWidth,
-                                        child: _buildBlurSliderPage(
-                                          glass,
-                                          l10n,
-                                          subPageBottomPad,
-                                        ),
+                                        child:
+                                            _activeLevel3 ==
+                                                SettingsSubPage.themePicker
+                                            ? _buildThemePickerPage(
+                                                glass,
+                                                l10n,
+                                                subPageBottomPad,
+                                              )
+                                            : _buildBlurSliderPage(
+                                                glass,
+                                                l10n,
+                                                subPageBottomPad,
+                                              ),
                                       ),
                                     ),
                                   ),
@@ -462,6 +473,7 @@ class _WindChimeSettingsPageState extends ConsumerState<WindChimeSettingsPage> {
         _buildUiAppearancePage(glass, l10n, bottomPad),
       SettingsSubPage.audioDiagnostics =>
         _buildAudioDiagnosticsPage(glass, l10n, bottomPad),
+      SettingsSubPage.language => _buildLanguagePage(glass, l10n, bottomPad),
       SettingsSubPage.folderManager =>
         _buildFolderManagerPage(glass, l10n, bottomPad),
       SettingsSubPage.softwareSettings =>
@@ -652,83 +664,18 @@ class _WindChimeSettingsPageState extends ConsumerState<WindChimeSettingsPage> {
           ),
           const SizedBox(height: 14),
 
-          // 3. Language Switch (`中文` | `English`) persisted in SQLite `app_kv`
-          WindChimeGlassContainer(
-            height: 62,
-            borderRadius: BorderRadius.circular(22),
-            padding: const EdgeInsets.symmetric(horizontal: 16),
-            child: Row(
-              children: [
-                Icon(
-                  Icons.translate_rounded,
-                  size: 22,
-                  color: glass.foregroundColor,
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Column(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        l10n.languageTitle,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontSize: 14.5,
-                          fontWeight: FontWeight.w700,
-                          color: glass.foregroundStrongColor,
-                        ),
-                      ),
-                      Text(
-                        l10n.languageSubtitle,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontSize: 11.5,
-                          color: glass.foregroundMutedColor,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                const SizedBox(width: 8),
-                Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    for (final lang in WindChimeLanguage.values) ...[
-                      if (lang != WindChimeLanguage.values.first)
-                        const SizedBox(width: 6),
-                      WindChimeTactileButton(
-                        useGlassContainer: true,
-                        height: 32,
-                        minTouchSize: 34,
-                        padding: const EdgeInsets.symmetric(horizontal: 11),
-                        borderRadius: BorderRadius.circular(16),
-                        isActive: currentLang == lang,
-                        pressedScale: WindChimeMotion.scaleButtonPress,
-                        onTap: () {
-                          WindChimeHaptics.tap();
-                          unawaited(
-                            ref
-                                .read(uiPrefsProvider.notifier)
-                                .setLanguage(lang),
-                          );
-                        },
-                        builder: (_, fg, _) => Text(
-                          lang.nativeLabel,
-                          style: TextStyle(
-                            fontSize: 12,
-                            fontWeight: FontWeight.w700,
-                            color: currentLang == lang ? glass.accentColor : fg,
-                          ),
-                        ),
-                      ),
-                    ],
-                  ],
-                ),
-              ],
-            ),
+          // 3. Language Submenu (`中文` | `English`) persisted in SQLite `app_kv`
+          _settingsRow(
+            glass: glass,
+            icon: Icons.translate_rounded,
+            title: l10n.languageTitle,
+            subtitle: currentLang.nativeLabel,
+            onTap: () {
+              WindChimeHaptics.tap();
+              ref
+                  .read(shellNavigationProvider.notifier)
+                  .openSettingsSubPage(SettingsSubPage.language);
+            },
           ),
           const SizedBox(height: 10),
 
@@ -786,8 +733,6 @@ class _WindChimeSettingsPageState extends ConsumerState<WindChimeSettingsPage> {
     double bottomPad,
   ) {
     final prefs = ref.watch(uiPrefsProvider);
-    final selectedThemeMode = _pendingThemeMode ?? prefs.uiMode;
-    final canConfirmThemeSwitch = selectedThemeMode != prefs.uiMode;
 
     return Column(
       key: const ValueKey<SettingsSubPage>(SettingsSubPage.uiAppearance),
@@ -803,114 +748,24 @@ class _WindChimeSettingsPageState extends ConsumerState<WindChimeSettingsPage> {
               ),
               padding: EdgeInsets.only(top: 10, bottom: bottomPad),
               children: [
-                // 1. Switch Theme (`液态 / 简约 / 灵动 / 个性化`) + Confirm Button (White Fade)
-                WindChimeGlassContainer(
-                  borderRadius: BorderRadius.circular(22),
-                  padding: const EdgeInsets.fromLTRB(16, 13, 16, 13),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Row(
-                        children: [
-                          Icon(
-                            Icons.layers_outlined,
-                            size: 20,
-                            color: glass.foregroundColor,
-                          ),
-                          const SizedBox(width: 10),
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  l10n.switchThemeTitle,
-                                  style: TextStyle(
-                                    fontSize: 14.5,
-                                    fontWeight: FontWeight.w700,
-                                    color: glass.foregroundStrongColor,
-                                  ),
-                                ),
-                                Text(
-                                  l10n.switchThemeSubtitle,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: TextStyle(
-                                    fontSize: 11.5,
-                                    color: glass.foregroundMutedColor,
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 10),
-                      Wrap(
-                        spacing: 8,
-                        runSpacing: 8,
-                        children: [
-                          for (final mode in WindChimeUiMode.values)
-                            WindChimeTactileButton(
-                              useGlassContainer: true,
-                              height: 34,
-                              minTouchSize: 34,
-                              padding: const EdgeInsets.symmetric(horizontal: 13),
-                              borderRadius: BorderRadius.circular(17),
-                              isActive: selectedThemeMode == mode,
-                              pressedScale: WindChimeMotion.scaleButtonPress,
-                              onTap: () {
-                                WindChimeHaptics.tap();
-                                setState(() => _pendingThemeMode = mode);
-                              },
-                              builder: (_, fg, _) => Text(
-                                l10n.uiThemeModeLabel(mode),
-                                style: TextStyle(
-                                  fontSize: 12.5,
-                                  fontWeight: FontWeight.w700,
-                                  color: selectedThemeMode == mode
-                                      ? glass.accentColor
-                                      : fg,
-                                ),
-                              ),
-                            ),
-                        ],
-                      ),
-                      const SizedBox(height: 12),
-                      Opacity(
-                        opacity: canConfirmThemeSwitch ? 1.0 : 0.48,
-                        child: WindChimeTactileButton(
-                          key: const ValueKey<String>('fluid_confirm_theme_btn'),
-                          useGlassContainer: true,
-                          width: double.infinity,
-                          height: 38,
-                          minTouchSize: 38,
-                          borderRadius: BorderRadius.circular(19),
-                          isActive: canConfirmThemeSwitch,
-                          pressedScale: WindChimeMotion.scaleButtonPress,
-                          onTap: canConfirmThemeSwitch
-                              ? () {
-                                  WindChimeHaptics.impact();
-                                  ref
-                                      .read(themeTransitionProvider.notifier)
-                                      .requestSwitch(selectedThemeMode);
-                                }
-                              : null,
-                          builder: (_, fg, _) => Text(
-                            canConfirmThemeSwitch
-                                ? l10n.confirmSwitchThemeBtn
-                                : l10n.themeAlreadyActiveBtn,
-                            style: TextStyle(
-                              fontSize: 13,
-                              fontWeight: FontWeight.w700,
-                              color: canConfirmThemeSwitch
-                                  ? glass.accentColor
-                                  : fg,
-                            ),
-                          ),
-                        ),
-                      ),
-                    ],
+                // 1. Switch Theme Submenu Entry -> 2×2 Preview Grid + Confirm Dialog (W49)
+                _settingsRow(
+                  key: const ValueKey<String>('fluid_open_theme_picker'),
+                  glass: glass,
+                  icon: Icons.layers_outlined,
+                  title: l10n.switchThemeTitle,
+                  subtitle: l10n.switchThemeSubtitle,
+                  trailing: Text(
+                    l10n.uiThemeModeLabel(prefs.uiMode),
+                    style: TextStyle(
+                      fontSize: 13.5,
+                      fontWeight: FontWeight.w600,
+                      color: glass.accentColor,
+                    ),
                   ),
+                  onTap: () => ref
+                      .read(shellNavigationProvider.notifier)
+                      .openSettingsSubPage(SettingsSubPage.themePicker),
                 ),
               const SizedBox(height: 12),
 
@@ -1773,6 +1628,79 @@ class _WindChimeSettingsPageState extends ConsumerState<WindChimeSettingsPage> {
           ),
         ],
       ),
+    );
+  }
+
+  // -------------------------------------------------------------------------
+  // Page 3.2a: Dedicated 2×2 Theme Switcher Subpage (W49)
+  // -------------------------------------------------------------------------
+
+  Widget _buildThemePickerPage(
+    WindChimeGlassTheme glass,
+    WindChimeL10n l10n,
+    double bottomPad,
+  ) {
+    return Column(
+      key: const ValueKey<SettingsSubPage>(SettingsSubPage.themePicker),
+      children: [
+        _subPageHeader(l10n.switchThemeTitle, glass, l10n),
+        const SizedBox(height: 6),
+        Expanded(
+          child: WindChimeFeatherMask(
+            preset: WindChimeFeatherPreset.vertical25,
+            child: SingleChildScrollView(
+              physics: const BouncingScrollPhysics(
+                parent: AlwaysScrollableScrollPhysics(),
+              ),
+              padding: EdgeInsets.only(top: 10, bottom: bottomPad),
+              child: WindChimeThemePickerGrid(
+                accentColor: glass.accentColor,
+                cardColor: glass.isLightCover
+                    ? const Color.fromRGBO(255, 255, 255, 0.34)
+                    : const Color.fromRGBO(255, 255, 255, 0.10),
+                borderColor: glass.dividerColor,
+                textPrimary: glass.foregroundStrongColor,
+                textSecondary: glass.foregroundMutedColor,
+                buttonKeyPrefix: 'fluid',
+                onRequestConfirmDialog: (targetMode, onConfirmed) {
+                  ref.read(shellNavigationProvider.notifier).openConfirmDialog(
+                    ConfirmDialogPayload(
+                      title: l10n.confirmSwitchDialogTitle,
+                      message: l10n.confirmSwitchDialogMessage(
+                        l10n.uiThemeModeLabel(targetMode),
+                      ),
+                      confirmLabel: l10n.confirmSwitchDialogTitle,
+                      onConfirm: onConfirmed,
+                    ),
+                  );
+                },
+                confirmButtonBuilder: (_, enabled, label, onTap) => Opacity(
+                  opacity: enabled ? 1.0 : 0.48,
+                  child: WindChimeTactileButton(
+                    key: const ValueKey<String>('fluid_confirm_theme_btn'),
+                    useGlassContainer: true,
+                    width: double.infinity,
+                    height: 44,
+                    minTouchSize: 44,
+                    borderRadius: BorderRadius.circular(22),
+                    isActive: enabled,
+                    pressedScale: WindChimeMotion.scaleButtonPress,
+                    onTap: onTap,
+                    builder: (_, fg, _) => Text(
+                      label,
+                      style: TextStyle(
+                        fontSize: 13.5,
+                        fontWeight: FontWeight.w700,
+                        color: enabled ? glass.accentColor : fg,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ],
     );
   }
 
@@ -2976,6 +2904,82 @@ class _WindChimeSettingsPageState extends ConsumerState<WindChimeSettingsPage> {
   }
 
   // -------------------------------------------------------------------------
+  // Page 3.5a: Dedicated Language Submenu (Global #1)
+  // -------------------------------------------------------------------------
+
+  Widget _buildLanguagePage(
+    WindChimeGlassTheme glass,
+    WindChimeL10n l10n,
+    double bottomPad,
+  ) {
+    final currentLang = ref.watch(uiPrefsProvider.select((s) => s.language));
+    return Column(
+      key: const ValueKey<SettingsSubPage>(SettingsSubPage.language),
+      children: [
+        _subPageHeader(l10n.languageTitle, glass, l10n),
+        const SizedBox(height: 2),
+        Expanded(
+          child: WindChimeFeatherMask(
+            preset: WindChimeFeatherPreset.vertical25,
+            child: ListView(
+              physics: const BouncingScrollPhysics(
+                parent: AlwaysScrollableScrollPhysics(),
+              ),
+              padding: EdgeInsets.only(top: 26, bottom: bottomPad),
+              children: [
+                for (final lang in WindChimeLanguage.values) ...[
+                  WindChimeTactileButton(
+                    key: ValueKey<String>('fluid_lang_opt_${lang.code}'),
+                    useGlassContainer: true,
+                    width: double.infinity,
+                    height: 58,
+                    minTouchSize: 58,
+                    padding: const EdgeInsets.symmetric(horizontal: 18),
+                    borderRadius: BorderRadius.circular(20),
+                    isActive: currentLang == lang,
+                    pressedScale: WindChimeMotion.scaleContainerPress,
+                    onTap: () {
+                      WindChimeHaptics.tap();
+                      unawaited(
+                        ref.read(uiPrefsProvider.notifier).setLanguage(lang),
+                      );
+                    },
+                    builder: (_, fg, _) => Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            lang.nativeLabel,
+                            style: TextStyle(
+                              fontSize: 15,
+                              fontWeight: currentLang == lang
+                                  ? FontWeight.w700
+                                  : FontWeight.w600,
+                              color: currentLang == lang
+                                  ? glass.accentColor
+                                  : fg,
+                            ),
+                          ),
+                        ),
+                        if (currentLang == lang)
+                          Icon(
+                            Icons.check_rounded,
+                            size: 20,
+                            color: glass.accentColor,
+                          ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                ],
+              ],
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  // -------------------------------------------------------------------------
   // Page 3.5: About Page with Signature 4-Line ASCII Cat (doc/01 §3.2)
   // -------------------------------------------------------------------------
 
@@ -3182,6 +3186,7 @@ class _WindChimeSettingsPageState extends ConsumerState<WindChimeSettingsPage> {
   }
 
   Widget _settingsRow({
+    Key? key,
     required WindChimeGlassTheme glass,
     IconData? icon,
     WindChimeIconData? customIcon,
@@ -3192,6 +3197,7 @@ class _WindChimeSettingsPageState extends ConsumerState<WindChimeSettingsPage> {
   }) {
     final hasSubtitle = subtitle != null && subtitle.isNotEmpty;
     return WindChimeTactileButton(
+      key: key,
       useGlassContainer: true,
       width: double.infinity,
       height: 62,

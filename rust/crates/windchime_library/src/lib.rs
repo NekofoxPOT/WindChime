@@ -388,7 +388,8 @@ mod tests {
             export_playlist_m3u(&conn, created.id, &tmp_abs, false, None).unwrap();
         assert_eq!(exported, 1);
         let abs_text = std::fs::read_to_string(&tmp_abs).unwrap();
-        assert!(abs_text.contains("/music/a/02.flac"));
+        assert_eq!(abs_text, "/music/a/02.flac\n");
+        assert!(!abs_text.contains('#'), "exported .m3u must not contain comments");
 
         let tmp_rel =
             std::env::temp_dir().join(format!("wc_m3u_rel_{}.m3u", std::process::id()));
@@ -402,10 +403,8 @@ mod tests {
         .unwrap();
         assert_eq!(exported_rel, 1);
         let rel_text = std::fs::read_to_string(&tmp_rel).unwrap();
-        assert!(
-            rel_text.contains("\na/02.flac\n"),
-            "expected relative path a/02.flac, got:\n{rel_text}"
-        );
+        assert_eq!(rel_text, "a/02.flac\n");
+        assert!(!rel_text.contains('#'), "exported .m3u must not contain comments");
 
         let imported = import_m3u_as_internal(&conn, &tmp_abs, Some("导入歌单"), 1_600).unwrap();
         assert_eq!(imported.matched_tracks, 1);
