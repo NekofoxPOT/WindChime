@@ -2,7 +2,6 @@ import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:windchime/core/platform/platform_bridge.dart';
-import 'package:windchime/ui/fluid_ui/theme/windchime_glass_theme.dart';
 
 /// Exact design tokens faithfully adapted from the user's `angle_ui/css/style.css`
 /// blueprint into 100% pure native Flutter (`agile_ui` / 灵动).
@@ -178,10 +177,18 @@ class _AgileSpringPressState extends State<AgileSpringPress> {
 
   @override
   Widget build(BuildContext context) {
-    if (!widget.enabled) return widget.child;
+    // Keep widget tree 100% invariant across `widget.enabled` toggles so child
+    // `State` (e.g. Queue drag rows) is NEVER unmounted when `enabled` flips!
+    final bool activePressed = widget.enabled && _pressed;
     return Listener(
       behavior: HitTestBehavior.translucent,
       onPointerDown: (e) {
+        if (!widget.enabled) return;
+        final scrollPos = Scrollable.maybeOf(context)?.position;
+        if (scrollPos != null && scrollPos.isScrollingNotifier.value) {
+          _downPos = null;
+          return;
+        }
         _downPos = e.position;
         if (!_pressed) setState(() => _pressed = true);
       },
@@ -194,11 +201,11 @@ class _AgileSpringPressState extends State<AgileSpringPress> {
       onPointerUp: (_) => _clear(),
       onPointerCancel: (_) => _clear(),
       child: AnimatedScale(
-        scale: _pressed ? widget.pressedScale : 1.0,
-        duration: _pressed
+        scale: activePressed ? widget.pressedScale : 1.0,
+        duration: activePressed
             ? const Duration(milliseconds: 80)
             : const Duration(milliseconds: 240),
-        curve: _pressed ? Curves.easeOut : AgileUiMotion.springSnap,
+        curve: activePressed ? Curves.easeOut : AgileUiMotion.springSnap,
         child: widget.child,
       ),
     );
@@ -348,14 +355,6 @@ ThemeData buildAgileUiThemeData({
         borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
       ),
     ),
-    extensions: [
-      WindChimeGlassTheme.fromState(
-        accentColor: accentColor,
-        isLightCover: false,
-        blurIntensity: 0.0,
-        buttonHighlightEnabled: false,
-      ),
-    ],
   );
 }
 

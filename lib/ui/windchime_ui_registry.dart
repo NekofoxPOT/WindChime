@@ -5,7 +5,11 @@ import 'package:windchime/ui/fluid_ui/fluid_ui_entry.dart';
 import 'package:windchime/ui/native_ui/native_ui_entry.dart';
 import 'package:windchime/ui/web_ui/web_ui_entry.dart';
 
-/// Central registry of all 4 WindChime UI forms (D14).
+/// Central UI composition root registering all WindChime UI themes (D14 / D21).
+///
+/// Lives under `lib/ui/` so `lib/core/` stays 100% theme-agnostic with zero
+/// reverse imports into any concrete theme package. Adding a new theme only
+/// requires implementing [WindChimeThemeEntry] and registering it here.
 abstract final class WindChimeUiRegistry {
   static const List<WindChimeThemeEntry> entries = <WindChimeThemeEntry>[
     FluidUiEntry(),

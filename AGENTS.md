@@ -4,8 +4,8 @@ description: WindChime（铃音）Rust + 纯原生 Flutter 重构项目持久记
 
 # AGENTS.md — WindChime（铃音）项目记忆点与工作台
 
-> **最后更新**：2026-12-29（**`Version 0.8.3` 已正式发版；`Version 0.8.4` Phase 1 已提交 `ab29a71`；Phase 2（W48–W52）+ Phase 3（18 项）+ Phase 4（11 项 + 灵动音乐圈排版/连续换边/下拉歌词中途卸载/歌词态关闭修复）均已代码落地、通过架构守卫 / `flutter analyze` 0 issues / Flutter **69/69** 全绿，并在 Redmi K20 Pro（`a2b476d8`）真机逐态截图验收通过，待用户验收后提交推送**）
-> **冲突裁决规则**：一切设计规格冲突以 [`doc/08_Rust与Flutter重构实施规划书.md`](doc/08_Rust与Flutter重构实施规划书.md) §9 决策日志（D1–D10）及下方新增拍板决策（D9 修订、D11、D12、D13）为准；视觉、布局与动效细节以 `[Archive] LinMusic/Build_with_Android/app/build/intermediates/assets/debug/mergeDebugAssets/ui/web_ui/glass_ui/` 实码为 1:1 基准。
+> **最后更新**：2026-12-30（**已落地 D20「主题级 UI 设置物理隔离 + 流体独有头像 + 全局可复用震动调参组件 `WindChimeHapticTuner`」与 D21「播放内核与多主题 UI 严格脱节 + 自动化跨层守卫」，并完成灵动 UI 文件管理弹簧列表、播放列表拖拽排序/左滑删除及底部管理栏液态跟手外拉精修；Flutter **80/80** 全绿、架构守卫与 Redmi K20 Pro 60 FPS 真机验证全通过**）
+> **冲突裁决规则**：一切设计规格冲突以 [`doc/08_Rust与Flutter重构实施规划书.md`](doc/08_Rust与Flutter重构实施规划书.md) §9 决策日志（D1–D10、D20–D21）及下方新增拍板决策（D9 修订、D11–D21）为准；视觉、布局与动效细节以 `[Archive] LinMusic/Build_with_Android/app/build/intermediates/assets/debug/mergeDebugAssets/ui/web_ui/glass_ui/` 实码为 1:1 基准。
 
 ---
 
@@ -79,6 +79,12 @@ description: WindChime（铃音）Rust + 纯原生 Flutter 重构项目持久记
   - **D17（明暗字体与自动主题色引擎 · W40 修订）**：`windchime_visual` 保留 WCAG 2.1 感知亮度 + 上/中/下分区亮度 + `luma_std`，支持「字体显示：自动/浅色/深色」与封面自动主题色；**严禁给文字加白色/黑色描边光晕（`adaptiveTextShadows` 保持空）**，低饱和度/黑白封面（`sat < 0.12`）自动回退到用户主题色防全界面泛灰。
   - **D18（四级音频链路诚实上报）**：进度条中部简报与长按 PowerAmp 风格展开面板诚实上报 `音频 → 音轨 → 输出接口 → 硬件输出`（含蓝牙协议与 USB 系统路由；为未来 USB 独占驱动预留枚举槽，不虚假宣称独占）。
   - **D19（`.nwce` 备份格式）**：导出/导入后缀 `.nwce`，包含 `app_kv`、指纹收藏、内部播放列表与可选头像，带版本与 SHA-256 校验，不含音频本体与封面缓存。
+- **D20–D21（2026-12-30 · 多主题隔离与内核脱节架构铁律，同步写入 [`doc/08`](doc/08_Rust与Flutter重构实施规划书.md) & [`doc/10`](doc/10_v0.8.3功能演进与多主题底座工程规划书.md)）**：
+  - **D20（UI 设置按主题物理隔离，禁止全局串味）**：**主题色（`active_color`）及所有 UI 外观/交互设置均属于各个主题各自独立的配置域**（`app_kv` 持久化采用 `ui.theme.<theme_id>.*` 命名空间，如 `ui.theme.fluid.active_color`、`ui.theme.agile.active_color`、`ui.theme.native.active_color`，并对旧版无前缀 `ui.*` 键做一次性平滑回退迁移）；修改任意主题的主题色、封面取色、模糊强度、字体明暗、动效、封面手势、进度条风格、歌词排版或曲库标签等 UI 设置，**严禁影响其他主题**；**设置页头像（`ui.theme.fluid.settings_avatar_path`）为流体主题 `fluid_ui` 独有**（灵动/简约主题不展示头像设置，`.nwce` 备份兼容保留流体头像）；全局配置仅保留跨主题共享的当前主题标识、语言、**触感震动调参（`ui.haptic_*`，以可复用调参组件/接口暴露给各主题统一调用）**、音频/DSP 内核设置、曲库目录与扫描策略、睡眠定时/队列打乱锁定、歌词源优先级与数据备份项。
+  - **D21（播放内核与 UI 交互严格脱节，面向未来可插拔主题）**：
+    - Rust 核心（6 领域 Crate + FRB v2 命令/7 条响应式事件流）与 Android 后台服务（`WindChimePlaybackService` / `MediaSession`）保持 100% 主题无关，切主题不断流、不重启音频管线；
+    - Flutter 侧 `lib/core/` **严禁反向依赖** `lib/ui/*`（主题注册表收口至 `lib/ui/windchime_ui_registry.dart`），各主题目录（`fluid_ui / native_ui / agile_ui / web_ui / 未来新主题`）**严禁跨主题横向 import**，跨主题复用的纯格式化/无样式基础组件与可复用震动调参组件一律收敛至 `lib/ui/shared/` 或 `lib/core/`；
+    - 主题装配（`ThemeData` 构建、默认首页、默认主题级 UI 设置、设置面板扩展）下放给 `WindChimeThemeEntry` 自描述，避免接入新主题时修改 `WindChimeApp` / `WindChimeUiHostRouter` 核心分支，并纳入 `scripts/check-architecture.{ps1,sh}` 自动化守卫。
 
 ### 不可逾越的工程红线
 1. **纯原生 Flutter UI 铁律（零 WebView 套壳）**：严禁引入 WebView 或把旧版 `glass_ui` 的 HTML/CSS/JS 直接嵌入运行；一切液态玻璃视觉、黑胶动画、四屏拓扑与手势必须用 Flutter 原生渲染管线实现。
@@ -90,6 +96,7 @@ description: WindChime（铃音）Rust + 纯原生 Flutter 重构项目持久记
 5. **真虚拟化 + O(1) 换肤**：长列表一律使用 `SliverFixedExtentList` / builder；亮暗主题切换用 `ThemeExtension` + `AnimatedTheme`，禁止重建列表。
 6. **手势精确保真与仲裁**：内容区**不做**横滑切页（仅底部导航图标区 `touchstart` 绝对吸附切页）；队列单手柄 8px 先分轴再锁定；Mini 条 500ms 长按 / 10px 死区 / ±50px 切歌；返回键严格按 12 态分层消费。
 7. **测试与漂移守卫**：DSP 等核心纯函数全覆盖 `cargo test`；每次修改 FFI 后必须重跑 codegen 并保证 `git diff` 零漂移。
+8. **主题设置与边界物理隔离铁律（D20/D21）**：所有 UI 设置（含主题色）必须按 `theme_id` 独立隔离存储，严禁污染其他主题；`lib/core/` 与各主题实现严格单向解耦、主题间零横向依赖。
 
 ---
 

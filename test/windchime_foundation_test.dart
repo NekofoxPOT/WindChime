@@ -10,7 +10,7 @@ import 'package:windchime/core/state/navigation_state.dart';
 import 'package:windchime/core/state/windchime_state.dart';
 import 'package:windchime/core/l10n/windchime_copywriting.dart';
 import 'package:windchime/core/ui_host/windchime_ui_mode.dart';
-import 'package:windchime/core/ui_host/windchime_ui_registry.dart';
+import 'package:windchime/ui/windchime_ui_registry.dart';
 import 'package:windchime/ui/agile_ui/pages/agile_player_overlay.dart';
 import 'package:windchime/ui/agile_ui/widgets/agile_mini_disc_capsule.dart';
 import 'package:windchime/ui/agile_ui/widgets/agile_spring_scroll.dart';
@@ -3755,17 +3755,472 @@ void main() {
         expect(peakExitW, greaterThan(settledAlbumCover.width + 6.0));
       },
     );
+
+    test(
+      'D20: per-theme UI settings are physically isolated across fluid/agile/native & migrate legacy keys safely',
+      () async {
+        final container = ProviderContainer();
+        addTearDown(container.dispose);
+        final notifier = container.read(uiPrefsProvider.notifier);
+
+        // Start in fluid_ui: customize accent, blur, lyrics font size, cover auto-accent, and Fluid-only avatar
+        expect(container.read(uiPrefsProvider).uiMode, WindChimeUiMode.fluid);
+        await notifier.setAccentColor(const Color(0xFF00BFA5));
+        await notifier.commitBlurIntensity(24.0);
+        await notifier.setLyricsFontSize(22.0);
+        await notifier.setAccentFromCover(true);
+        await notifier.setSettingsAvatarPath('/data/fluid_avatar.jpg');
+
+        // Switch to agile_ui: MUST start with clean Agile defaults, zero bleed from Fluid!
+        await notifier.setUiMode(WindChimeUiMode.agile);
+        final agileInitial = container.read(uiPrefsProvider);
+        expect(agileInitial.accentColor, kWindChimeSakuraPink);
+        expect(agileInitial.blurIntensity, 50.0);
+        expect(agileInitial.lyricsFontSize, UiPrefsState.defaultLyricsFontSize);
+        expect(agileInitial.accentFromCover, isFalse);
+        // Fluid-exclusive avatar remains accessible for `.nwce` backup parity
+        expect(agileInitial.fluidSettingsAvatarPath, '/data/fluid_avatar.jpg');
+
+        // Mutate Agile UI settings
+        await notifier.setAccentColor(const Color(0xFFFF6D00));
+        await notifier.setLyricsFontSize(26.0);
+        await notifier.setTapCoverToggleLyrics(true);
+        await notifier.setAgilePauseAmbientOnStop(false);
+
+        // Switch to native_ui: MUST remain completely unaffected by Fluid and Agile!
+        await notifier.setUiMode(WindChimeUiMode.native);
+        final nativeInitial = container.read(uiPrefsProvider);
+        expect(nativeInitial.accentColor, kWindChimeSakuraPink);
+        expect(nativeInitial.lyricsFontSize, UiPrefsState.defaultLyricsFontSize);
+        expect(nativeInitial.tapCoverToggleLyrics, isFalse);
+        await notifier.setAccentColor(const Color(0xFF2979FF));
+
+        // Switch back to fluid_ui & agile_ui: verify each retained its exact own state
+        await notifier.setUiMode(WindChimeUiMode.fluid);
+        final fluidRestored = container.read(uiPrefsProvider);
+        expect(fluidRestored.accentColor, const Color(0xFF00BFA5));
+        expect(fluidRestored.blurIntensity, 24.0);
+        expect(fluidRestored.lyricsFontSize, 22.0);
+        expect(fluidRestored.accentFromCover, isTrue);
+
+        await notifier.setUiMode(WindChimeUiMode.agile);
+        final agileRestored = container.read(uiPrefsProvider);
+        expect(agileRestored.accentColor, const Color(0xFFFF6D00));
+        expect(agileRestored.lyricsFontSize, 26.0);
+        expect(agileRestored.tapCoverToggleLyrics, isTrue);
+        expect(agileRestored.agilePauseAmbientOnStop, isFalse);
+
+        // Hydrate from mixed scoped + legacy settings: scoped keys win and legacy flat
+        // keys migrate ONLY to the hydrated active mode without polluting sibling themes
+        final hydrated = ProviderContainer();
+        addTearDown(hydrated.dispose);
+        hydrated.read(uiPrefsProvider.notifier).hydrateFromSettings(const [
+          SettingEntryDto(key: 'ui.theme_mode', value: 'fluid_ui'),
+          SettingEntryDto(key: 'ui.active_color', value: '#112233'),
+          SettingEntryDto(key: 'ui.theme.fluid.active_color', value: '#00E5FF'),
+          SettingEntryDto(key: 'ui.theme.agile.active_color', value: '#FFAB40'),
+          SettingEntryDto(key: 'ui.blur_intensity', value: '12'),
+          SettingEntryDto(key: 'ui.settings_avatar_path', value: '/legacy/av.jpg'),
+        ]);
+        final hs = hydrated.read(uiPrefsProvider);
+        expect(hs.prefsFor(WindChimeUiMode.fluid).accentColor, const Color(0xFF00E5FF));
+        expect(hs.prefsFor(WindChimeUiMode.agile).accentColor, const Color(0xFFFFAB40));
+        expect(hs.prefsFor(WindChimeUiMode.native).accentColor, kWindChimeSakuraPink);
+        expect(hs.prefsFor(WindChimeUiMode.fluid).blurIntensity, 12.0);
+        expect(hs.prefsFor(WindChimeUiMode.agile).blurIntensity, 50.0);
+        expect(hs.fluidSettingsAvatarPath, '/legacy/av.jpg');
+
+        // Once `ui.theme_scoped_v1_migrated=true` is stamped, switching to another theme
+        // and cold-restarting MUST ignore leftover legacy flat keys so Fluid never inherits Agile's old color!
+        final postMigration = ProviderContainer();
+        addTearDown(postMigration.dispose);
+        postMigration.read(uiPrefsProvider.notifier).hydrateFromSettings(const [
+          SettingEntryDto(key: 'ui.theme_scoped_v1_migrated', value: 'true'),
+          SettingEntryDto(key: 'ui.theme_mode', value: 'fluid_ui'),
+          SettingEntryDto(key: 'ui.active_color', value: '#80DEEA'),
+          SettingEntryDto(key: 'ui.accent_from_cover', value: 'true'),
+          SettingEntryDto(key: 'ui.theme.agile.active_color', value: '#80DEEA'),
+          SettingEntryDto(key: 'ui.theme.agile.accent_from_cover', value: 'true'),
+        ]);
+        final pm = postMigration.read(uiPrefsProvider);
+        expect(pm.prefsFor(WindChimeUiMode.fluid).accentColor, kWindChimeSakuraPink);
+        expect(pm.prefsFor(WindChimeUiMode.fluid).accentFromCover, isFalse);
+        expect(pm.prefsFor(WindChimeUiMode.agile).accentColor, const Color(0xFF80DEEA));
+        expect(pm.prefsFor(WindChimeUiMode.agile).accentFromCover, isTrue);
+      },
+    );
+
+    testWidgets(
+      'D20/D21: Agile Settings removes Fluid-only avatar, wires shared WindChimeHapticTuner, and WindChimeApp dispatches per-theme accents polymorphically',
+      (tester) async {
+        tester.view.physicalSize = const Size(412, 915);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.reset);
+
+        // Entry contract self-description check (D21)
+        expect(WindChimeUiRegistry.entryFor(WindChimeUiMode.fluid).supportsAvatar, isTrue);
+        expect(WindChimeUiRegistry.entryFor(WindChimeUiMode.agile).supportsAvatar, isFalse);
+        expect(WindChimeUiRegistry.entryFor(WindChimeUiMode.native).supportsAvatar, isFalse);
+        expect(WindChimeUiRegistry.entryFor(WindChimeUiMode.agile).defaultHomePage, ShellPageIndex.queue);
+        expect(WindChimeUiRegistry.entryFor(WindChimeUiMode.fluid).defaultHomePage, ShellPageIndex.player);
+
+        final container = ProviderContainer();
+        addTearDown(container.dispose);
+        container.read(uiPrefsProvider.notifier).hydrateFromSettings(const [
+          SettingEntryDto(key: 'ui.theme_mode', value: 'agile_ui'),
+          SettingEntryDto(key: 'ui.language', value: 'zh'),
+          SettingEntryDto(key: 'app.onboarding_done', value: 'true'),
+          SettingEntryDto(key: 'ui.theme.fluid.active_color', value: '#00E5FF'),
+          SettingEntryDto(key: 'ui.theme.agile.active_color', value: '#FFAB40'),
+          SettingEntryDto(key: 'ui.theme.native.active_color', value: '#69F0AE'),
+          SettingEntryDto(key: 'ui.theme.fluid.settings_avatar_path', value: '/tmp/fluid_only.jpg'),
+        ]);
+
+        await tester.pumpWidget(
+          WindChimeApp(container: container, autoStartEngine: false),
+        );
+        await tester.pumpAndSettle();
+
+        // Agile theme resolves its own #FFAB40 accent via AgileUiEntry.buildTheme
+        final agileApp = tester.widget<MaterialApp>(find.byType(MaterialApp));
+        expect(agileApp.theme?.colorScheme.primary, const Color(0xFFFFAB40));
+
+        // Open Agile Settings via bottom pill: verify clean header renders with ZERO avatar Image
+        await tester.tap(
+          find.descendant(
+            of: find.byKey(const ValueKey<String>('agile_nav_pill')),
+            matching: find.text('设置'),
+          ),
+        );
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 450));
+        expect(find.byKey(const ValueKey<String>('agile_settings_header')), findsOneWidget);
+        expect(
+          find.descendant(
+            of: find.byKey(const ValueKey<String>('agile_settings_header')),
+            matching: find.byType(Image),
+          ),
+          findsNothing,
+        );
+        // Zero Image.file avatar widgets anywhere in Agile Settings!
+        expect(find.byType(Image), findsNothing);
+
+        // Open Agile UI Settings subpage & verify reusable WindChimeHapticTuner works
+        await tester.tap(find.byKey(const ValueKey<String>('agile_settings_ui_btn')));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 450));
+        final tunerFinder = find.byKey(const ValueKey<String>('agile_haptic_tuner'));
+        await tester.scrollUntilVisible(
+          tunerFinder,
+          200,
+          scrollable: find.byType(Scrollable).last,
+        );
+        await tester.pump(const Duration(milliseconds: 100));
+        expect(tunerFinder, findsOneWidget);
+        final hapticSwitch = find.descendant(
+          of: tunerFinder,
+          matching: find.byKey(
+            const ValueKey<String>('windchime_haptic_tuner_switch'),
+          ),
+        );
+        expect(hapticSwitch, findsOneWidget);
+        await tester.tap(hapticSwitch);
+        await tester.pump(const Duration(milliseconds: 150));
+        expect(container.read(uiPrefsProvider).hapticEnabled, isFalse);
+
+        // Switch theme to Native: ThemeData switches cleanly to #69F0AE without touching Agile or Fluid
+        await container.read(uiPrefsProvider.notifier).setUiMode(WindChimeUiMode.native);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 300));
+        final nativeApp = tester.widget<MaterialApp>(find.byType(MaterialApp));
+        expect(nativeApp.theme?.colorScheme.primary, const Color(0xFF69F0AE));
+
+        // Switch theme to Fluid: Fluid glass theme resolves #00E5FF independently
+        await container.read(uiPrefsProvider.notifier).setUiMode(WindChimeUiMode.fluid);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 350));
+        expect(container.read(windChimeGlassThemeProvider).accentColor, const Color(0xFF00E5FF));
+      },
+    );
+
+    testWidgets(
+      'AgileSpringListItem preserves child State across scroll/pause AND AgileQueuePage drag-handle reorder & swipe-delete work reliably',
+      (tester) async {
+        tester.view.physicalSize = const Size(412, 915);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.reset);
+
+        // 1. Invariant tree proof: toggling `enabled` or crossing dy == 0 NEVER unmounts child State!
+        int childInitCount = 0;
+        bool springEnabled = true;
+        final scrollCtrl = ScrollController();
+        addTearDown(scrollCtrl.dispose);
+        late AgileSpringScrollController springCtrl;
+        late StateSetter outerSetState;
+
+        await tester.pumpWidget(
+          MaterialApp(
+            home: Scaffold(
+              body: _SpringTestHarness(
+                scrollController: scrollCtrl,
+                onCreated: (c) => springCtrl = c,
+                builder: (ctrl) => StatefulBuilder(
+                  builder: (context, setState) {
+                    outerSetState = setState;
+                    return AgileSpringScrollScope(
+                      controller: ctrl,
+                      child: AgileSpringListItem(
+                        index: 1,
+                        enabled: springEnabled,
+                        child: _LifecycleProbeWidget(
+                          onInit: () => childInitCount++,
+                        ),
+                      ),
+                    );
+                  },
+                ),
+              ),
+            ),
+          ),
+        );
+        expect(childInitCount, 1);
+
+        // Scroll start (dy: 0 -> non-zero) -> anchor switch -> enabled toggle -> settle back to 0:
+        // child State MUST NEVER be recreated!
+        springCtrl.setAnchorIndex(0);
+        for (int f = 0; f < 4; f++) {
+          springCtrl.handleNotification(
+            ScrollUpdateNotification(
+              metrics: FixedScrollMetrics(
+                minScrollExtent: 0,
+                maxScrollExtent: 1000,
+                pixels: 20.0 + f * 22.0,
+                viewportDimension: 400,
+                axisDirection: AxisDirection.down,
+                devicePixelRatio: 1.0,
+              ),
+              context: tester.element(find.byType(Scaffold)),
+              scrollDelta: 22.0,
+            ),
+          );
+          await tester.pump(const Duration(milliseconds: 16));
+        }
+        final beforeSwitchOffset = springCtrl.offsetForIndex(1);
+        expect(beforeSwitchOffset, greaterThan(0.10));
+        // Anchor switch must NOT teleport offset instantaneously!
+        springCtrl.setAnchorIndex(5);
+        expect(
+          (springCtrl.offsetForIndex(1) - beforeSwitchOffset).abs(),
+          lessThan(0.001),
+        );
+        outerSetState(() => springEnabled = false);
+        await tester.pump();
+        outerSetState(() => springEnabled = true);
+        await tester.pump();
+        for (int f = 0; f < 45; f++) {
+          await tester.pump(const Duration(milliseconds: 16));
+        }
+        expect(childInitCount, 1);
+
+        // 2. Live AgileQueuePage drag-handle vertical reorder & horizontal left-swipe delete!
+        final container = ProviderContainer();
+        addTearDown(container.dispose);
+        container.read(uiPrefsProvider.notifier).hydrateFromSettings(const [
+          SettingEntryDto(key: 'ui.theme_mode', value: 'agile_ui'),
+          SettingEntryDto(key: 'ui.language', value: 'zh'),
+          SettingEntryDto(key: 'app.onboarding_done', value: 'true'),
+        ]);
+        QueueItemDto mkItem(int id, String title, String artist) => QueueItemDto(
+          trackId: id,
+          title: title,
+          artistDisplay: artist,
+          durationMs: BigInt.from(180000),
+          qualityBadge: QualityBadgeDto.standard,
+          sampleRateHz: 44100,
+          bitDepth: 16,
+          bitrateBps: 900000,
+        );
+        final items = <QueueItemDto>[
+          mkItem(101, '第一首', '歌手A'),
+          mkItem(102, '第二首', '歌手B'),
+          mkItem(103, '第三首', '歌手C'),
+          mkItem(104, '第四首', '歌手D'),
+        ];
+        container.read(queueProvider.notifier).applyQueueEvent(
+          QueueEvent.snapshot(
+            generationId: BigInt.one,
+            totalCount: items.length,
+            currentIndex: 0,
+            items: items,
+          ),
+        );
+
+        await tester.pumpWidget(
+          WindChimeApp(container: container, autoStartEngine: false),
+        );
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 300));
+
+        // Drag row 0's 2-dot handle downward past row 1 -> MUST swap 101 & 102!
+        final handle0 = find.byKey(const ValueKey<String>('agile_q_handle_0'));
+        expect(handle0, findsOneWidget);
+        final start0 = tester.getCenter(handle0);
+        final g1 = await tester.startGesture(start0);
+        await tester.pump(const Duration(milliseconds: 20));
+        await g1.moveBy(const Offset(0, 14));
+        await tester.pump(const Duration(milliseconds: 40));
+        await g1.moveBy(const Offset(0, 56));
+        await tester.pump(const Duration(milliseconds: 120));
+        await g1.up();
+        await tester.pump(const Duration(milliseconds: 350));
+
+        final afterReorder = container.read(queueProvider);
+        expect(afterReorder.loadedItems[0]?.trackId, 102);
+        expect(afterReorder.loadedItems[1]?.trackId, 101);
+
+        // Short left-swipe (< 65px) on handle 1 -> MUST cancel & keep 4 items!
+        final handle1 = find.byKey(const ValueKey<String>('agile_q_handle_1'));
+        final start1 = tester.getCenter(handle1);
+        final gShort = await tester.startGesture(start1);
+        await tester.pump(const Duration(milliseconds: 20));
+        await gShort.moveBy(const Offset(-32, 0));
+        await tester.pump(const Duration(milliseconds: 40));
+        await gShort.up();
+        await tester.pump(const Duration(milliseconds: 350));
+        expect(container.read(queueProvider).totalCount, 4);
+
+        // Full left-swipe (-105px >= 65px) on handle 1 -> MUST slide out crimson & delete track 101!
+        final startDel = tester.getCenter(
+          find.byKey(const ValueKey<String>('agile_q_handle_1')),
+        );
+        final gDel = await tester.startGesture(startDel);
+        await tester.pump(const Duration(milliseconds: 20));
+        await gDel.moveBy(const Offset(-20, 0));
+        await tester.pump(const Duration(milliseconds: 30));
+        await gDel.moveBy(const Offset(-85, 0));
+        await tester.pump(const Duration(milliseconds: 40));
+        await gDel.up();
+        await tester.pump(const Duration(milliseconds: 320));
+
+        final afterDelete = container.read(queueProvider);
+        expect(afterDelete.totalCount, 3);
+        expect(
+          afterDelete.loadedItems.values.map((e) => e.trackId).toList(),
+          const [102, 103, 104],
+        );
+      },
+    );
+
+    testWidgets(
+      'AgileLiquidNavPill tracks finger drag smoothly with active shadow, stretches outer frame on edge pull, and springs back on release',
+      (tester) async {
+        tester.view.physicalSize = const Size(412, 915);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.reset);
+
+        final container = ProviderContainer();
+        addTearDown(container.dispose);
+        container.read(uiPrefsProvider.notifier).hydrateFromSettings(const [
+          SettingEntryDto(key: 'ui.theme_mode', value: 'agile_ui'),
+          SettingEntryDto(key: 'ui.language', value: 'zh'),
+          SettingEntryDto(key: 'app.onboarding_done', value: 'true'),
+        ]);
+
+        await tester.pumpWidget(
+          WindChimeApp(container: container, autoStartEngine: false),
+        );
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 250));
+
+        final navPillFinder = find.byKey(const ValueKey<String>('agile_nav_pill'));
+        final activePillFinder = find.byKey(
+          const ValueKey<String>('agile_nav_active_pill'),
+        );
+        final baseNavRect = tester.getRect(navPillFinder);
+        final baseShadowX = tester.getCenter(activePillFinder).dx;
+
+        // 1. Hold on Tab 0 (`播放列表`) and scrub continuously right across `文件浏览` -> `设置`
+        final startPos = Offset(baseNavRect.left + 48, baseNavRect.center.dy);
+        final drag = await tester.startGesture(startPos);
+        await tester.pump(const Duration(milliseconds: 24));
+        await drag.moveTo(Offset(baseNavRect.center.dx, baseNavRect.center.dy));
+        for (int i = 0; i < 6; i++) {
+          await tester.pump(const Duration(milliseconds: 16));
+        }
+        final midShadowX = tester.getCenter(activePillFinder).dx;
+        expect(midShadowX, greaterThan(baseShadowX + 40.0));
+        expect(container.read(shellNavigationProvider).activePage, ShellPageIndex.library);
+
+        // Continue scrubbing to `设置`
+        await drag.moveTo(Offset(baseNavRect.right - 36, baseNavRect.center.dy));
+        for (int i = 0; i < 6; i++) {
+          await tester.pump(const Duration(milliseconds: 16));
+        }
+        final rightShadowX = tester.getCenter(activePillFinder).dx;
+        expect(rightShadowX, greaterThan(midShadowX + 40.0));
+        expect(container.read(shellNavigationProvider).activePage, ShellPageIndex.settings);
+        await drag.up();
+        for (int i = 0; i < 36; i++) {
+          await tester.pump(const Duration(milliseconds: 16));
+        }
+
+        // 2. Pull outward past the LEFT edge of `agile_nav_pill` -> outer frame shifts left & stretches wider!
+        final pullStart = Offset(baseNavRect.left + 42, baseNavRect.center.dy);
+        final pull = await tester.startGesture(pullStart);
+        await tester.pump(const Duration(milliseconds: 20));
+        await pull.moveTo(Offset(baseNavRect.left - 80, baseNavRect.center.dy - 24));
+        for (int i = 0; i < 12; i++) {
+          await tester.pump(const Duration(milliseconds: 16));
+        }
+        final pulledRect = tester.getRect(navPillFinder);
+        expect(pulledRect.left, lessThan(baseNavRect.left - 4.0));
+        expect(pulledRect.width, greaterThan(baseNavRect.width + 2.0));
+        expect(pulledRect.top, lessThan(baseNavRect.top - 1.5));
+
+        // 3. Release -> outer frame springs cleanly back to exact resting geometry!
+        await pull.up();
+        for (int i = 0; i < 45; i++) {
+          await tester.pump(const Duration(milliseconds: 16));
+        }
+        final settledRect = tester.getRect(navPillFinder);
+        expect(settledRect.left, closeTo(baseNavRect.left, 0.5));
+        expect(settledRect.width, closeTo(baseNavRect.width, 0.5));
+        expect(settledRect.top, closeTo(baseNavRect.top, 0.5));
+      },
+    );
   });
+}
+
+class _LifecycleProbeWidget extends StatefulWidget {
+  const _LifecycleProbeWidget({required this.onInit});
+
+  final VoidCallback onInit;
+
+  @override
+  State<_LifecycleProbeWidget> createState() => _LifecycleProbeWidgetState();
+}
+
+class _LifecycleProbeWidgetState extends State<_LifecycleProbeWidget> {
+  @override
+  void initState() {
+    super.initState();
+    widget.onInit();
+  }
+
+  @override
+  Widget build(BuildContext context) => const SizedBox(width: 40, height: 40);
 }
 
 class _SpringTestHarness extends StatefulWidget {
   const _SpringTestHarness({
     required this.scrollController,
     required this.onCreated,
+    this.builder,
   });
 
   final ScrollController scrollController;
   final ValueChanged<AgileSpringScrollController> onCreated;
+  final Widget Function(AgileSpringScrollController controller)? builder;
 
   @override
   State<_SpringTestHarness> createState() => _SpringTestHarnessState();
@@ -3792,5 +4247,6 @@ class _SpringTestHarnessState extends State<_SpringTestHarness>
   }
 
   @override
-  Widget build(BuildContext context) => const SizedBox.shrink();
+  Widget build(BuildContext context) =>
+      widget.builder?.call(_ctrl) ?? const SizedBox.shrink();
 }

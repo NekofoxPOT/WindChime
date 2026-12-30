@@ -1254,7 +1254,8 @@ class _WindChimeAgileShellPageState
                                     child: Stack(
                                       clipBehavior: Clip.none,
                                       children: [
-                                        // Floating `.nav_pill` smoothly sliding while finger holds (Agile #4)!
+                                        // Floating `.nav_pill` with Fluid-grade finger-tracking shadow
+                                        // highlight + elastic outer-frame pull & physical spring rebound!
                                         AnimatedPositioned(
                                           duration: navDur,
                                           curve: layoutCurve,
@@ -1262,186 +1263,13 @@ class _WindChimeAgileShellPageState
                                           top: 0,
                                           width: navW,
                                           height: _dockHeight,
-                                          child: Container(
-                                            key: const ValueKey<String>(
-                                              'agile_nav_pill',
-                                            ),
-                                            padding: const EdgeInsets.all(6),
-                                            decoration: BoxDecoration(
-                                              color: AgileUiColors.dockBg,
-                                              borderRadius:
-                                                  BorderRadius.circular(999),
-                                              border: Border.all(
-                                                color: AgileUiColors.line,
-                                                width: 1.0,
-                                              ),
-                                              boxShadow: const [
-                                                BoxShadow(
-                                                  color: Color.fromRGBO(
-                                                    0,
-                                                    0,
-                                                    0,
-                                                    0.60,
-                                                  ),
-                                                  offset: Offset(0, 10),
-                                                  blurRadius: 30,
-                                                ),
-                                              ],
-                                            ),
-                                            child: LayoutBuilder(
-                                              builder: (context, pillBox) {
-                                                final double innerW =
-                                                    pillBox.maxWidth;
-                                                final double slotW = math.max(
-                                                  1.0,
-                                                  (innerW - 8.0) / 3.0,
-                                                );
-                                                return Stack(
-                                                  clipBehavior: Clip.none,
-                                                  children: [
-                                                    // Single shared sliding liquid highlight capsule (一镜到底)
-                                                    AnimatedBuilder(
-                                                      animation:
-                                                          _pageController,
-                                                      builder: (context, _) {
-                                                        final double rawPage =
-                                                            (_pageController
-                                                                    .hasClients &&
-                                                                _pageController
-                                                                    .position
-                                                                    .hasContentDimensions)
-                                                            ? (_pageController
-                                                                      .page ??
-                                                                  _activeTrackPage
-                                                                      .toDouble())
-                                                            : _activeTrackPage
-                                                                  .toDouble();
-                                                        final double frac =
-                                                            (rawPage -
-                                                                    rawPage
-                                                                        .floor())
-                                                                .clamp(
-                                                                  0.0,
-                                                                  1.0,
-                                                                );
-                                                        final double stretch =
-                                                            1.0 +
-                                                            0.14 *
-                                                                math.sin(
-                                                                  frac *
-                                                                      math.pi,
-                                                                );
-                                                        final double pillW =
-                                                            (slotW * stretch)
-                                                                .clamp(
-                                                                  slotW,
-                                                                  innerW,
-                                                                );
-                                                        final double centerX =
-                                                            rawPage *
-                                                                (slotW + 4.0) +
-                                                            slotW * 0.5;
-                                                        final double left =
-                                                            (centerX -
-                                                                    pillW * 0.5)
-                                                                .clamp(
-                                                                  0.0,
-                                                                  math.max(
-                                                                    0.0,
-                                                                    innerW -
-                                                                        pillW,
-                                                                  ),
-                                                                );
-                                                        return Positioned(
-                                                          left: left,
-                                                          top: 0,
-                                                          bottom: 0,
-                                                          width: pillW,
-                                                          child: IgnorePointer(
-                                                            child: DecoratedBox(
-                                                              key: const ValueKey<
-                                                                String
-                                                              >(
-                                                                'agile_nav_active_pill',
-                                                              ),
-                                                              decoration: BoxDecoration(
-                                                                borderRadius:
-                                                                    BorderRadius.circular(
-                                                                      999,
-                                                                    ),
-                                                                color: AgileUiColors
-                                                                    .surfaceActive,
-                                                              ),
-                                                            ),
-                                                          ),
-                                                        );
-                                                      },
-                                                    ),
-                                                    Row(
-                                                      children: [
-                                                        _AgilePillTab(
-                                                          label: l10n
-                                                              .playlistHeaderTitle,
-                                                          icon: Icons
-                                                              .queue_music_rounded,
-                                                          compact:
-                                                              compactNavIcons,
-                                                          active:
-                                                              _activeTrackPage ==
-                                                              _pageQueue,
-                                                          onTap: () {
-                                                            WindChimeHaptics.tap();
-                                                            _switchTrackPage(
-                                                              _pageQueue,
-                                                            );
-                                                          },
-                                                        ),
-                                                        const SizedBox(
-                                                          width: 4,
-                                                        ),
-                                                        _AgilePillTab(
-                                                          label: l10n
-                                                              .libraryHeaderTitle,
-                                                          icon: Icons
-                                                              .folder_rounded,
-                                                          compact:
-                                                              compactNavIcons,
-                                                          active:
-                                                              _activeTrackPage ==
-                                                              _pageLibrary,
-                                                          onTap: () {
-                                                            WindChimeHaptics.tap();
-                                                            _switchTrackPage(
-                                                              _pageLibrary,
-                                                            );
-                                                          },
-                                                        ),
-                                                        const SizedBox(
-                                                          width: 4,
-                                                        ),
-                                                        _AgilePillTab(
-                                                          label: l10n
-                                                              .settingsTitle,
-                                                          icon: Icons
-                                                              .settings_rounded,
-                                                          compact:
-                                                              compactNavIcons,
-                                                          active:
-                                                              _activeTrackPage ==
-                                                              _pageSettings,
-                                                          onTap: () {
-                                                            WindChimeHaptics.tap();
-                                                            _switchTrackPage(
-                                                              _pageSettings,
-                                                            );
-                                                          },
-                                                        ),
-                                                      ],
-                                                    ),
-                                                  ],
-                                                );
-                                              },
-                                            ),
+                                          child: _AgileLiquidNavPill(
+                                            pageController: _pageController,
+                                            activeTrackPage: _activeTrackPage,
+                                            compact: compactNavIcons,
+                                            discOnRight: _discOnRight,
+                                            l10n: l10n,
+                                            onSelectPage: _switchTrackPage,
                                           ),
                                         ),
 
@@ -1651,102 +1479,710 @@ class _WindChimeAgileShellPageState
   }
 }
 
+/// Interactive liquid-glass-inspired bottom management pill (`agile_nav_pill`):
+///
+/// - **Quick Tap**: switches tab with 0ms responsiveness while the active highlight
+///   capsule glides smoothly across the track.
+/// - **Press-Hold / Horizontal Drag**: the glowing highlight shadow blooms softly
+///   under the finger (`scale 1.06×`, crisp specular rim & soft lift shadow), tracks
+///   finger X continuously with velocity-based liquid elongation, and switches pages
+///   with crisp tick haptics as it crosses tab boundaries.
+/// - **Outer Frame Elastic Pull & Spring Rebound**: dragging horizontally leans the
+///   outer pill gently toward the finger, and pulling past the left/right edges (or
+///   vertically up/down) elastically pulls & volume-preserving stretches the entire
+///   management frame outward (collision-capped toward the Music Circle), snapping
+///   back with a lively underdamped physical spring on release!
+class _AgileLiquidNavPill extends StatefulWidget {
+  const _AgileLiquidNavPill({
+    required this.pageController,
+    required this.activeTrackPage,
+    required this.compact,
+    required this.discOnRight,
+    required this.l10n,
+    required this.onSelectPage,
+  });
+
+  final PageController pageController;
+  final int activeTrackPage;
+  final bool compact;
+  final bool discOnRight;
+  final WindChimeL10n l10n;
+  final ValueChanged<int> onSelectPage;
+
+  @override
+  State<_AgileLiquidNavPill> createState() => _AgileLiquidNavPillState();
+}
+
+class _AgileLiquidNavPillState extends State<_AgileLiquidNavPill>
+    with SingleTickerProviderStateMixin {
+  static const double _pillPadding = 6.0;
+  static const double _tabGap = 4.0;
+
+  late final Ticker _ticker;
+  final ValueNotifier<int> _frameTick = ValueNotifier<int>(0);
+  Duration _lastTick = Duration.zero;
+
+  double _outerW = 280.0;
+  double _innerW = 268.0;
+  double _slotW = 86.0;
+
+  // Pointer tracking
+  int? _pointerId;
+  Offset _downLocal = Offset.zero;
+  bool _engagedDrag = false;
+  bool _edgeTickFired = false;
+  int _lastSelectedTab = 0;
+  Timer? _holdFocusTimer;
+
+  // Inner highlight pill physical spring state (active while dragging or settling!)
+  bool _trackingHighlight = false;
+  double _pillCenter = 43.0;
+  double _pillCenterVel = 0.0;
+  double _targetPillCenter = 43.0;
+  double _pillOffsetY = 0.0;
+  double _pillOffsetYVel = 0.0;
+  double _targetPillOffsetY = 0.0;
+  double _focus = 0.0;
+  double _focusVel = 0.0;
+  double _targetFocus = 0.0;
+
+  // Outer management frame elastic pull / stretch physical spring state
+  double _frameDx = 0.0;
+  double _frameDxVel = 0.0;
+  double _targetFrameDx = 0.0;
+  double _frameDy = 0.0;
+  double _frameDyVel = 0.0;
+  double _targetFrameDy = 0.0;
+  double _stretchX = 0.0; // delta from 1.0 (e.g. +0.055 => scaleX = 1.055)
+  double _stretchXVel = 0.0;
+  double _targetStretchX = 0.0;
+  double _stretchY = 0.0; // delta from 1.0 (e.g. -0.035 => scaleY = 0.965)
+  double _stretchYVel = 0.0;
+  double _targetStretchY = 0.0;
+  double _pressScale = 0.0; // brief tactile press dip (-0.022 on tap-down)
+  double _pressScaleVel = 0.0;
+  double _targetPressScale = 0.0;
+
+  @override
+  void initState() {
+    super.initState();
+    _lastSelectedTab = widget.activeTrackPage;
+    _ticker = createTicker(_onTick);
+  }
+
+  @override
+  void didUpdateWidget(covariant _AgileLiquidNavPill oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (_pointerId == null) {
+      _lastSelectedTab = widget.activeTrackPage;
+      if (_trackingHighlight) {
+        _targetPillCenter = _slotCenterX(widget.activeTrackPage);
+      }
+    }
+  }
+
+  @override
+  void dispose() {
+    _holdFocusTimer?.cancel();
+    _ticker.dispose();
+    _frameTick.dispose();
+    super.dispose();
+  }
+
+  double _slotCenterX(int page) {
+    final p = page.clamp(0, 2);
+    return p * (_slotW + _tabGap) + _slotW * 0.5;
+  }
+
+  double _livePageControllerCenterX() {
+    final double rawPage =
+        (widget.pageController.hasClients &&
+            widget.pageController.position.hasContentDimensions)
+        ? (widget.pageController.page ?? widget.activeTrackPage.toDouble())
+        : widget.activeTrackPage.toDouble();
+    return rawPage * (_slotW + _tabGap) + _slotW * 0.5;
+  }
+
+  int _tabIndexForLocalX(double localX) {
+    final innerX = (localX - _pillPadding).clamp(0.0, _innerW);
+    return ((innerX / math.max(1.0, _innerW)) * 3.0).floor().clamp(0, 2);
+  }
+
+  static double _tanh(double x) {
+    final c = x.clamp(-6.0, 6.0);
+    final e2 = math.exp(2.0 * c);
+    return (e2 - 1.0) / (e2 + 1.0);
+  }
+
+  void _ensureTicker() {
+    if (!_ticker.isActive) {
+      _lastTick = Duration.zero;
+      _ticker.start();
+    }
+  }
+
+  void _onPointerDown(PointerDownEvent e) {
+    if (_pointerId != null) return;
+    _pointerId = e.pointer;
+    _downLocal = e.localPosition;
+    _engagedDrag = false;
+    _edgeTickFired = false;
+
+    final int tappedTab = _tabIndexForLocalX(e.localPosition.dx);
+    _lastSelectedTab = tappedTab;
+
+    // Tactile press dip on outer frame; hold >= 70ms blooms liquid shadow even before moving
+    _targetPressScale = -0.022;
+    _ensureTicker();
+
+    _holdFocusTimer?.cancel();
+    _holdFocusTimer = Timer(const Duration(milliseconds: 70), () {
+      if (!mounted || _pointerId == null || _engagedDrag) return;
+      if (!_trackingHighlight) {
+        _pillCenter = _livePageControllerCenterX();
+        _pillCenterVel = 0.0;
+        _trackingHighlight = true;
+      }
+      _targetPillCenter = _slotCenterX(_lastSelectedTab);
+      _targetFocus = 1.0;
+      _targetPressScale = 0.0;
+      _ensureTicker();
+    });
+
+    WindChimeHaptics.tap();
+    widget.onSelectPage(tappedTab);
+  }
+
+  void _onPointerMove(PointerMoveEvent e) {
+    if (e.pointer != _pointerId) return;
+    final Offset local = e.localPosition;
+    final Offset delta = local - _downLocal;
+
+    if (!_engagedDrag && delta.distance >= 5.0) {
+      _holdFocusTimer?.cancel();
+      _engagedDrag = true;
+      if (!_trackingHighlight) {
+        _pillCenter = _livePageControllerCenterX();
+        _pillCenterVel = 0.0;
+        _trackingHighlight = true;
+      }
+      _targetFocus = 1.0;
+      _targetPressScale = 0.0;
+    }
+
+    if (!_engagedDrag) return;
+
+    // 1. Inner highlight shadow follows finger X continuously (with soft edge wall resistance)
+    final double rawInnerX = local.dx - _pillPadding;
+    final double minCenter = _slotW * 0.5;
+    final double maxCenter = math.max(minCenter, _innerW - _slotW * 0.5);
+    if (rawInnerX < minCenter) {
+      final double ex = minCenter - rawInnerX;
+      _targetPillCenter = minCenter - 5.5 * (1.0 - math.exp(-ex / 48.0));
+    } else if (rawInnerX > maxCenter) {
+      final double ex = rawInnerX - maxCenter;
+      _targetPillCenter = maxCenter + 5.5 * (1.0 - math.exp(-ex / 48.0));
+    } else {
+      _targetPillCenter = rawInnerX;
+    }
+    _targetPillOffsetY = 2.4 * _tanh(delta.dy / 45.0);
+
+    // 2. Live tab switching as finger scrubs across slot boundaries
+    final int nextTab = _tabIndexForLocalX(local.dx);
+    if (nextTab != _lastSelectedTab) {
+      _lastSelectedTab = nextTab;
+      WindChimeHaptics.tick();
+      widget.onSelectPage(nextTab);
+    }
+
+    // 3. Outer frame elastic pull & volume-preserving stretch ("框架跟着手指外拉一些")
+    //    - Subtle drag-lean while scrubbing inside the bar (`±3.5px`)
+    //    - Stronger outward pull + stretch when pulling past left/right edge
+    //    - Collision-safe cap on the side adjacent to the Music Circle (`_dockGap = 10px`)
+    final double overLeft = (0.0 - local.dx).clamp(0.0, 260.0);
+    final double overRight = (local.dx - _outerW).clamp(0.0, 260.0);
+    final double maxLeftPull = widget.discOnRight ? 6.5 : 4.2;
+    final double maxRightPull = widget.discOnRight ? 4.2 : 6.5;
+    final double maxLeftStretch = widget.discOnRight ? 0.036 : 0.022;
+    final double maxRightStretch = widget.discOnRight ? 0.022 : 0.036;
+
+    final double innerLeanX = 3.5 * _tanh(delta.dx / 90.0);
+    double outerPullX = innerLeanX;
+    double stretchX = 0.0;
+    double stretchYFromX = 0.0;
+
+    if (overLeft > 0.0) {
+      final double frac = 1.0 - math.exp(-overLeft / 68.0);
+      outerPullX = -(3.5 + (maxLeftPull - 3.5) * frac);
+      stretchX = maxLeftStretch * frac;
+      stretchYFromX = -stretchX * 0.55;
+      if (!_edgeTickFired && overLeft >= 16.0) {
+        _edgeTickFired = true;
+        WindChimeHaptics.tick();
+      }
+    } else if (overRight > 0.0) {
+      final double frac = 1.0 - math.exp(-overRight / 68.0);
+      outerPullX = 3.5 + (maxRightPull - 3.5) * frac;
+      stretchX = maxRightStretch * frac;
+      stretchYFromX = -stretchX * 0.55;
+      if (!_edgeTickFired && overRight >= 16.0) {
+        _edgeTickFired = true;
+        WindChimeHaptics.tick();
+      }
+    } else {
+      _edgeTickFired = false;
+      // Subtle horizontal stretch when dragging briskly inside the pill
+      final double leanFrac = _tanh(delta.dx.abs() / 120.0);
+      stretchX = 0.015 * leanFrac;
+      stretchYFromX = -0.008 * leanFrac;
+    }
+
+    // Gentle vertical rubber-band pull & stretch
+    final double vertFrac = _tanh(delta.dy / 64.0);
+    final double outerPullY = 6.8 * vertFrac;
+    final double stretchYFromY = 0.042 * vertFrac.abs();
+    final double stretchXFromY = -0.016 * vertFrac.abs();
+
+    _targetFrameDx = outerPullX.clamp(-maxLeftPull, maxRightPull);
+    _targetFrameDy = outerPullY;
+    _targetStretchX = (stretchX + stretchXFromY).clamp(-0.035, 0.050);
+    _targetStretchY = (stretchYFromX + stretchYFromY).clamp(-0.035, 0.050);
+    _ensureTicker();
+  }
+
+  void _onPointerRelease(int pointer) {
+    if (pointer != _pointerId) return;
+    _holdFocusTimer?.cancel();
+    _pointerId = null;
+    final bool wasEngaged = _engagedDrag;
+    _engagedDrag = false;
+    _edgeTickFired = false;
+
+    _targetPressScale = 0.0;
+    _targetFocus = 0.0;
+    _targetPillOffsetY = 0.0;
+    _targetFrameDx = 0.0;
+    _targetFrameDy = 0.0;
+    _targetStretchX = 0.0;
+    _targetStretchY = 0.0;
+
+    if (wasEngaged || _trackingHighlight) {
+      _targetPillCenter = _slotCenterX(widget.activeTrackPage);
+    }
+    _ensureTicker();
+  }
+
+  void _onTick(Duration elapsed) {
+    final double rawDt = _lastTick == Duration.zero
+        ? (1.0 / 60.0)
+        : ((elapsed - _lastTick).inMicroseconds / 1000000.0).clamp(
+            0.001,
+            0.033,
+          );
+    _lastTick = elapsed;
+
+    const double maxSubStep = 0.008;
+    double remaining = rawDt;
+
+    // While finger is down: ultra-snappy high-stiffness chase (`k = 680, c = 44`);
+    // On release: lively liquid-glass underdamped rebound (`k = 360, c = 20.5`, ζ ≈ 0.54)!
+    final bool fingerDown = _pointerId != null;
+    final double pillK = fingerDown ? 720.0 : 420.0;
+    final double pillC = fingerDown ? 44.0 : 24.5;
+    final double frameK = fingerDown ? 460.0 : 340.0;
+    final double frameC = fingerDown ? 34.0 : 19.5;
+    final double focusK = fingerDown ? 420.0 : 360.0;
+    final double focusC = fingerDown ? 28.0 : 26.0;
+
+    while (remaining > 0.0) {
+      final dt = math.min(remaining, maxSubStep);
+      remaining -= dt;
+
+      if (_trackingHighlight) {
+        final aCenter = pillK * (_targetPillCenter - _pillCenter) -
+            pillC * _pillCenterVel;
+        _pillCenterVel += aCenter * dt;
+        _pillCenter += _pillCenterVel * dt;
+
+        final aPillY =
+            frameK * (_targetPillOffsetY - _pillOffsetY) -
+            frameC * _pillOffsetYVel;
+        _pillOffsetYVel += aPillY * dt;
+        _pillOffsetY += _pillOffsetYVel * dt;
+      }
+
+      final aFocus = focusK * (_targetFocus - _focus) - focusC * _focusVel;
+      _focusVel += aFocus * dt;
+      _focus = (_focus + _focusVel * dt).clamp(-0.08, 1.18);
+
+      final aPress =
+          520.0 * (_targetPressScale - _pressScale) - 24.0 * _pressScaleVel;
+      _pressScaleVel += aPress * dt;
+      _pressScale += _pressScaleVel * dt;
+
+      final aFx = frameK * (_targetFrameDx - _frameDx) - frameC * _frameDxVel;
+      _frameDxVel += aFx * dt;
+      _frameDx += _frameDxVel * dt;
+
+      final aFy = frameK * (_targetFrameDy - _frameDy) - frameC * _frameDyVel;
+      _frameDyVel += aFy * dt;
+      _frameDy += _frameDyVel * dt;
+
+      final aSx =
+          frameK * (_targetStretchX - _stretchX) - frameC * _stretchXVel;
+      _stretchXVel += aSx * dt;
+      _stretchX += _stretchXVel * dt;
+
+      final aSy =
+          frameK * (_targetStretchY - _stretchY) - frameC * _stretchYVel;
+      _stretchYVel += aSy * dt;
+      _stretchY += _stretchYVel * dt;
+    }
+
+    final bool pillSettled =
+        !_trackingHighlight ||
+        ((_pillCenter - _targetPillCenter).abs() < 0.12 &&
+            _pillCenterVel.abs() < 1.5 &&
+            _pillOffsetY.abs() < 0.05 &&
+            _pillOffsetYVel.abs() < 0.8);
+    final bool frameSettled =
+        (_frameDx - _targetFrameDx).abs() < 0.08 &&
+        _frameDxVel.abs() < 1.0 &&
+        (_frameDy - _targetFrameDy).abs() < 0.08 &&
+        _frameDyVel.abs() < 1.0 &&
+        (_stretchX - _targetStretchX).abs() < 0.0008 &&
+        _stretchXVel.abs() < 0.01 &&
+        (_stretchY - _targetStretchY).abs() < 0.0008 &&
+        _stretchYVel.abs() < 0.01 &&
+        (_focus - _targetFocus).abs() < 0.004 &&
+        _focusVel.abs() < 0.04 &&
+        (_pressScale - _targetPressScale).abs() < 0.0008 &&
+        _pressScaleVel.abs() < 0.01;
+
+    if (!fingerDown && pillSettled && frameSettled) {
+      _trackingHighlight = false;
+      _pillCenter = _targetPillCenter;
+      _pillCenterVel = 0.0;
+      _pillOffsetY = 0.0;
+      _pillOffsetYVel = 0.0;
+      _focus = 0.0;
+      _focusVel = 0.0;
+      _pressScale = 0.0;
+      _pressScaleVel = 0.0;
+      _frameDx = 0.0;
+      _frameDxVel = 0.0;
+      _frameDy = 0.0;
+      _frameDyVel = 0.0;
+      _stretchX = 0.0;
+      _stretchXVel = 0.0;
+      _stretchY = 0.0;
+      _stretchYVel = 0.0;
+      _ticker.stop();
+    }
+
+    _frameTick.value = _frameTick.value + 1;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = widget.l10n;
+    return LayoutBuilder(
+      builder: (context, outerBox) {
+        final double nextOuterW = outerBox.maxWidth.isFinite
+            ? outerBox.maxWidth
+            : 280.0;
+        final double nextInnerW = math.max(1.0, nextOuterW - _pillPadding * 2);
+        final double nextSlotW = math.max(
+          1.0,
+          (nextInnerW - _tabGap * 2) / 3.0,
+        );
+        // Rescale live spring center proportionally if Music Circle expands/collapses mid-flight
+        if ((nextInnerW - _innerW).abs() > 0.5 && _innerW > 1.0) {
+          final ratio = nextInnerW / _innerW;
+          _pillCenter *= ratio;
+          _targetPillCenter *= ratio;
+        }
+        _outerW = nextOuterW;
+        _innerW = nextInnerW;
+        _slotW = nextSlotW;
+
+        return Listener(
+          behavior: HitTestBehavior.opaque,
+          onPointerDown: _onPointerDown,
+          onPointerMove: _onPointerMove,
+          onPointerUp: (e) => _onPointerRelease(e.pointer),
+          onPointerCancel: (e) => _onPointerRelease(e.pointer),
+          child: AnimatedBuilder(
+            animation: Listenable.merge(<Listenable>[
+              _frameTick,
+              widget.pageController,
+            ]),
+            builder: (context, tabsChild) {
+              final double scaleX = (1.0 + _stretchX + _pressScale).clamp(
+                0.92,
+                1.09,
+              );
+              final double scaleY = (1.0 + _stretchY + _pressScale).clamp(
+                0.92,
+                1.08,
+              );
+              final double focus = _focus.clamp(0.0, 1.0);
+              final double pullEnergy =
+                  ((_frameDx.abs() / 10.0) + (_frameDy.abs() / 6.0)).clamp(
+                    0.0,
+                    1.0,
+                  );
+
+              // Compute active highlight shadow geometry (live finger tracking vs page glide)
+              final double pillLeft;
+              final double pillW;
+              if (_trackingHighlight) {
+                final double velStretch =
+                    (_pillCenterVel.abs() / 1800.0).clamp(0.0, 0.18);
+                final double focusStretch = 0.045 * focus;
+                pillW = (_slotW * (1.0 + velStretch + focusStretch)).clamp(
+                  _slotW,
+                  _innerW,
+                );
+                // Allow highlight shadow to press slightly into the inner margin when pulling edges
+                pillLeft = (_pillCenter - pillW * 0.5).clamp(
+                  -4.5,
+                  math.max(0.0, _innerW - pillW) + 4.5,
+                );
+              } else {
+                final double rawPage =
+                    (widget.pageController.hasClients &&
+                        widget.pageController.position.hasContentDimensions)
+                    ? (widget.pageController.page ??
+                          widget.activeTrackPage.toDouble())
+                    : widget.activeTrackPage.toDouble();
+                final double frac = (rawPage - rawPage.floor()).clamp(0.0, 1.0);
+                final double stretch = 1.0 + 0.14 * math.sin(frac * math.pi);
+                pillW = (_slotW * stretch).clamp(_slotW, _innerW);
+                final double centerX =
+                    rawPage * (_slotW + _tabGap) + _slotW * 0.5;
+                pillLeft = (centerX - pillW * 0.5).clamp(
+                  0.0,
+                  math.max(0.0, _innerW - pillW),
+                );
+              }
+
+              final double highlightScaleY = 1.0 + 0.065 * focus;
+              final double highlightAlpha = 0.16 + 0.08 * focus;
+              final double outerBorderAlpha =
+                  0.10 + 0.12 * math.max(focus * 0.55, pullEnergy);
+
+              // Continuous 2D stretch anchor: opposite the pull direction so the pulled edge
+              // visibly extends outward with zero 1-frame discontinuity when crossing center!
+              final Alignment continuousAnchor = Alignment(
+                -_tanh(_frameDx / 2.6),
+                -_tanh(_frameDy / 2.6),
+              );
+
+              return Transform.translate(
+                offset: Offset(_frameDx, _frameDy),
+                child: Transform(
+                  alignment: continuousAnchor,
+                  transform: Matrix4.diagonal3Values(scaleX, scaleY, 1.0),
+                  child: Container(
+                    key: const ValueKey<String>('agile_nav_pill'),
+                    padding: const EdgeInsets.all(_pillPadding),
+                    decoration: BoxDecoration(
+                      color: AgileUiColors.dockBg,
+                      borderRadius: BorderRadius.circular(999),
+                      border: Border.all(
+                        color: Colors.white.withValues(alpha: outerBorderAlpha),
+                        width: 1.0,
+                      ),
+                      boxShadow: [
+                        BoxShadow(
+                          color: Color.fromRGBO(
+                            0,
+                            0,
+                            0,
+                            0.60 + 0.12 * pullEnergy,
+                          ),
+                          offset: Offset(_frameDx * 0.25, 10 + _frameDy * 0.3),
+                          blurRadius: 30 + 6 * pullEnergy,
+                        ),
+                      ],
+                    ),
+                    child: Stack(
+                      clipBehavior: Clip.none,
+                      children: [
+                        // Finger-tracking liquid highlight shadow capsule
+                        Positioned(
+                          left: pillLeft,
+                          top: _pillOffsetY,
+                          bottom: -_pillOffsetY,
+                          width: pillW,
+                          child: IgnorePointer(
+                            child: Transform.scale(
+                              scaleX: 1.0,
+                              scaleY: highlightScaleY,
+                              child: DecoratedBox(
+                                key: const ValueKey<String>(
+                                  'agile_nav_active_pill',
+                                ),
+                                decoration: BoxDecoration(
+                                  borderRadius: BorderRadius.circular(999),
+                                  color: Colors.white.withValues(
+                                    alpha: highlightAlpha,
+                                  ),
+                                  border: focus > 0.02
+                                      ? Border.all(
+                                          color: Colors.white.withValues(
+                                            alpha: 0.22 * focus,
+                                          ),
+                                          width: 0.9,
+                                        )
+                                      : null,
+                                  boxShadow: focus > 0.02
+                                      ? [
+                                          BoxShadow(
+                                            color: Colors.white.withValues(
+                                              alpha: 0.11 * focus,
+                                            ),
+                                            blurRadius: 12 * focus,
+                                            spreadRadius: 0.5 * focus,
+                                          ),
+                                        ]
+                                      : null,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                        tabsChild!,
+                      ],
+                    ),
+                  ),
+                ),
+              );
+            },
+            child: Row(
+              children: [
+                _AgilePillTab(
+                  label: l10n.playlistHeaderTitle,
+                  icon: Icons.queue_music_rounded,
+                  compact: widget.compact,
+                  active: widget.activeTrackPage == 0,
+                ),
+                const SizedBox(width: _tabGap),
+                _AgilePillTab(
+                  label: l10n.libraryHeaderTitle,
+                  icon: Icons.folder_rounded,
+                  compact: widget.compact,
+                  active: widget.activeTrackPage == 1,
+                ),
+                const SizedBox(width: _tabGap),
+                _AgilePillTab(
+                  label: l10n.settingsTitle,
+                  icon: Icons.settings_rounded,
+                  compact: widget.compact,
+                  active: widget.activeTrackPage == 2,
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+}
+
 class _AgilePillTab extends StatelessWidget {
   const _AgilePillTab({
     required this.label,
     required this.icon,
     required this.compact,
     required this.active,
-    required this.onTap,
   });
 
   final String label;
   final IconData icon;
   final bool compact;
   final bool active;
-  final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
     return Expanded(
-      child: AgileSpringPress(
-        pressedScale: 0.91,
-        child: GestureDetector(
-          behavior: HitTestBehavior.opaque,
-          onTap: onTap,
-          child: SizedBox(
-            height: 46,
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 4),
-              child: Center(
-                child: AnimatedScale(
-                  scale: active ? 1.04 : 0.96,
-                  duration: const Duration(milliseconds: 240),
-                  curve: AgileUiMotion.springSnap,
-                  child: AnimatedSwitcher(
-                    duration: const Duration(milliseconds: 190),
-                    switchInCurve: Curves.linear,
-                    switchOutCurve: Curves.linear,
-                    transitionBuilder: (child, anim) {
-                      final isIncoming =
-                          child.key ==
-                          ValueKey<String>(
-                            compact
-                                ? 'agile_tab_icon_$label'
-                                : 'agile_tab_text_$label',
-                          );
-                      final fade = CurvedAnimation(
-                        parent: anim,
-                        curve: isIncoming
-                            ? const Interval(0.42, 1.0, curve: Curves.easeOut)
-                            : const Interval(0.55, 1.0, curve: Curves.easeIn),
-                      );
-                      final scale = CurvedAnimation(
-                        parent: anim,
-                        curve: isIncoming
-                            ? const Interval(
-                                0.42,
-                                1.0,
-                                curve: Curves.easeOutBack,
-                              )
-                            : const Interval(0.55, 1.0, curve: Curves.easeIn),
-                      );
-                      return FadeTransition(
-                        opacity: fade,
-                        child: ScaleTransition(
-                          scale: Tween<double>(
-                            begin: 0.84,
-                            end: 1.0,
-                          ).animate(scale),
-                          child: child,
-                        ),
-                      );
-                    },
-                    child: compact
-                        ? Icon(
-                            icon,
-                            key: ValueKey<String>('agile_tab_icon_$label'),
-                            size: 20,
+      child: Semantics(
+        button: true,
+        selected: active,
+        label: label,
+        child: SizedBox(
+          height: 46,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 4),
+            child: Center(
+              child: AnimatedScale(
+                scale: active ? 1.04 : 0.96,
+                duration: const Duration(milliseconds: 240),
+                curve: AgileUiMotion.springSnap,
+                child: AnimatedSwitcher(
+                  duration: const Duration(milliseconds: 190),
+                  switchInCurve: Curves.linear,
+                  switchOutCurve: Curves.linear,
+                  transitionBuilder: (child, anim) {
+                    final isIncoming =
+                        child.key ==
+                        ValueKey<String>(
+                          compact
+                              ? 'agile_tab_icon_$label'
+                              : 'agile_tab_text_$label',
+                        );
+                    final fade = CurvedAnimation(
+                      parent: anim,
+                      curve: isIncoming
+                          ? const Interval(0.42, 1.0, curve: Curves.easeOut)
+                          : const Interval(0.55, 1.0, curve: Curves.easeIn),
+                    );
+                    final scale = CurvedAnimation(
+                      parent: anim,
+                      curve: isIncoming
+                          ? const Interval(
+                              0.42,
+                              1.0,
+                              curve: Curves.easeOutBack,
+                            )
+                          : const Interval(0.55, 1.0, curve: Curves.easeIn),
+                    );
+                    return FadeTransition(
+                      opacity: fade,
+                      child: ScaleTransition(
+                        scale: Tween<double>(
+                          begin: 0.84,
+                          end: 1.0,
+                        ).animate(scale),
+                        child: child,
+                      ),
+                    );
+                  },
+                  child: compact
+                      ? Icon(
+                          icon,
+                          key: ValueKey<String>('agile_tab_icon_$label'),
+                          size: 20,
+                          color: active
+                              ? AgileUiColors.text
+                              : AgileUiColors.textSub,
+                        )
+                      : Text(
+                          label,
+                          key: ValueKey<String>('agile_tab_text_$label'),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 13,
+                            fontWeight: active
+                                ? FontWeight.w600
+                                : FontWeight.w500,
                             color: active
                                 ? AgileUiColors.text
                                 : AgileUiColors.textSub,
-                          )
-                        : Text(
-                            label,
-                            key: ValueKey<String>('agile_tab_text_$label'),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              fontSize: 13,
-                              fontWeight: active
-                                  ? FontWeight.w600
-                                  : FontWeight.w500,
-                              color: active
-                                  ? AgileUiColors.text
-                                  : AgileUiColors.textSub,
-                            ),
                           ),
-                  ),
+                        ),
                 ),
               ),
             ),

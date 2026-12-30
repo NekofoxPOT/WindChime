@@ -8,7 +8,10 @@ import 'package:material_ui/material_ui.dart';
 import 'package:windchime/core/l10n/windchime_l10n.dart';
 import 'package:windchime/core/platform/windchime_haptics.dart';
 import 'package:windchime/core/state/windchime_state.dart';
+import 'package:windchime/core/utils/lyrics_sync.dart';
 import 'package:windchime/src/rust/api/dto.dart';
+
+export 'package:windchime/core/utils/lyrics_sync.dart';
 import 'package:windchime/ui/fluid_ui/features/player/vinyl_cover_disc.dart';
 import 'package:windchime/ui/fluid_ui/theme/windchime_glass_theme.dart';
 import 'package:windchime/ui/fluid_ui/theme/windchime_motion.dart';
@@ -21,31 +24,6 @@ const Curve _kFluidDecelCurve = Cubic(0.22, 1.0, 0.36, 1.0);
 
 /// Ultra-silky expo-out glide curve for horizontal lyrics cascade (zero stiffness).
 const Curve _kSilkExpoOutCurve = Cubic(0.16, 1.0, 0.30, 1.0);
-
-/// Pure O(log N) lookup for the active synced lyric row at [positionMs].
-///
-/// Returns `-1` when [lines] is empty, unsynced, or before the very first timestamp.
-int findActiveLyricIndex(List<LyricLineDto> lines, int positionMs) {
-  if (lines.isEmpty || lines.first.timeMs == null) return -1;
-  int lo = 0;
-  int hi = lines.length - 1;
-  int ans = -1;
-  while (lo <= hi) {
-    final mid = (lo + hi) >> 1;
-    final ts = lines[mid].timeMs?.toInt();
-    if (ts == null) {
-      hi = mid - 1;
-      continue;
-    }
-    if (ts <= positionMs) {
-      ans = mid;
-      lo = mid + 1;
-    } else {
-      hi = mid - 1;
-    }
-  }
-  return ans;
-}
 
 /// Computes horizontal directional staggered offset & opacity for Cover <-> Lyrics and
 /// Lyrics-mode horizontal track switching:

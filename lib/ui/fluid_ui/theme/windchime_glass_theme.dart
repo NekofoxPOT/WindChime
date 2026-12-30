@@ -1,14 +1,13 @@
 import 'dart:ui';
 
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:windchime/core/platform/platform_bridge.dart';
-import 'package:windchime/src/rust/api/dto.dart';
+import 'package:windchime/core/state/windchime_state.dart';
+import 'package:windchime/core/theme/windchime_brand_colors.dart';
+import 'package:windchime/core/ui_host/windchime_ui_mode.dart';
 
-/// Brand signature color: WindChime Sakura Pink (#F4C6CE, doc/01 §3.1).
-const Color kWindChimeSakuraPink = Color(0xFFF4C6CE);
-
-/// Soft warning red for destructive confirmations (e.g. reset app data).
-const Color kWindChimeWarningRed = Color(0xFFE85C5C);
+export 'package:windchime/core/theme/windchime_brand_colors.dart';
 
 /// Optical Design Tokens & O(1) adaptive light/dark cover ThemeExtension (doc/02 §2.1–2.2).
 ///
@@ -258,42 +257,55 @@ class WindChimeGlassTheme extends ThemeExtension<WindChimeGlassTheme> {
   );
 }
 
-/// Resolves the effective global accent color when "Auto-accent from cover" is enabled.
-///
-/// Strictly falls back to [userAccent] whenever [accentFromCover] is disabled, the active
-/// track uses the default `CD.png` artwork ([hasCustomCover] == false), or [palette] is null.
-Color resolveCoverAutoAccentColor({
-  required Color userAccent,
-  required bool accentFromCover,
-  required bool hasCustomCover,
-  required CoverPaletteDto? palette,
-  required bool isLightCover,
-}) {
-  if (!accentFromCover || !hasCustomCover || palette == null) {
-    return userAccent;
-  }
-  final candidates = <Color>[
-    Color(palette.primaryColorArgb),
-    for (final argb in palette.dominantColorsArgb) Color(argb),
-  ];
-  Color best = Color(palette.primaryColorArgb);
-  double bestSat = -1.0;
-  for (final c in candidates) {
-    final hsl = HSLColor.fromColor(c);
-    if (hsl.saturation > bestSat) {
-      bestSat = hsl.saturation;
-      best = c;
-    }
-  }
-  if (bestSat < 0.12) {
-    return userAccent;
-  }
-  final hsl = HSLColor.fromColor(best);
-  final clampedLightness = isLightCover
-      ? hsl.lightness.clamp(0.36, 0.64)
-      : hsl.lightness.clamp(0.54, 0.80);
-  return hsl.withLightness(clampedLightness).toColor();
-}
+/// Derived O(1) Liquid Glass theme scoped exclusively to `fluid_ui` preferences (D20)
+/// combined with active cover luminance (D17 high-contrast WCAG engine + cover auto-accent).
+final windChimeGlassThemeProvider = Provider<WindChimeGlassTheme>((ref) {
+  final themePrefs = ref.watch(
+    uiPrefsProvider.select((s) {
+      final fluid = s.prefsFor(WindChimeUiMode.fluid);
+      return (
+        accentColor: fluid.accentColor,
+        accentFromCover: fluid.accentFromCover,
+        fontDisplayMode: fluid.fontDisplayMode,
+        blurIntensity: fluid.blurIntensity,
+        buttonHighlightEnabled: fluid.buttonHighlightEnabled,
+      );
+    }),
+  );
+  final autoIsLight = ref.watch(
+    playbackProvider.select((s) => s.isLightCover),
+  );
+  final palette = ref.watch(playbackProvider.select((s) => s.coverPalette));
+  final mediumCoverPath = ref.watch(
+    playbackProvider.select((s) => s.activeMediumCoverPath),
+  );
+
+  final effectiveIsLight = switch (themePrefs.fontDisplayMode) {
+    FontDisplayMode.auto => autoIsLight,
+    FontDisplayMode.light => false,
+    FontDisplayMode.dark => true,
+  };
+  final isHighContrast =
+      themePrefs.fontDisplayMode == FontDisplayMode.auto &&
+      (palette?.isHighContrast ?? false);
+  final hasCustomCover =
+      mediumCoverPath != null && mediumCoverPath.isNotEmpty;
+  final effectiveAccent = resolveCoverAutoAccentColor(
+    userAccent: themePrefs.accentColor,
+    accentFromCover: themePrefs.accentFromCover,
+    hasCustomCover: hasCustomCover,
+    palette: palette,
+    isLightCover: effectiveIsLight,
+  );
+
+  return WindChimeGlassTheme.fromState(
+    accentColor: effectiveAccent,
+    isLightCover: effectiveIsLight,
+    isHighContrastCover: isHighContrast,
+    blurIntensity: themePrefs.blurIntensity,
+    buttonHighlightEnabled: themePrefs.buttonHighlightEnabled,
+  );
+});
 
 /// Builds a complete Flutter `ThemeData` embedding [WindChimeGlassTheme] with O(1) transitions
 /// and system / OEM custom theme font binding (falling back to Android `sans-serif` instead of

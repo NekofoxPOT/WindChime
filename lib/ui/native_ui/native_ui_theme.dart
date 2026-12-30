@@ -5,7 +5,6 @@ import 'dart:math' as math;
 import 'package:material_ui/material_ui.dart';
 import 'package:windchime/core/platform/platform_bridge.dart';
 import 'package:windchime/core/platform/windchime_haptics.dart';
-import 'package:windchime/ui/fluid_ui/theme/windchime_glass_theme.dart';
 
 /// Pure-black high-contrast OLED palette & official Android Material 3 theme
 /// tokens for `native_ui` (简约).
@@ -180,14 +179,6 @@ ThemeData buildNativeUiThemeData({
       iconColor: NativeUiColors.textSecondary,
       textColor: NativeUiColors.textPrimary,
     ),
-    extensions: [
-      WindChimeGlassTheme.fromState(
-        accentColor: accentColor,
-        isLightCover: false,
-        blurIntensity: 0.0,
-        buttonHighlightEnabled: false,
-      ),
-    ],
   );
 }
 

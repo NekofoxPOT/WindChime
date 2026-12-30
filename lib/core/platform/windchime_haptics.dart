@@ -3,6 +3,15 @@ import 'dart:async';
 import 'package:flutter/services.dart';
 import 'package:windchime/core/platform/platform_bridge.dart';
 
+/// Standardized tactile haptic pulse patterns exposed to every WindChime theme
+/// through [WindChimeHaptics] and the reusable [WindChimeHapticTuner] interface.
+enum WindChimeHapticPattern {
+  tick,
+  tap,
+  impact,
+  heavy,
+}
+
 /// Unified tactile haptic feedback engine for WindChime (铃音).
 ///
 /// Replaces Flutter's faint fixed-constant `HapticFeedback.selectionClick` (`CLOCK_TICK`)
@@ -107,6 +116,20 @@ abstract final class WindChimeHaptics {
     amplitude: heavyAmplitude,
     fallback: HapticFeedback.heavyImpact,
   );
+
+  /// Fires a standardized [WindChimeHapticPattern] pulse.
+  static void trigger(WindChimeHapticPattern pattern) {
+    switch (pattern) {
+      case WindChimeHapticPattern.tick:
+        tick();
+      case WindChimeHapticPattern.tap:
+        tap();
+      case WindChimeHapticPattern.impact:
+        impact();
+      case WindChimeHapticPattern.heavy:
+        heavy();
+    }
+  }
 
   static void _fire({
     required int durationMs,

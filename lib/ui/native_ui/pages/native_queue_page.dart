@@ -9,8 +9,11 @@ import 'package:windchime/core/state/navigation_state.dart';
 import 'package:windchime/core/state/windchime_state.dart';
 import 'package:windchime/src/rust/api/commands/playback.dart' as rust_pb;
 import 'package:windchime/src/rust/api/dto.dart';
-import 'package:windchime/ui/fluid_ui/theme/windchime_motion.dart';
 import 'package:windchime/ui/native_ui/native_ui_theme.dart';
+
+const Duration _kQueueFlipDuration = Duration(milliseconds: 250);
+const Duration _kQueueRowSnapDuration = Duration(milliseconds: 300);
+const Curve _kQueueElasticCurve = Cubic(0.175, 0.885, 0.32, 1.275);
 
 /// Tab 0 (`列表` / Playback Queue) for `native_ui` (简约):
 ///
@@ -379,7 +382,7 @@ class _NativeQueueRowState extends State<_NativeQueueRow>
     super.initState();
     _flipCtrl = AnimationController(
       vsync: this,
-      duration: WindChimeMotion.medium,
+      duration: _kQueueFlipDuration,
       value: 1.0,
     );
   }
@@ -401,7 +404,7 @@ class _NativeQueueRowState extends State<_NativeQueueRow>
 
   double _currentFlipDy() {
     if (_flipCtrl.isCompleted || _flipFromDy == 0.0) return 0.0;
-    final t = WindChimeMotion.jelly.transform(_flipCtrl.value);
+    final t = _kQueueElasticCurve.transform(_flipCtrl.value);
     return _flipFromDy * (1.0 - t);
   }
 
@@ -574,8 +577,8 @@ class _NativeQueueRowState extends State<_NativeQueueRow>
               child: AnimatedContainer(
                 duration: draggingHoriz
                     ? Duration.zero
-                    : WindChimeMotion.standard,
-                curve: WindChimeMotion.jelly,
+                    : _kQueueRowSnapDuration,
+                curve: _kQueueElasticCurve,
                 transform: Matrix4.translationValues(trashTx, 0, 0),
                 child: AnimatedOpacity(
                   opacity: _trashVisible ? 1.0 : 0.0,
@@ -609,8 +612,8 @@ class _NativeQueueRowState extends State<_NativeQueueRow>
           AnimatedContainer(
             duration: draggingHoriz
                 ? Duration.zero
-                : WindChimeMotion.standard,
-            curve: _deletingOut ? Curves.ease : WindChimeMotion.jelly,
+                : _kQueueRowSnapDuration,
+            curve: _deletingOut ? Curves.ease : _kQueueElasticCurve,
             transform: Matrix4.translationValues(_swipeLeftDx, 0, 0),
             color: rowBg,
             child: AnimatedOpacity(

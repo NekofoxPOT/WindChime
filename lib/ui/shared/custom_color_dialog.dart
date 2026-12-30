@@ -1,7 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:windchime/core/l10n/windchime_l10n.dart';
 import 'package:windchime/core/platform/windchime_haptics.dart';
-import 'package:windchime/ui/fluid_ui/theme/windchime_glass_theme.dart';
+import 'package:windchime/core/theme/windchime_brand_colors.dart';
 
 /// Shared zero-blur Material 3 HSV custom accent color picker dialog used by
 /// `native_ui` (简约) and `agile_ui` (灵动).

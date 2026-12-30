@@ -9,9 +9,9 @@ import 'package:windchime/core/platform/platform_bridge.dart';
 import 'package:windchime/core/platform/windchime_haptics.dart';
 import 'package:windchime/core/state/navigation_state.dart';
 import 'package:windchime/core/l10n/windchime_copywriting.dart';
-import 'package:windchime/core/ui_host/windchime_ui_mode.dart';
-import 'package:windchime/ui/fluid_ui/theme/windchime_glass_theme.dart';
 import 'package:windchime/core/l10n/windchime_l10n.dart';
+import 'package:windchime/core/theme/windchime_brand_colors.dart';
+import 'package:windchime/core/ui_host/windchime_ui_mode.dart';
 import 'package:windchime/src/rust/api/commands/app.dart' as rust_app;
 import 'package:windchime/src/rust/api/commands/library.dart' as rust_lib;
 import 'package:windchime/src/rust/api/commands/playback.dart' as rust_pb;
@@ -456,12 +456,15 @@ const AudioAdvancedOptionsDto kDefaultAudioAdvancedOptions =
       shuffleKeepCurrentFirst: false,
     );
 
-/// Persisted UI preferences backed by SQLite `app_kv`.
+/// Per-theme isolated UI appearance & interaction preferences (D20).
+///
+/// Every WindChime theme (`fluid`, `native`, `agile`, `web`, and any future theme)
+/// owns an independent [ThemeUiPrefs] slice persisted under `ui.theme.<id>.*`
+/// in SQLite `app_kv`. Modifying accent color, blur, typography, lyrics layout,
+/// progress/cover gestures, or library tabs in one theme NEVER mutates another.
 @immutable
-class UiPrefsState {
-  const UiPrefsState({
-    this.uiMode = WindChimeUiMode.fluid,
-    this.agilePauseAmbientOnStop = true,
+class ThemeUiPrefs {
+  const ThemeUiPrefs({
     this.accentColor = kWindChimeSakuraPink,
     this.accentFromCover = false,
     this.fontDisplayMode = FontDisplayMode.auto,
@@ -469,17 +472,146 @@ class UiPrefsState {
     this.progressShowAudioInfo = true,
     this.tapCoverToggleLyrics = false,
     this.coverSwipeAction = CoverSwipeAction.lyrics,
-    this.scanOnLaunch = false,
-    this.audioOptions = kDefaultAudioAdvancedOptions,
     this.blurIntensity = 50.0,
     this.buttonHighlightEnabled = true,
+    this.lyricsFontSize = UiPrefsState.defaultLyricsFontSize,
+    this.lyricsAnimSpeed = UiPrefsState.defaultLyricsAnimSpeed,
+    this.lyricsLineStaggerMs = UiPrefsState.defaultLyricsLineStaggerMs,
+    this.tabs = UiPrefsState.defaultTabs,
+    this.settingsAvatarPath,
+    this.pauseAmbientOnStop = true,
+  });
+
+  final Color accentColor;
+  final bool accentFromCover;
+  final FontDisplayMode fontDisplayMode;
+  final ProgressDragMode progressDragMode;
+  final bool progressShowAudioInfo;
+  final bool tapCoverToggleLyrics;
+  final CoverSwipeAction coverSwipeAction;
+  final double blurIntensity;
+  final bool buttonHighlightEnabled;
+  final double lyricsFontSize;
+  final double lyricsAnimSpeed;
+  final int lyricsLineStaggerMs;
+  final List<LibraryTabEntry> tabs;
+
+  /// Exclusive to `fluid_ui` (`ui.theme.fluid.settings_avatar_path`, D20).
+  final String? settingsAvatarPath;
+
+  /// Exclusive to `agile_ui` (`ui.theme.agile.pause_ambient_on_stop`, D20).
+  final bool pauseAmbientOnStop;
+
+  List<LibraryTabId> get visibleTabs =>
+      tabs.where((t) => t.enabled).map((t) => t.id).toList(growable: false);
+
+  ThemeUiPrefs copyWith({
+    Color? accentColor,
+    bool? accentFromCover,
+    FontDisplayMode? fontDisplayMode,
+    ProgressDragMode? progressDragMode,
+    bool? progressShowAudioInfo,
+    bool? tapCoverToggleLyrics,
+    CoverSwipeAction? coverSwipeAction,
+    double? blurIntensity,
+    bool? buttonHighlightEnabled,
+    double? lyricsFontSize,
+    double? lyricsAnimSpeed,
+    int? lyricsLineStaggerMs,
+    List<LibraryTabEntry>? tabs,
+    String? settingsAvatarPath,
+    bool clearSettingsAvatarPath = false,
+    bool? pauseAmbientOnStop,
+  }) {
+    return ThemeUiPrefs(
+      accentColor: accentColor ?? this.accentColor,
+      accentFromCover: accentFromCover ?? this.accentFromCover,
+      fontDisplayMode: fontDisplayMode ?? this.fontDisplayMode,
+      progressDragMode: progressDragMode ?? this.progressDragMode,
+      progressShowAudioInfo:
+          progressShowAudioInfo ?? this.progressShowAudioInfo,
+      tapCoverToggleLyrics: tapCoverToggleLyrics ?? this.tapCoverToggleLyrics,
+      coverSwipeAction: coverSwipeAction ?? this.coverSwipeAction,
+      blurIntensity: blurIntensity ?? this.blurIntensity,
+      buttonHighlightEnabled:
+          buttonHighlightEnabled ?? this.buttonHighlightEnabled,
+      lyricsFontSize: lyricsFontSize ?? this.lyricsFontSize,
+      lyricsAnimSpeed: lyricsAnimSpeed ?? this.lyricsAnimSpeed,
+      lyricsLineStaggerMs: lyricsLineStaggerMs ?? this.lyricsLineStaggerMs,
+      tabs: tabs ?? this.tabs,
+      settingsAvatarPath: clearSettingsAvatarPath
+          ? null
+          : (settingsAvatarPath ?? this.settingsAvatarPath),
+      pauseAmbientOnStop: pauseAmbientOnStop ?? this.pauseAmbientOnStop,
+    );
+  }
+
+  @override
+  bool operator ==(Object other) {
+    if (identical(this, other)) return true;
+    if (other is! ThemeUiPrefs) return false;
+    if (other.accentColor != accentColor ||
+        other.accentFromCover != accentFromCover ||
+        other.fontDisplayMode != fontDisplayMode ||
+        other.progressDragMode != progressDragMode ||
+        other.progressShowAudioInfo != progressShowAudioInfo ||
+        other.tapCoverToggleLyrics != tapCoverToggleLyrics ||
+        other.coverSwipeAction != coverSwipeAction ||
+        other.blurIntensity != blurIntensity ||
+        other.buttonHighlightEnabled != buttonHighlightEnabled ||
+        other.lyricsFontSize != lyricsFontSize ||
+        other.lyricsAnimSpeed != lyricsAnimSpeed ||
+        other.lyricsLineStaggerMs != lyricsLineStaggerMs ||
+        other.settingsAvatarPath != settingsAvatarPath ||
+        other.pauseAmbientOnStop != pauseAmbientOnStop ||
+        other.tabs.length != tabs.length) {
+      return false;
+    }
+    for (int i = 0; i < tabs.length; i++) {
+      if (other.tabs[i].id != tabs[i].id ||
+          other.tabs[i].enabled != tabs[i].enabled) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  @override
+  int get hashCode => Object.hash(
+    accentColor,
+    accentFromCover,
+    fontDisplayMode,
+    progressDragMode,
+    progressShowAudioInfo,
+    tapCoverToggleLyrics,
+    coverSwipeAction,
+    blurIntensity,
+    buttonHighlightEnabled,
+    lyricsFontSize,
+    lyricsAnimSpeed,
+    lyricsLineStaggerMs,
+    settingsAvatarPath,
+    pauseAmbientOnStop,
+    tabs.length,
+  );
+}
+
+/// Persisted application & per-theme UI preferences backed by SQLite `app_kv` (D20).
+///
+/// Global engine/hardware/data settings (`uiMode`, `language`, `hapticEnabled`,
+/// `hapticStrength`, `audioOptions`, `audioBackendPref`, `scanOnLaunch`,
+/// `lyricsPriority`, `sleepStopAfterCurrent`, `queueShuffleLocked`) live at top level,
+/// while ALL theme-specific UI settings live physically isolated inside [themePrefs].
+@immutable
+class UiPrefsState {
+  const UiPrefsState({
+    this.uiMode = WindChimeUiMode.fluid,
+    this.themePrefs = const <WindChimeUiMode, ThemeUiPrefs>{},
+    this.scanOnLaunch = false,
+    this.audioOptions = kDefaultAudioAdvancedOptions,
     this.hapticEnabled = true,
     this.hapticStrength = WindChimeHaptics.defaultStrength,
     this.lyricsPriority = LyricsSourcePriorityDto.embeddedFirst,
-    this.lyricsFontSize = 18.0,
-    this.lyricsAnimSpeed = 1.0,
-    this.lyricsLineStaggerMs = 35,
-    this.tabs = defaultTabs,
     this.audioBackendPref = AudioBackendPreferenceDto.aAudio,
     this.onboardingDone = true,
     this.language = WindChimeLanguage.zh,
@@ -488,7 +620,6 @@ class UiPrefsState {
     this.supportsAAudio = true,
     this.androidSdkInt = 34,
     this.hasAmplitudeControl = false,
-    this.settingsAvatarPath,
   });
 
   static const List<LibraryTabEntry> defaultTabs = [
@@ -514,26 +645,17 @@ class UiPrefsState {
   static const int maxLyricsLineStaggerMs = 80;
   static const int defaultLyricsLineStaggerMs = 35;
 
+  /// Canonical per-theme `app_kv` key builder: `ui.theme.<theme_id>.<field>`.
+  static String themeKey(WindChimeUiMode mode, String field) =>
+      'ui.theme.${mode.name}.$field';
+
   final WindChimeUiMode uiMode;
-  final bool agilePauseAmbientOnStop;
-  final Color accentColor;
-  final bool accentFromCover;
-  final FontDisplayMode fontDisplayMode;
-  final ProgressDragMode progressDragMode;
-  final bool progressShowAudioInfo;
-  final bool tapCoverToggleLyrics;
-  final CoverSwipeAction coverSwipeAction;
+  final Map<WindChimeUiMode, ThemeUiPrefs> themePrefs;
   final bool scanOnLaunch;
   final AudioAdvancedOptionsDto audioOptions;
-  final double blurIntensity;
-  final bool buttonHighlightEnabled;
   final bool hapticEnabled;
   final double hapticStrength;
   final LyricsSourcePriorityDto lyricsPriority;
-  final double lyricsFontSize;
-  final double lyricsAnimSpeed;
-  final int lyricsLineStaggerMs;
-  final List<LibraryTabEntry> tabs;
   final AudioBackendPreferenceDto audioBackendPref;
   final bool onboardingDone;
   final WindChimeLanguage language;
@@ -542,32 +664,65 @@ class UiPrefsState {
   final bool supportsAAudio;
   final int androidSdkInt;
   final bool hasAmplitudeControl;
-  final String? settingsAvatarPath;
 
-  List<LibraryTabId> get visibleTabs =>
-      tabs.where((t) => t.enabled).map((t) => t.id).toList(growable: false);
+  /// Returns the physically isolated [ThemeUiPrefs] slice for [mode].
+  ThemeUiPrefs prefsFor(WindChimeUiMode mode) =>
+      themePrefs[mode] ?? const ThemeUiPrefs();
+
+  /// Returns the [ThemeUiPrefs] slice for the currently active [uiMode].
+  ThemeUiPrefs get activeThemePrefs => prefsFor(uiMode);
+
+  // Active-theme convenience getters (every UI reads ONLY its own isolated slice!)
+  Color get accentColor => activeThemePrefs.accentColor;
+  bool get accentFromCover => activeThemePrefs.accentFromCover;
+  FontDisplayMode get fontDisplayMode => activeThemePrefs.fontDisplayMode;
+  ProgressDragMode get progressDragMode => activeThemePrefs.progressDragMode;
+  bool get progressShowAudioInfo => activeThemePrefs.progressShowAudioInfo;
+  bool get tapCoverToggleLyrics => activeThemePrefs.tapCoverToggleLyrics;
+  CoverSwipeAction get coverSwipeAction => activeThemePrefs.coverSwipeAction;
+  double get blurIntensity => activeThemePrefs.blurIntensity;
+  bool get buttonHighlightEnabled => activeThemePrefs.buttonHighlightEnabled;
+  double get lyricsFontSize => activeThemePrefs.lyricsFontSize;
+  double get lyricsAnimSpeed => activeThemePrefs.lyricsAnimSpeed;
+  int get lyricsLineStaggerMs => activeThemePrefs.lyricsLineStaggerMs;
+  List<LibraryTabEntry> get tabs => activeThemePrefs.tabs;
+  List<LibraryTabId> get visibleTabs => activeThemePrefs.visibleTabs;
+
+  /// Agile-exclusive preference (`ui.theme.agile.pause_ambient_on_stop`).
+  bool get agilePauseAmbientOnStop =>
+      prefsFor(WindChimeUiMode.agile).pauseAmbientOnStop;
+
+  /// Fluid-exclusive Settings avatar path (`ui.theme.fluid.settings_avatar_path`).
+  String? get fluidSettingsAvatarPath =>
+      prefsFor(WindChimeUiMode.fluid).settingsAvatarPath;
+
+  /// Alias reading the Fluid-exclusive Settings avatar (kept for `.nwce` backup parity).
+  String? get settingsAvatarPath => fluidSettingsAvatarPath;
+
+  UiPrefsState copyWithThemePrefs(
+    WindChimeUiMode mode,
+    ThemeUiPrefs Function(ThemeUiPrefs current) update,
+  ) {
+    final current = prefsFor(mode);
+    final updated = update(current);
+    if (updated == current && themePrefs.containsKey(mode)) {
+      return this;
+    }
+    final nextMap = Map<WindChimeUiMode, ThemeUiPrefs>.of(themePrefs);
+    nextMap[mode] = updated;
+    return copyWith(
+      themePrefs: Map<WindChimeUiMode, ThemeUiPrefs>.unmodifiable(nextMap),
+    );
+  }
 
   UiPrefsState copyWith({
     WindChimeUiMode? uiMode,
-    bool? agilePauseAmbientOnStop,
-    Color? accentColor,
-    bool? accentFromCover,
-    FontDisplayMode? fontDisplayMode,
-    ProgressDragMode? progressDragMode,
-    bool? progressShowAudioInfo,
-    bool? tapCoverToggleLyrics,
-    CoverSwipeAction? coverSwipeAction,
+    Map<WindChimeUiMode, ThemeUiPrefs>? themePrefs,
     bool? scanOnLaunch,
     AudioAdvancedOptionsDto? audioOptions,
-    double? blurIntensity,
-    bool? buttonHighlightEnabled,
     bool? hapticEnabled,
     double? hapticStrength,
     LyricsSourcePriorityDto? lyricsPriority,
-    double? lyricsFontSize,
-    double? lyricsAnimSpeed,
-    int? lyricsLineStaggerMs,
-    List<LibraryTabEntry>? tabs,
     AudioBackendPreferenceDto? audioBackendPref,
     bool? onboardingDone,
     WindChimeLanguage? language,
@@ -576,33 +731,15 @@ class UiPrefsState {
     bool? supportsAAudio,
     int? androidSdkInt,
     bool? hasAmplitudeControl,
-    String? settingsAvatarPath,
-    bool clearSettingsAvatarPath = false,
   }) {
     return UiPrefsState(
       uiMode: uiMode ?? this.uiMode,
-      agilePauseAmbientOnStop:
-          agilePauseAmbientOnStop ?? this.agilePauseAmbientOnStop,
-      accentColor: accentColor ?? this.accentColor,
-      accentFromCover: accentFromCover ?? this.accentFromCover,
-      fontDisplayMode: fontDisplayMode ?? this.fontDisplayMode,
-      progressDragMode: progressDragMode ?? this.progressDragMode,
-      progressShowAudioInfo:
-          progressShowAudioInfo ?? this.progressShowAudioInfo,
-      tapCoverToggleLyrics: tapCoverToggleLyrics ?? this.tapCoverToggleLyrics,
-      coverSwipeAction: coverSwipeAction ?? this.coverSwipeAction,
+      themePrefs: themePrefs ?? this.themePrefs,
       scanOnLaunch: scanOnLaunch ?? this.scanOnLaunch,
       audioOptions: audioOptions ?? this.audioOptions,
-      blurIntensity: blurIntensity ?? this.blurIntensity,
-      buttonHighlightEnabled:
-          buttonHighlightEnabled ?? this.buttonHighlightEnabled,
       hapticEnabled: hapticEnabled ?? this.hapticEnabled,
       hapticStrength: hapticStrength ?? this.hapticStrength,
       lyricsPriority: lyricsPriority ?? this.lyricsPriority,
-      lyricsFontSize: lyricsFontSize ?? this.lyricsFontSize,
-      lyricsAnimSpeed: lyricsAnimSpeed ?? this.lyricsAnimSpeed,
-      lyricsLineStaggerMs: lyricsLineStaggerMs ?? this.lyricsLineStaggerMs,
-      tabs: tabs ?? this.tabs,
       audioBackendPref: audioBackendPref ?? this.audioBackendPref,
       onboardingDone: onboardingDone ?? this.onboardingDone,
       language: language ?? this.language,
@@ -612,9 +749,6 @@ class UiPrefsState {
       supportsAAudio: supportsAAudio ?? this.supportsAAudio,
       androidSdkInt: androidSdkInt ?? this.androidSdkInt,
       hasAmplitudeControl: hasAmplitudeControl ?? this.hasAmplitudeControl,
-      settingsAvatarPath: clearSettingsAvatarPath
-          ? null
-          : (settingsAvatarPath ?? this.settingsAvatarPath),
     );
   }
 }
@@ -1296,74 +1430,34 @@ class UiPrefsNotifier extends Notifier<UiPrefsState> {
 
   void hydrateFromSettings(List<SettingEntryDto> entries) {
     WindChimeUiMode uiMode = state.uiMode;
-    bool agilePauseAmbientOnStop = state.agilePauseAmbientOnStop;
-    Color accent = state.accentColor;
-    bool accentFromCover = state.accentFromCover;
-    FontDisplayMode fontDisplayMode = state.fontDisplayMode;
-    ProgressDragMode progressDragMode = state.progressDragMode;
-    bool progressShowAudioInfo = state.progressShowAudioInfo;
-    bool tapCoverToggleLyrics = state.tapCoverToggleLyrics;
-    CoverSwipeAction coverSwipeAction = state.coverSwipeAction;
     bool scanOnLaunch = state.scanOnLaunch;
-    double blur = state.blurIntensity;
-    bool highlight = state.buttonHighlightEnabled;
     bool hapticEnabled = state.hapticEnabled;
     double hapticStrength = state.hapticStrength;
     LyricsSourcePriorityDto lyricsPriority = state.lyricsPriority;
-    double lyricsFontSize = state.lyricsFontSize;
-    double lyricsAnimSpeed = state.lyricsAnimSpeed;
-    int lyricsLineStaggerMs = state.lyricsLineStaggerMs;
-    List<LibraryTabEntry> tabs = state.tabs;
     AudioBackendPreferenceDto backend = state.audioBackendPref;
     bool onboardingDone = false;
     WindChimeLanguage language = state.language;
     bool sleepStopAfterCurrent = state.sleepStopAfterCurrent;
     bool queueShuffleLocked = state.queueShuffleLocked;
-    String? settingsAvatarPath = state.settingsAvatarPath;
+    bool legacyScopedMigrated = false;
+    bool hasLegacyFlatUiKeys = false;
 
+    final nextThemePrefs = Map<WindChimeUiMode, ThemeUiPrefs>.of(
+      state.themePrefs,
+    );
+    final explicitScopedFields = <String>{};
+
+    // Pass 1: Hydrate global engine/app settings & active theme mode.
     for (final entry in entries) {
       switch (entry.key) {
+        case 'ui.theme_scoped_v1_migrated':
+          legacyScopedMigrated = entry.value == 'true' || entry.value == '1';
+          break;
         case 'ui.theme_mode':
           uiMode = WindChimeUiMode.fromKey(entry.value);
           break;
-        case 'ui.agile_pause_ambient_on_stop':
-          agilePauseAmbientOnStop =
-              entry.value != 'false' && entry.value != '0';
-          break;
-        case 'ui.active_color':
-        case 'active_color':
-          final parsed = _parseHexColor(entry.value);
-          if (parsed != null) accent = parsed;
-          break;
-        case 'ui.accent_from_cover':
-          accentFromCover = entry.value == 'true' || entry.value == '1';
-          break;
-        case 'ui.font_display_mode':
-          fontDisplayMode = FontDisplayMode.fromKey(entry.value);
-          break;
-        case 'player.progress_drag_mode':
-          progressDragMode = ProgressDragMode.fromKey(entry.value);
-          break;
-        case 'player.progress_show_audio_info':
-          progressShowAudioInfo = entry.value == 'true' || entry.value == '1';
-          break;
-        case 'player.tap_cover_toggle_lyrics':
-          tapCoverToggleLyrics = entry.value == 'true' || entry.value == '1';
-          break;
-        case 'player.cover_swipe_action':
-          coverSwipeAction = CoverSwipeAction.fromKey(entry.value);
-          break;
         case 'library.scan_on_launch':
           scanOnLaunch = entry.value == 'true' || entry.value == '1';
-          break;
-        case 'ui.blur_intensity':
-        case 'blur':
-          final parsed = double.tryParse(entry.value);
-          if (parsed != null) blur = parsed.clamp(0.0, 50.0);
-          break;
-        case 'ui.button_highlight':
-        case 'highlight':
-          highlight = entry.value == 'true' || entry.value == '1';
           break;
         case 'ui.haptic_enabled':
           hapticEnabled = entry.value == 'true' || entry.value == '1';
@@ -1383,37 +1477,6 @@ class UiPrefsNotifier extends Notifier<UiPrefsState> {
               ? LyricsSourcePriorityDto.lrcFirst
               : LyricsSourcePriorityDto.embeddedFirst;
           break;
-        case 'ui.lyrics_font_size':
-          final parsed = double.tryParse(entry.value);
-          if (parsed != null) {
-            lyricsFontSize = parsed.clamp(
-              UiPrefsState.minLyricsFontSize,
-              UiPrefsState.maxLyricsFontSize,
-            );
-          }
-          break;
-        case 'ui.lyrics_anim_speed':
-          final parsed = double.tryParse(entry.value);
-          if (parsed != null) {
-            lyricsAnimSpeed = parsed.clamp(
-              UiPrefsState.minLyricsAnimSpeed,
-              UiPrefsState.maxLyricsAnimSpeed,
-            );
-          }
-          break;
-        case 'ui.lyrics_line_stagger_ms':
-          final parsed = int.tryParse(entry.value);
-          if (parsed != null) {
-            lyricsLineStaggerMs = parsed.clamp(
-              UiPrefsState.minLyricsLineStaggerMs,
-              UiPrefsState.maxLyricsLineStaggerMs,
-            );
-          }
-          break;
-        case 'ui.library_tabs':
-          final parsed = _parseTabsConfig(entry.value);
-          if (parsed != null) tabs = parsed;
-          break;
         case 'audio.backend_preference':
         case 'audio.backend_pref':
           backend = _parseBackendPref(entry.value);
@@ -1430,10 +1493,77 @@ class UiPrefsNotifier extends Notifier<UiPrefsState> {
         case 'queue.shuffle_lock':
           queueShuffleLocked = entry.value == 'true' || entry.value == '1';
           break;
-        case 'ui.settings_avatar_path':
-          final trimmed = entry.value.trim();
-          settingsAvatarPath = trimmed.isEmpty ? null : trimmed;
-          break;
+      }
+    }
+
+    // Pass 2: Hydrate theme-scoped settings (`ui.theme.<theme_id>.<field>`, D20).
+    for (final entry in entries) {
+      const prefix = 'ui.theme.';
+      if (!entry.key.startsWith(prefix)) continue;
+      final rest = entry.key.substring(prefix.length);
+      final dot = rest.indexOf('.');
+      if (dot <= 0 || dot >= rest.length - 1) continue;
+      final modeToken = rest.substring(0, dot);
+      final field = rest.substring(dot + 1);
+      final mode = _tryParseScopedThemeMode(modeToken);
+      if (mode == null) continue;
+      final current = nextThemePrefs[mode] ?? const ThemeUiPrefs();
+      final updated = _applyThemeField(current, field, entry.value);
+      if (updated != null) {
+        nextThemePrefs[mode] = updated;
+        explicitScopedFields.add('${mode.name}.$field');
+      }
+    }
+
+    // Pass 3: Smooth ONE-TIME migration from legacy flat `ui.*` / `player.*` keys
+    // ONLY when `ui.theme_scoped_v1_migrated` has not yet been stamped (D20).
+    // Once stamped, legacy flat keys are NEVER re-applied after switching themes
+    // and cold-restarting, preventing cross-theme color/setting bleed permanently.
+    final migratedKeysToPersist = <String, String>{};
+    if (!legacyScopedMigrated) {
+      for (final entry in entries) {
+        final (WindChimeUiMode? targetMode, String? field) = switch (entry.key) {
+          'ui.settings_avatar_path' => (
+            WindChimeUiMode.fluid,
+            'settings_avatar_path',
+          ),
+          'ui.agile_pause_ambient_on_stop' => (
+            WindChimeUiMode.agile,
+            'pause_ambient_on_stop',
+          ),
+          'ui.active_color' || 'active_color' => (uiMode, 'active_color'),
+          'ui.accent_from_cover' => (uiMode, 'accent_from_cover'),
+          'ui.font_display_mode' => (uiMode, 'font_display_mode'),
+          'player.progress_drag_mode' => (uiMode, 'progress_drag_mode'),
+          'player.progress_show_audio_info' => (
+            uiMode,
+            'progress_show_audio_info',
+          ),
+          'player.tap_cover_toggle_lyrics' => (
+            uiMode,
+            'tap_cover_toggle_lyrics',
+          ),
+          'player.cover_swipe_action' => (uiMode, 'cover_swipe_action'),
+          'ui.blur_intensity' || 'blur' => (uiMode, 'blur_intensity'),
+          'ui.button_highlight' || 'highlight' => (uiMode, 'button_highlight'),
+          'ui.lyrics_font_size' => (uiMode, 'lyrics_font_size'),
+          'ui.lyrics_anim_speed' => (uiMode, 'lyrics_anim_speed'),
+          'ui.lyrics_line_stagger_ms' => (uiMode, 'lyrics_line_stagger_ms'),
+          'ui.library_tabs' => (uiMode, 'library_tabs'),
+          _ => (null, null),
+        };
+        if (targetMode == null || field == null) continue;
+        hasLegacyFlatUiKeys = true;
+        if (explicitScopedFields.contains('${targetMode.name}.$field')) {
+          continue;
+        }
+        final current = nextThemePrefs[targetMode] ?? const ThemeUiPrefs();
+        final updated = _applyThemeField(current, field, entry.value);
+        if (updated != null) {
+          nextThemePrefs[targetMode] = updated;
+          migratedKeysToPersist[UiPrefsState.themeKey(targetMode, field)] =
+              entry.value;
+        }
       }
     }
 
@@ -1448,32 +1578,134 @@ class UiPrefsNotifier extends Notifier<UiPrefsState> {
 
     state = state.copyWith(
       uiMode: uiMode,
-      agilePauseAmbientOnStop: agilePauseAmbientOnStop,
-      accentColor: accent,
-      accentFromCover: accentFromCover,
-      fontDisplayMode: fontDisplayMode,
-      progressDragMode: progressDragMode,
-      progressShowAudioInfo: progressShowAudioInfo,
-      tapCoverToggleLyrics: tapCoverToggleLyrics,
-      coverSwipeAction: coverSwipeAction,
+      themePrefs: Map<WindChimeUiMode, ThemeUiPrefs>.unmodifiable(
+        nextThemePrefs,
+      ),
       scanOnLaunch: scanOnLaunch,
-      blurIntensity: blur,
-      buttonHighlightEnabled: highlight,
       hapticEnabled: hapticEnabled,
       hapticStrength: hapticStrength,
       lyricsPriority: lyricsPriority,
-      lyricsFontSize: lyricsFontSize,
-      lyricsAnimSpeed: lyricsAnimSpeed,
-      lyricsLineStaggerMs: lyricsLineStaggerMs,
-      tabs: tabs,
       audioBackendPref: backend,
       onboardingDone: onboardingDone,
       language: language,
       sleepStopAfterCurrent: sleepStopAfterCurrent,
       queueShuffleLocked: queueShuffleLocked,
-      settingsAvatarPath: settingsAvatarPath,
-      clearSettingsAvatarPath: settingsAvatarPath == null,
     );
+
+    if (!legacyScopedMigrated &&
+        (hasLegacyFlatUiKeys || explicitScopedFields.isNotEmpty)) {
+      unawaited(_commitLegacyScopedMigration(migratedKeysToPersist));
+    }
+  }
+
+  Future<void> _commitLegacyScopedMigration(Map<String, String> migrated) async {
+    for (final kv in migrated.entries) {
+      await _persistSetting(kv.key, kv.value);
+    }
+    await _persistSetting('ui.theme_scoped_v1_migrated', 'true');
+  }
+
+  WindChimeUiMode? _tryParseScopedThemeMode(String raw) {
+    final normalized = raw.trim().toLowerCase();
+    if (normalized == 'simple' || normalized == 'simple_ui') {
+      return WindChimeUiMode.native;
+    }
+    for (final mode in WindChimeUiMode.values) {
+      if (mode.name == normalized || mode.key == normalized) {
+        return mode;
+      }
+    }
+    return null;
+  }
+
+  ThemeUiPrefs? _applyThemeField(
+    ThemeUiPrefs current,
+    String field,
+    String rawValue,
+  ) {
+    switch (field) {
+      case 'active_color':
+        final parsed = _parseHexColor(rawValue);
+        return parsed != null ? current.copyWith(accentColor: parsed) : null;
+      case 'accent_from_cover':
+        return current.copyWith(
+          accentFromCover: rawValue == 'true' || rawValue == '1',
+        );
+      case 'font_display_mode':
+        return current.copyWith(
+          fontDisplayMode: FontDisplayMode.fromKey(rawValue),
+        );
+      case 'progress_drag_mode':
+        return current.copyWith(
+          progressDragMode: ProgressDragMode.fromKey(rawValue),
+        );
+      case 'progress_show_audio_info':
+        return current.copyWith(
+          progressShowAudioInfo: rawValue == 'true' || rawValue == '1',
+        );
+      case 'tap_cover_toggle_lyrics':
+        return current.copyWith(
+          tapCoverToggleLyrics: rawValue == 'true' || rawValue == '1',
+        );
+      case 'cover_swipe_action':
+        return current.copyWith(
+          coverSwipeAction: CoverSwipeAction.fromKey(rawValue),
+        );
+      case 'blur_intensity':
+        final parsed = double.tryParse(rawValue);
+        return parsed != null
+            ? current.copyWith(blurIntensity: parsed.clamp(0.0, 50.0))
+            : null;
+      case 'button_highlight':
+        return current.copyWith(
+          buttonHighlightEnabled: rawValue == 'true' || rawValue == '1',
+        );
+      case 'lyrics_font_size':
+        final parsed = double.tryParse(rawValue);
+        return parsed != null
+            ? current.copyWith(
+                lyricsFontSize: parsed.clamp(
+                  UiPrefsState.minLyricsFontSize,
+                  UiPrefsState.maxLyricsFontSize,
+                ),
+              )
+            : null;
+      case 'lyrics_anim_speed':
+        final parsed = double.tryParse(rawValue);
+        return parsed != null
+            ? current.copyWith(
+                lyricsAnimSpeed: parsed.clamp(
+                  UiPrefsState.minLyricsAnimSpeed,
+                  UiPrefsState.maxLyricsAnimSpeed,
+                ),
+              )
+            : null;
+      case 'lyrics_line_stagger_ms':
+        final parsed = int.tryParse(rawValue);
+        return parsed != null
+            ? current.copyWith(
+                lyricsLineStaggerMs: parsed.clamp(
+                  UiPrefsState.minLyricsLineStaggerMs,
+                  UiPrefsState.maxLyricsLineStaggerMs,
+                ),
+              )
+            : null;
+      case 'library_tabs':
+        final parsed = _parseTabsConfig(rawValue);
+        return parsed != null ? current.copyWith(tabs: parsed) : null;
+      case 'settings_avatar_path':
+        final trimmed = rawValue.trim();
+        return current.copyWith(
+          settingsAvatarPath: trimmed.isEmpty ? null : trimmed,
+          clearSettingsAvatarPath: trimmed.isEmpty,
+        );
+      case 'pause_ambient_on_stop':
+        return current.copyWith(
+          pauseAmbientOnStop: rawValue != 'false' && rawValue != '0',
+        );
+      default:
+        return null;
+    }
   }
 
   Future<void> setUiMode(WindChimeUiMode mode) async {
@@ -1483,10 +1715,14 @@ class UiPrefsNotifier extends Notifier<UiPrefsState> {
   }
 
   Future<void> setAgilePauseAmbientOnStop(bool enabled) async {
-    if (state.agilePauseAmbientOnStop == enabled) return;
-    state = state.copyWith(agilePauseAmbientOnStop: enabled);
+    const target = WindChimeUiMode.agile;
+    if (state.prefsFor(target).pauseAmbientOnStop == enabled) return;
+    state = state.copyWithThemePrefs(
+      target,
+      (t) => t.copyWith(pauseAmbientOnStop: enabled),
+    );
     await _persistSetting(
-      'ui.agile_pause_ambient_on_stop',
+      UiPrefsState.themeKey(target, 'pause_ambient_on_stop'),
       enabled ? 'true' : 'false',
     );
   }
@@ -1516,14 +1752,22 @@ class UiPrefsNotifier extends Notifier<UiPrefsState> {
     await _persistSetting('ui.language', language.code);
   }
 
+  /// Persists the Settings avatar exclusively for `fluid_ui` (D20).
   Future<void> setSettingsAvatarPath(String? path) async {
+    const target = WindChimeUiMode.fluid;
     final trimmed = path?.trim();
     final effective = (trimmed == null || trimmed.isEmpty) ? null : trimmed;
-    state = state.copyWith(
-      settingsAvatarPath: effective,
-      clearSettingsAvatarPath: effective == null,
+    state = state.copyWithThemePrefs(
+      target,
+      (t) => t.copyWith(
+        settingsAvatarPath: effective,
+        clearSettingsAvatarPath: effective == null,
+      ),
     );
-    await _persistSetting('ui.settings_avatar_path', effective ?? '');
+    await _persistSetting(
+      UiPrefsState.themeKey(target, 'settings_avatar_path'),
+      effective ?? '',
+    );
   }
 
   /// Resets all UI preferences back to fresh-install defaults (Sakura Pink, 50px blur, zh, AAudio/OpenSL ES).
@@ -1594,34 +1838,64 @@ class UiPrefsNotifier extends Notifier<UiPrefsState> {
     );
   }
 
-  Future<void> setLyricsFontSize(double size) async {
+  Future<void> setLyricsFontSize(
+    double size, {
+    WindChimeUiMode? targetMode,
+  }) async {
+    final target = targetMode ?? state.uiMode;
     final clamped = size.clamp(
       UiPrefsState.minLyricsFontSize,
       UiPrefsState.maxLyricsFontSize,
     );
-    if ((state.lyricsFontSize - clamped).abs() < 0.01) return;
-    state = state.copyWith(lyricsFontSize: clamped);
-    await _persistSetting('ui.lyrics_font_size', clamped.toStringAsFixed(0));
+    if ((state.prefsFor(target).lyricsFontSize - clamped).abs() < 0.01) return;
+    state = state.copyWithThemePrefs(
+      target,
+      (t) => t.copyWith(lyricsFontSize: clamped),
+    );
+    await _persistSetting(
+      UiPrefsState.themeKey(target, 'lyrics_font_size'),
+      clamped.toStringAsFixed(0),
+    );
   }
 
-  Future<void> setLyricsAnimSpeed(double speed) async {
+  Future<void> setLyricsAnimSpeed(
+    double speed, {
+    WindChimeUiMode? targetMode,
+  }) async {
+    final target = targetMode ?? state.uiMode;
     final clamped = (speed.clamp(
       UiPrefsState.minLyricsAnimSpeed,
       UiPrefsState.maxLyricsAnimSpeed,
     ) * 10.0).round() / 10.0;
-    if ((state.lyricsAnimSpeed - clamped).abs() < 0.01) return;
-    state = state.copyWith(lyricsAnimSpeed: clamped);
-    await _persistSetting('ui.lyrics_anim_speed', clamped.toStringAsFixed(1));
+    if ((state.prefsFor(target).lyricsAnimSpeed - clamped).abs() < 0.01) return;
+    state = state.copyWithThemePrefs(
+      target,
+      (t) => t.copyWith(lyricsAnimSpeed: clamped),
+    );
+    await _persistSetting(
+      UiPrefsState.themeKey(target, 'lyrics_anim_speed'),
+      clamped.toStringAsFixed(1),
+    );
   }
 
-  Future<void> setLyricsLineStaggerMs(int ms) async {
+  Future<void> setLyricsLineStaggerMs(
+    int ms, {
+    WindChimeUiMode? targetMode,
+  }) async {
+    final target = targetMode ?? state.uiMode;
     final clamped = ms.clamp(
       UiPrefsState.minLyricsLineStaggerMs,
       UiPrefsState.maxLyricsLineStaggerMs,
     );
-    if (state.lyricsLineStaggerMs == clamped) return;
-    state = state.copyWith(lyricsLineStaggerMs: clamped);
-    await _persistSetting('ui.lyrics_line_stagger_ms', '$clamped');
+    if (state.prefsFor(target).lyricsLineStaggerMs == clamped) return;
+    state = state.copyWithThemePrefs(
+      target,
+      (t) => t.copyWith(lyricsLineStaggerMs: clamped),
+    );
+    await _persistSetting(
+      UiPrefsState.themeKey(target, 'lyrics_line_stagger_ms'),
+      '$clamped',
+    );
   }
 
   Future<void> markOnboardingDone() async {
@@ -1629,55 +1903,117 @@ class UiPrefsNotifier extends Notifier<UiPrefsState> {
     await _persistSetting('app.onboarding_done', 'true');
   }
 
-  Future<void> setAccentColor(Color color) async {
-    state = state.copyWith(accentColor: color);
+  Future<void> setAccentColor(
+    Color color, {
+    WindChimeUiMode? targetMode,
+  }) async {
+    final target = targetMode ?? state.uiMode;
+    state = state.copyWithThemePrefs(
+      target,
+      (t) => t.copyWith(accentColor: color),
+    );
     final hex =
         '#${color.toARGB32().toRadixString(16).padLeft(8, '0').substring(2).toUpperCase()}';
-    await _persistSetting('ui.active_color', hex);
+    await _persistSetting(UiPrefsState.themeKey(target, 'active_color'), hex);
   }
 
-  Future<void> resetAccentColor() => setAccentColor(kWindChimeSakuraPink);
+  Future<void> resetAccentColor({WindChimeUiMode? targetMode}) =>
+      setAccentColor(kWindChimeSakuraPink, targetMode: targetMode);
 
-  Future<void> setAccentFromCover(bool enabled) async {
-    if (state.accentFromCover == enabled) return;
-    state = state.copyWith(accentFromCover: enabled);
-    await _persistSetting('ui.accent_from_cover', enabled ? 'true' : 'false');
-  }
-
-  Future<void> setFontDisplayMode(FontDisplayMode mode) async {
-    if (state.fontDisplayMode == mode) return;
-    state = state.copyWith(fontDisplayMode: mode);
-    await _persistSetting('ui.font_display_mode', mode.key);
-  }
-
-  Future<void> setProgressDragMode(ProgressDragMode mode) async {
-    if (state.progressDragMode == mode) return;
-    state = state.copyWith(progressDragMode: mode);
-    await _persistSetting('player.progress_drag_mode', mode.key);
-  }
-
-  Future<void> setProgressShowAudioInfo(bool enabled) async {
-    if (state.progressShowAudioInfo == enabled) return;
-    state = state.copyWith(progressShowAudioInfo: enabled);
+  Future<void> setAccentFromCover(
+    bool enabled, {
+    WindChimeUiMode? targetMode,
+  }) async {
+    final target = targetMode ?? state.uiMode;
+    if (state.prefsFor(target).accentFromCover == enabled) return;
+    state = state.copyWithThemePrefs(
+      target,
+      (t) => t.copyWith(accentFromCover: enabled),
+    );
     await _persistSetting(
-      'player.progress_show_audio_info',
+      UiPrefsState.themeKey(target, 'accent_from_cover'),
       enabled ? 'true' : 'false',
     );
   }
 
-  Future<void> setTapCoverToggleLyrics(bool enabled) async {
-    if (state.tapCoverToggleLyrics == enabled) return;
-    state = state.copyWith(tapCoverToggleLyrics: enabled);
+  Future<void> setFontDisplayMode(
+    FontDisplayMode mode, {
+    WindChimeUiMode? targetMode,
+  }) async {
+    final target = targetMode ?? state.uiMode;
+    if (state.prefsFor(target).fontDisplayMode == mode) return;
+    state = state.copyWithThemePrefs(
+      target,
+      (t) => t.copyWith(fontDisplayMode: mode),
+    );
     await _persistSetting(
-      'player.tap_cover_toggle_lyrics',
+      UiPrefsState.themeKey(target, 'font_display_mode'),
+      mode.key,
+    );
+  }
+
+  Future<void> setProgressDragMode(
+    ProgressDragMode mode, {
+    WindChimeUiMode? targetMode,
+  }) async {
+    final target = targetMode ?? state.uiMode;
+    if (state.prefsFor(target).progressDragMode == mode) return;
+    state = state.copyWithThemePrefs(
+      target,
+      (t) => t.copyWith(progressDragMode: mode),
+    );
+    await _persistSetting(
+      UiPrefsState.themeKey(target, 'progress_drag_mode'),
+      mode.key,
+    );
+  }
+
+  Future<void> setProgressShowAudioInfo(
+    bool enabled, {
+    WindChimeUiMode? targetMode,
+  }) async {
+    final target = targetMode ?? state.uiMode;
+    if (state.prefsFor(target).progressShowAudioInfo == enabled) return;
+    state = state.copyWithThemePrefs(
+      target,
+      (t) => t.copyWith(progressShowAudioInfo: enabled),
+    );
+    await _persistSetting(
+      UiPrefsState.themeKey(target, 'progress_show_audio_info'),
       enabled ? 'true' : 'false',
     );
   }
 
-  Future<void> setCoverSwipeAction(CoverSwipeAction action) async {
-    if (state.coverSwipeAction == action) return;
-    state = state.copyWith(coverSwipeAction: action);
-    await _persistSetting('player.cover_swipe_action', action.key);
+  Future<void> setTapCoverToggleLyrics(
+    bool enabled, {
+    WindChimeUiMode? targetMode,
+  }) async {
+    final target = targetMode ?? state.uiMode;
+    if (state.prefsFor(target).tapCoverToggleLyrics == enabled) return;
+    state = state.copyWithThemePrefs(
+      target,
+      (t) => t.copyWith(tapCoverToggleLyrics: enabled),
+    );
+    await _persistSetting(
+      UiPrefsState.themeKey(target, 'tap_cover_toggle_lyrics'),
+      enabled ? 'true' : 'false',
+    );
+  }
+
+  Future<void> setCoverSwipeAction(
+    CoverSwipeAction action, {
+    WindChimeUiMode? targetMode,
+  }) async {
+    final target = targetMode ?? state.uiMode;
+    if (state.prefsFor(target).coverSwipeAction == action) return;
+    state = state.copyWithThemePrefs(
+      target,
+      (t) => t.copyWith(coverSwipeAction: action),
+    );
+    await _persistSetting(
+      UiPrefsState.themeKey(target, 'cover_swipe_action'),
+      action.key,
+    );
   }
 
   Future<void> setScanOnLaunch(bool enabled) async {
@@ -1704,45 +2040,93 @@ class UiPrefsNotifier extends Notifier<UiPrefsState> {
     }
   }
 
-  void setBlurIntensityPreview(double sigma) {
-    state = state.copyWith(blurIntensity: sigma.clamp(0.0, 50.0));
+  void setBlurIntensityPreview(
+    double sigma, {
+    WindChimeUiMode? targetMode,
+  }) {
+    final target = targetMode ?? state.uiMode;
+    state = state.copyWithThemePrefs(
+      target,
+      (t) => t.copyWith(blurIntensity: sigma.clamp(0.0, 50.0)),
+    );
   }
 
-  Future<void> commitBlurIntensity(double sigma) async {
+  Future<void> commitBlurIntensity(
+    double sigma, {
+    WindChimeUiMode? targetMode,
+  }) async {
+    final target = targetMode ?? state.uiMode;
     final clamped = sigma.clamp(0.0, 50.0);
-    state = state.copyWith(blurIntensity: clamped);
-    await _persistSetting('ui.blur_intensity', clamped.toStringAsFixed(0));
+    state = state.copyWithThemePrefs(
+      target,
+      (t) => t.copyWith(blurIntensity: clamped),
+    );
+    await _persistSetting(
+      UiPrefsState.themeKey(target, 'blur_intensity'),
+      clamped.toStringAsFixed(0),
+    );
   }
 
-  Future<void> setButtonHighlight(bool enabled) async {
-    state = state.copyWith(buttonHighlightEnabled: enabled);
-    await _persistSetting('ui.button_highlight', enabled ? 'true' : 'false');
+  Future<void> setButtonHighlight(
+    bool enabled, {
+    WindChimeUiMode? targetMode,
+  }) async {
+    final target = targetMode ?? state.uiMode;
+    state = state.copyWithThemePrefs(
+      target,
+      (t) => t.copyWith(buttonHighlightEnabled: enabled),
+    );
+    await _persistSetting(
+      UiPrefsState.themeKey(target, 'button_highlight'),
+      enabled ? 'true' : 'false',
+    );
   }
 
-  /// Toggles visibility of a library tab, strictly enforcing >= 1 visible tab (doc/06 B7).
-  Future<bool> toggleLibraryTab(LibraryTabId id, bool enabled) async {
+  /// Toggles visibility of a library tab for [targetMode] (or active theme),
+  /// strictly enforcing >= 1 visible tab (doc/06 B7).
+  Future<bool> toggleLibraryTab(
+    LibraryTabId id,
+    bool enabled, {
+    WindChimeUiMode? targetMode,
+  }) async {
+    final target = targetMode ?? state.uiMode;
+    final currentTabs = state.prefsFor(target).tabs;
     if (!enabled) {
-      final enabledCount = state.tabs.where((t) => t.enabled).length;
+      final enabledCount = currentTabs.where((t) => t.enabled).length;
       if (enabledCount <= 1) {
         return false;
       }
     }
-    final next = state.tabs
+    final next = currentTabs
         .map((t) => t.id == id ? t.copyWith(enabled: enabled) : t)
         .toList(growable: false);
-    state = state.copyWith(tabs: next);
-    await _persistSetting('ui.library_tabs', _encodeTabsConfig(next));
+    state = state.copyWithThemePrefs(target, (t) => t.copyWith(tabs: next));
+    await _persistSetting(
+      UiPrefsState.themeKey(target, 'library_tabs'),
+      _encodeTabsConfig(next),
+    );
     return true;
   }
 
-  Future<void> reorderLibraryTabs(int oldIndex, int newIndex) async {
-    final next = List<LibraryTabEntry>.of(state.tabs);
+  Future<void> reorderLibraryTabs(
+    int oldIndex,
+    int newIndex, {
+    WindChimeUiMode? targetMode,
+  }) async {
+    final target = targetMode ?? state.uiMode;
+    final next = List<LibraryTabEntry>.of(state.prefsFor(target).tabs);
     if (oldIndex < 0 || oldIndex >= next.length) return;
     final item = next.removeAt(oldIndex);
-    final target = newIndex.clamp(0, next.length);
-    next.insert(target, item);
-    state = state.copyWith(tabs: List<LibraryTabEntry>.unmodifiable(next));
-    await _persistSetting('ui.library_tabs', _encodeTabsConfig(next));
+    final targetIdx = newIndex.clamp(0, next.length);
+    next.insert(targetIdx, item);
+    state = state.copyWithThemePrefs(
+      target,
+      (t) => t.copyWith(tabs: List<LibraryTabEntry>.unmodifiable(next)),
+    );
+    await _persistSetting(
+      UiPrefsState.themeKey(target, 'library_tabs'),
+      _encodeTabsConfig(next),
+    );
   }
 
   Future<void> setAudioBackendPreference(AudioBackendPreferenceDto pref) async {
@@ -2031,55 +2415,6 @@ final systemFontProvider =
     NotifierProvider<SystemFontNotifier, SystemFontState>(
       SystemFontNotifier.new,
     );
-
-/// Derived O(1) Liquid Glass theme combining persisted UI prefs + active cover luminance
-/// (D17 high-contrast WCAG engine + cover auto-accent with default `CD.png` fallback).
-final windChimeGlassThemeProvider = Provider<WindChimeGlassTheme>((ref) {
-  final themePrefs = ref.watch(
-    uiPrefsProvider.select(
-      (s) => (
-        accentColor: s.accentColor,
-        accentFromCover: s.accentFromCover,
-        fontDisplayMode: s.fontDisplayMode,
-        blurIntensity: s.blurIntensity,
-        buttonHighlightEnabled: s.buttonHighlightEnabled,
-      ),
-    ),
-  );
-  final autoIsLight = ref.watch(
-    playbackProvider.select((s) => s.isLightCover),
-  );
-  final palette = ref.watch(playbackProvider.select((s) => s.coverPalette));
-  final mediumCoverPath = ref.watch(
-    playbackProvider.select((s) => s.activeMediumCoverPath),
-  );
-
-  final effectiveIsLight = switch (themePrefs.fontDisplayMode) {
-    FontDisplayMode.auto => autoIsLight,
-    FontDisplayMode.light => false,
-    FontDisplayMode.dark => true,
-  };
-  final isHighContrast =
-      themePrefs.fontDisplayMode == FontDisplayMode.auto &&
-      (palette?.isHighContrast ?? false);
-  final hasCustomCover =
-      mediumCoverPath != null && mediumCoverPath.isNotEmpty;
-  final effectiveAccent = resolveCoverAutoAccentColor(
-    userAccent: themePrefs.accentColor,
-    accentFromCover: themePrefs.accentFromCover,
-    hasCustomCover: hasCustomCover,
-    palette: palette,
-    isLightCover: effectiveIsLight,
-  );
-
-  return WindChimeGlassTheme.fromState(
-    accentColor: effectiveAccent,
-    isLightCover: effectiveIsLight,
-    isHighContrastCover: isHighContrast,
-    blurIntensity: themePrefs.blurIntensity,
-    buttonHighlightEnabled: themePrefs.buttonHighlightEnabled,
-  );
-});
 
 /// Lifecycle controller initializing Rust engine, subscribing to all 7 FRB streams,
 /// and bridging discrete playback transitions with Android `WindChimePlaybackService`.

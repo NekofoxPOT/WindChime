@@ -4,6 +4,9 @@
 #   1. Zero `flutter_rust_bridge` references in the 6 domain crates.
 #   2. Zero Android-exclusive crate leakage in the 6 domain crates.
 #   3. Zero WebView packages in `pubspec.yaml` (D12: 100% pure native Flutter UI).
+#   4. Zero reverse imports from `lib/core/` into `lib/ui/` (D21).
+#   5. Zero cross-theme horizontal imports between `lib/ui/{fluid_ui,native_ui,agile_ui,web_ui}/` (D21).
+#   6. Zero concrete theme imports inside `lib/ui/shared/` (D21).
 
 set -euo pipefail
 
@@ -43,8 +46,34 @@ if grep -nE '^[[:space:]]*(webview_flutter|flutter_inappwebview|webview_windows|
   FAILED=1
 fi
 
+if [[ -d "${REPO_ROOT}/lib/core" ]]; then
+  if grep -rnE --include='*.dart' "import[[:space:]]+['\"]package:windchime/ui/" "${REPO_ROOT}/lib/core"; then
+    echo "ERROR: [CORE-TO-UI-D21] lib/core must not import package:windchime/ui/." >&2
+    FAILED=1
+  fi
+fi
+
+THEME_DIRS=("fluid_ui" "native_ui" "agile_ui" "web_ui")
+for theme in "${THEME_DIRS[@]}"; do
+  theme_dir="${REPO_ROOT}/lib/ui/${theme}"
+  if [[ ! -d "${theme_dir}" ]]; then
+    continue
+  fi
+  if grep -rnE --include='*.dart' "import[[:space:]]+['\"]package:windchime/ui/(fluid_ui|native_ui|agile_ui|web_ui)/" "${theme_dir}" | grep -v "package:windchime/ui/${theme}/"; then
+    echo "ERROR: [CROSS-THEME-D21] Theme ${theme} must not cross-import sibling themes." >&2
+    FAILED=1
+  fi
+done
+
+if [[ -d "${REPO_ROOT}/lib/ui/shared" ]]; then
+  if grep -rnE --include='*.dart' "import[[:space:]]+['\"]package:windchime/ui/(fluid_ui|native_ui|agile_ui|web_ui)/" "${REPO_ROOT}/lib/ui/shared"; then
+    echo "ERROR: [SHARED-TO-THEME-D21] lib/ui/shared must not import concrete theme packages." >&2
+    FAILED=1
+  fi
+fi
+
 if [[ "${FAILED}" -ne 0 ]]; then
   exit 1
 fi
 
-echo "Architecture guard passed: 6 domain crates clean (zero FRB / zero Android leaks), pubspec.yaml clean (zero WebView)."
+echo "Architecture guard passed: 6 Rust domain crates clean, zero WebView (D12), zero core->ui / cross-theme / shared->theme leaks (D21)."

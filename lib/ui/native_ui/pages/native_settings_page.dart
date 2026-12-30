@@ -14,10 +14,11 @@ import 'package:windchime/src/rust/api/commands/app.dart' as rust_app;
 import 'package:windchime/src/rust/api/commands/library.dart' as rust_lib;
 import 'package:windchime/src/rust/api/commands/settings.dart' as rust_set;
 import 'package:windchime/src/rust/api/dto.dart';
-import 'package:windchime/ui/fluid_ui/theme/windchime_glass_theme.dart';
-import 'package:windchime/ui/fluid_ui/widgets/windchime_icons.dart';
+import 'package:windchime/core/theme/windchime_brand_colors.dart';
+import 'package:windchime/ui/shared/windchime_icons.dart';
 import 'package:windchime/ui/native_ui/native_ui_theme.dart';
 import 'package:windchime/ui/shared/custom_color_dialog.dart';
+import 'package:windchime/ui/shared/haptic_tuning_control.dart';
 import 'package:windchime/ui/shared/theme_picker_grid.dart';
 
 /// Tab 3 (`设置` / Settings) for `native_ui` (简约 — W51):
@@ -49,7 +50,6 @@ class _NativeSettingsPageState extends ConsumerState<NativeSettingsPage>
   List<LibraryRootStatsDto> _folderStats = const [];
   bool _loadingFolders = false;
   bool _backupBusy = false;
-  int _lastHapticBucket = -1;
 
   @override
   bool get wantKeepAlive => true;
@@ -103,7 +103,7 @@ class _NativeSettingsPageState extends ConsumerState<NativeSettingsPage>
           '${tmpDir.path}/windchime_backup_${DateTime.now().millisecondsSinceEpoch}.nwce';
       final report = await rust_set.exportNwceBackup(
         destPath: tmpPath,
-        avatarPath: ref.read(uiPrefsProvider).settingsAvatarPath,
+        avatarPath: ref.read(uiPrefsProvider).fluidSettingsAvatarPath,
       );
       final saved = await WindChimePlatformBridge.instance.saveDocumentWithSaf(
         suggestedName: 'WindChime_Backup.nwce',
@@ -547,7 +547,6 @@ class _NativeSettingsPageState extends ConsumerState<NativeSettingsPage>
     required WindChimeL10n l10n,
   }) {
     final accent = Theme.of(context).colorScheme.primary;
-    final strengthPct = (prefs.hapticStrength * 100).round().clamp(10, 100);
 
     return Scaffold(
       key: key,
@@ -704,53 +703,12 @@ class _NativeSettingsPageState extends ConsumerState<NativeSettingsPage>
           const SizedBox(height: 16),
           _sectionHeader(l10n.hapticFeedbackTitle),
           Card(
-            child: Column(
-              children: [
-                SwitchListTile(
-                  title: Text(l10n.hapticFeedbackTitle),
-                  subtitle: Text(
-                    l10n.hapticFeedbackSubtitle(
-                      enabled: prefs.hapticEnabled,
-                      percent: strengthPct,
-                    ),
-                    style: const TextStyle(
-                      fontSize: 12,
-                      color: NativeUiColors.textSecondary,
-                    ),
-                  ),
-                  value: prefs.hapticEnabled,
-                  onChanged: (v) {
-                    unawaited(
-                      ref.read(uiPrefsProvider.notifier).setHapticEnabled(v),
-                    );
-                  },
-                ),
-                if (prefs.hapticEnabled)
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
-                    child: Slider(
-                      value: prefs.hapticStrength.clamp(0.1, 1.0),
-                      min: 0.1,
-                      max: 1.0,
-                      onChanged: (v) {
-                        final snapped = (v * 100).round() / 100.0;
-                        final bucket = (snapped * 100).round() ~/ 5;
-                        ref
-                            .read(uiPrefsProvider.notifier)
-                            .setHapticStrengthPreview(snapped);
-                        if (bucket != _lastHapticBucket) {
-                          _lastHapticBucket = bucket;
-                          WindChimeHaptics.previewTapThrottled();
-                        }
-                      },
-                      onChangeEnd: (v) => unawaited(
-                        ref
-                            .read(uiPrefsProvider.notifier)
-                            .commitHapticStrength(v),
-                      ),
-                    ),
-                  ),
-              ],
+            child: WindChimeHapticTuner(
+              key: const ValueKey<String>('native_haptic_tuner'),
+              accentColor: accent,
+              textPrimary: NativeUiColors.textPrimary,
+              textSecondary: NativeUiColors.textSecondary,
+              useSwitchListTile: true,
             ),
           ),
         ],

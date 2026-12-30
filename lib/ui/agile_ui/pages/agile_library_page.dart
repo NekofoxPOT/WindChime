@@ -16,8 +16,8 @@ import 'package:windchime/src/rust/api/commands/playback.dart' as rust_pb;
 import 'package:windchime/src/rust/api/dto.dart';
 import 'package:windchime/ui/agile_ui/agile_ui_theme.dart';
 import 'package:windchime/ui/agile_ui/widgets/agile_spring_scroll.dart';
-import 'package:windchime/ui/fluid_ui/theme/windchime_motion.dart';
-import 'package:windchime/ui/fluid_ui/widgets/windchime_icons.dart';
+import 'package:windchime/core/utils/windchime_formatters.dart';
+import 'package:windchime/ui/shared/windchime_icons.dart';
 import 'package:windchime/ui/shared/playlist_cover_collage.dart';
 
 /// Page 1 (`文件管理` / Library) for `agile_ui` (灵动), faithfully adapted from
@@ -1495,7 +1495,7 @@ class _AgileLibraryPageState extends ConsumerState<AgileLibraryPage>
       );
     }
 
-    // 2. Dual-zone Playlists view (with 2×2 four-tile album cover collage + EMUI spring scroll!)
+    // 2. Dual-zone Playlists view (every item sequentially participates in the spring chain!)
     if (tab == LibraryTabId.playlists && drill == null) {
       final internal = playlists
           .where((p) => p.kind == PlaylistKindDto.internal)
@@ -1503,6 +1503,7 @@ class _AgileLibraryPageState extends ConsumerState<AgileLibraryPage>
       final external = playlists
           .where((p) => p.kind == PlaylistKindDto.external_)
           .toList(growable: false);
+      int springIdx = 0;
       return _AgileLibrarySpringViewport(
         key: ValueKey<String>('vp_playlists_${snap.slotKey}'),
         recordItemExtent: _groupRowExtent,
@@ -1513,59 +1514,72 @@ class _AgileLibraryPageState extends ConsumerState<AgileLibraryPage>
           ),
           padding: EdgeInsets.fromLTRB(14, 4, 14, bottomPad),
           children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(6, 6, 6, 10),
-              child: AgileSpringPress(
-                pressedScale: 0.96,
-                child: GestureDetector(
-                  onTap: () => _openCreatePlaylistDialog(tab, drill),
-                  child: Container(
-                    height: 46,
-                    decoration: BoxDecoration(
-                      color: AgileUiColors.surface,
-                      borderRadius: BorderRadius.circular(14),
-                      border: Border.all(color: AgileUiColors.line),
-                    ),
-                    child: Row(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        const Icon(
-                          Icons.add_rounded,
-                          size: 19,
-                          color: AgileUiColors.text,
-                        ),
-                        const SizedBox(width: 6),
-                        Text(
-                          l10n.createPlaylistBtn,
-                          style: const TextStyle(
-                            fontSize: 14,
-                            fontWeight: FontWeight.w600,
+            AgileSpringListItem(
+              index: springIdx++,
+              itemExtent: _groupRowExtent,
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(6, 6, 6, 10),
+                child: AgileSpringPress(
+                  pressedScale: 0.96,
+                  child: GestureDetector(
+                    onTap: () => _openCreatePlaylistDialog(tab, drill),
+                    child: Container(
+                      height: 46,
+                      decoration: BoxDecoration(
+                        color: AgileUiColors.surface,
+                        borderRadius: BorderRadius.circular(14),
+                        border: Border.all(color: AgileUiColors.line),
+                      ),
+                      child: Row(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          const Icon(
+                            Icons.add_rounded,
+                            size: 19,
                             color: AgileUiColors.text,
                           ),
-                        ),
-                      ],
+                          const SizedBox(width: 6),
+                          Text(
+                            l10n.createPlaylistBtn,
+                            style: const TextStyle(
+                              fontSize: 14,
+                              fontWeight: FontWeight.w600,
+                              color: AgileUiColors.text,
+                            ),
+                          ),
+                        ],
+                      ),
                     ),
                   ),
                 ),
               ),
             ),
             if (internal.isEmpty && external.isEmpty)
-              Padding(
-                padding: const EdgeInsets.symmetric(vertical: 48),
-                child: Text(
-                  l10n.noPlaylistsTitle,
-                  textAlign: TextAlign.center,
-                  style: const TextStyle(
-                    fontSize: 13,
-                    color: AgileUiColors.textSub,
+              AgileSpringListItem(
+                index: springIdx++,
+                itemExtent: _groupRowExtent,
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 48),
+                  child: Text(
+                    l10n.noPlaylistsTitle,
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(
+                      fontSize: 13,
+                      color: AgileUiColors.textSub,
+                    ),
                   ),
                 ),
               ),
             if (internal.isNotEmpty) ...[
-              _sectionLabel(l10n.internalPlaylistsSection),
+              AgileSpringListItem(
+                index: springIdx++,
+                itemExtent: 34.0,
+                child: _sectionLabel(l10n.internalPlaylistsSection),
+              ),
               for (int i = 0; i < internal.length; i++)
                 AgileSpringListItem(
-                  index: i + 1,
+                  index: springIdx++,
+                  itemExtent: _groupRowExtent,
                   child: _AgileGroupRow(
                     icon: Icons.queue_music_rounded,
                     iconColor: accent,
@@ -1634,10 +1648,15 @@ class _AgileLibraryPageState extends ConsumerState<AgileLibraryPage>
                 ),
             ],
             if (external.isNotEmpty) ...[
-              _sectionLabel(l10n.externalPlaylistsSection),
+              AgileSpringListItem(
+                index: springIdx++,
+                itemExtent: 34.0,
+                child: _sectionLabel(l10n.externalPlaylistsSection),
+              ),
               for (int i = 0; i < external.length; i++)
                 AgileSpringListItem(
-                  index: internal.length + i + 2,
+                  index: springIdx++,
+                  itemExtent: _groupRowExtent,
                   child: _AgileGroupRow(
                     icon: Icons.playlist_play_rounded,
                     leadingOverride: WindChimePlaylistCoverCollage(
@@ -1890,7 +1909,16 @@ class _AgileLibrarySpringViewportState
     _springController = AgileSpringScrollController(
       vsync: this,
       scrollController: _scrollController,
+      defaultItemExtent: widget.recordItemExtent,
     );
+  }
+
+  @override
+  void didUpdateWidget(covariant _AgileLibrarySpringViewport oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.recordItemExtent != widget.recordItemExtent) {
+      _springController.updateItemExtent(widget.recordItemExtent);
+    }
   }
 
   @override
@@ -1902,27 +1930,21 @@ class _AgileLibrarySpringViewportState
 
   @override
   Widget build(BuildContext context) {
-    return Listener(
-      behavior: HitTestBehavior.translucent,
-      onPointerDown: (e) => _springController.recordTouchAt(
-        localY: e.localPosition.dy,
-        itemExtent: widget.recordItemExtent,
-        topOffset: 4.0,
-      ),
-      child: NotificationListener<ScrollNotification>(
-        onNotification: (n) {
-          _springController.handleNotification(n);
-          final cb = widget.onNearBottom;
-          if (cb != null &&
-              n.metrics.pixels >= n.metrics.maxScrollExtent - 320) {
-            cb();
-          }
-          return false;
-        },
-        child: AgileSpringScrollScope(
-          controller: _springController,
-          child: widget.builder(_scrollController, _springController),
-        ),
+    // Do NOT override per-row `AgileSpringListItem` exact anchor indices with a
+    // crude outer `localY / itemExtent` estimate; let each item report its true index.
+    return NotificationListener<ScrollNotification>(
+      onNotification: (n) {
+        _springController.handleNotification(n);
+        final cb = widget.onNearBottom;
+        if (cb != null &&
+            n.metrics.pixels >= n.metrics.maxScrollExtent - 320) {
+          cb();
+        }
+        return false;
+      },
+      child: AgileSpringScrollScope(
+        controller: _springController,
+        child: widget.builder(_scrollController, _springController),
       ),
     );
   }

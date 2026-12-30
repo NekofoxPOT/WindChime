@@ -1,7 +1,7 @@
 import 'dart:async';
 import 'dart:math' as math;
 
-import 'package:flutter/gestures.dart';
+import 'package:flutter/gestures.dart' show EagerGestureRecognizer;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:windchime/core/l10n/windchime_l10n.dart';
@@ -11,8 +11,11 @@ import 'package:windchime/src/rust/api/commands/playback.dart' as rust_pb;
 import 'package:windchime/src/rust/api/dto.dart';
 import 'package:windchime/ui/agile_ui/agile_ui_theme.dart';
 import 'package:windchime/ui/agile_ui/widgets/agile_spring_scroll.dart';
-import 'package:windchime/ui/fluid_ui/theme/windchime_motion.dart';
-import 'package:windchime/ui/fluid_ui/widgets/windchime_icons.dart';
+import 'package:windchime/ui/shared/windchime_icons.dart';
+
+const Duration _kAgileQueueFlipDuration = Duration(milliseconds: 250);
+const Duration _kAgileQueueRowSnapDuration = Duration(milliseconds: 300);
+const Curve _kAgileQueueElasticCurve = Cubic(0.175, 0.885, 0.32, 1.275);
 
 /// Page 0 (`播放列表` / Queue) for `agile_ui` (灵动) — Agile #7:
 ///
@@ -47,6 +50,7 @@ class _AgileQueuePageState extends ConsumerState<AgileQueuePage>
     _springScroll = AgileSpringScrollController(
       vsync: this,
       scrollController: _scrollController,
+      defaultItemExtent: _rowExtent,
     );
   }
 
@@ -222,141 +226,135 @@ class _AgileQueuePageState extends ConsumerState<AgileQueuePage>
                       ),
                     ),
                   )
-                : Listener(
-                    behavior: HitTestBehavior.translucent,
-                    onPointerDown: (e) {
-                      _springScroll.recordTouchAt(
-                        localY: e.localPosition.dy,
-                        itemExtent: _rowExtent,
-                        topOffset: 4.0,
-                      );
-                    },
-                    child: NotificationListener<ScrollNotification>(
-                      onNotification: _springScroll.handleNotification,
-                      child: AgileSpringScrollScope(
-                        controller: _springScroll,
-                        child: CustomScrollView(
-                          controller: _scrollController,
-                          physics: _reordering
-                              ? const NeverScrollableScrollPhysics()
-                              : const BouncingScrollPhysics(
-                                  parent: AlwaysScrollableScrollPhysics(),
-                                ),
-                          slivers: [
-                            SliverPadding(
-                              padding: EdgeInsets.fromLTRB(
-                                14,
-                                4,
-                                14,
-                                bottomPad,
+                : NotificationListener<ScrollNotification>(
+                    onNotification: _springScroll.handleNotification,
+                    child: AgileSpringScrollScope(
+                      controller: _springScroll,
+                      child: CustomScrollView(
+                        controller: _scrollController,
+                        physics: _reordering
+                            ? const NeverScrollableScrollPhysics()
+                            : const BouncingScrollPhysics(
+                                parent: AlwaysScrollableScrollPhysics(),
                               ),
-                              sliver: SliverFixedExtentList(
-                                itemExtent: _rowExtent,
-                                delegate: SliverChildBuilderDelegate(
-                                  (context, index) {
-                                    final item = queue.loadedItems[index];
-                                    if (item == null) {
-                                      WidgetsBinding.instance
-                                          .addPostFrameCallback((_) {
-                                            if (mounted) {
-                                              ref
-                                                  .read(queueProvider.notifier)
-                                                  .ensureIndexLoaded(index);
-                                            }
-                                          });
-                                      return SizedBox(
-                                        key: ValueKey<String>(
-                                          'agile_q_loading_$index',
-                                        ),
-                                        height: _rowExtent,
-                                        child: Center(
-                                          child: Text(
-                                            l10n.loadingQueueItem,
-                                            style: const TextStyle(
-                                              fontSize: 12,
-                                              color: AgileUiColors.textSub,
-                                            ),
+                        slivers: [
+                          SliverPadding(
+                            padding: EdgeInsets.fromLTRB(
+                              14,
+                              4,
+                              14,
+                              bottomPad,
+                            ),
+                            sliver: SliverFixedExtentList(
+                              itemExtent: _rowExtent,
+                              delegate: SliverChildBuilderDelegate(
+                                (context, index) {
+                                  final item = queue.loadedItems[index];
+                                  if (item == null) {
+                                    WidgetsBinding.instance
+                                        .addPostFrameCallback((_) {
+                                          if (mounted) {
+                                            ref
+                                                .read(queueProvider.notifier)
+                                                .ensureIndexLoaded(index);
+                                          }
+                                        });
+                                    return SizedBox(
+                                      key: ValueKey<String>(
+                                        'agile_q_loading_$index',
+                                      ),
+                                      height: _rowExtent,
+                                      child: Center(
+                                        child: Text(
+                                          l10n.loadingQueueItem,
+                                          style: const TextStyle(
+                                            fontSize: 12,
+                                            color: AgileUiColors.textSub,
                                           ),
                                         ),
-                                      );
-                                    }
-                                    final isCurrent =
-                                        queue.currentIndex == index;
-                                    final rowKey =
-                                        indexToKey[index] ?? 'aq_idx_$index';
-                                    return AgileSpringListItem(
-                                      key: ValueKey<String>(rowKey),
+                                      ),
+                                    );
+                                  }
+                                  final isCurrent =
+                                      queue.currentIndex == index;
+                                  final rowKey =
+                                      indexToKey[index] ?? 'aq_idx_$index';
+                                  return AgileSpringListItem(
+                                    key: ValueKey<String>(rowKey),
+                                    index: index,
+                                    itemExtent: _rowExtent,
+                                    topOffset: 4.0,
+                                    enabled: !_reordering,
+                                    child: _AgileQueueRow(
+                                      key: ValueKey<String>(
+                                        'agile_q_row_$rowKey',
+                                      ),
                                       index: index,
-                                      itemExtent: _rowExtent,
-                                      topOffset: 4.0,
-                                      enabled: !_reordering,
-                                      child: _AgileQueueRow(
-                                        key: ValueKey<String>(
-                                          'agile_q_row_$rowKey',
-                                        ),
-                                        index: index,
-                                        totalCount: queue.totalCount,
-                                        item: item,
-                                        isCurrent: isCurrent,
-                                        accent: accent,
-                                        l10n: l10n,
-                                        onReorderActiveChanged: (active) {
-                                          if (_reordering != active &&
-                                              mounted) {
-                                            setState(
-                                              () => _reordering = active,
+                                      totalCount: queue.totalCount,
+                                      item: item,
+                                      isCurrent: isCurrent,
+                                      accent: accent,
+                                      l10n: l10n,
+                                      onReorderActiveChanged: (active) {
+                                        _springScroll.setPaused(active);
+                                        if (_reordering != active && mounted) {
+                                          setState(() => _reordering = active);
+                                        }
+                                      },
+                                      onTapPlay: () {
+                                        WindChimeHaptics.tap();
+                                        unawaited(
+                                          Future<void>.sync(
+                                            () => rust_pb.playQueueIndex(
+                                              index: index,
+                                            ),
+                                          ).catchError((_) {}),
+                                        );
+                                      },
+                                      onRemove: () {
+                                        WindChimeHaptics.impact();
+                                        // Optimistic shift triggers smooth FLIP slide-up on all rows below (Agile #6)!
+                                        ref
+                                            .read(queueProvider.notifier)
+                                            .removeOptimistic(index);
+                                        unawaited(
+                                          Future<void>.sync(
+                                            () => rust_pb.removeQueueItem(
+                                              index: index,
+                                            ),
+                                          ).catchError((_) {}),
+                                        );
+                                      },
+                                      onSwapAdjacent: (fromIdx, targetIdx) {
+                                        ref
+                                            .read(queueProvider.notifier)
+                                            .reorderOptimistic(
+                                              fromIdx,
+                                              targetIdx,
                                             );
-                                          }
-                                        },
-                                        onTapPlay: () {
-                                          WindChimeHaptics.tap();
-                                          unawaited(
-                                            rust_pb.playQueueIndex(
-                                              index: index,
-                                            ),
-                                          );
-                                        },
-                                        onRemove: () {
-                                          WindChimeHaptics.impact();
-                                          // Optimistic shift triggers smooth FLIP slide-up on all rows below (Agile #6)!
-                                          ref
-                                              .read(queueProvider.notifier)
-                                              .removeOptimistic(index);
-                                          unawaited(
-                                            rust_pb.removeQueueItem(
-                                              index: index,
-                                            ),
-                                          );
-                                        },
-                                        onSwapAdjacent: (fromIdx, targetIdx) {
-                                          ref
-                                              .read(queueProvider.notifier)
-                                              .reorderOptimistic(
-                                                fromIdx,
-                                                targetIdx,
-                                              );
-                                          unawaited(
-                                            rust_pb.reorderQueueItem(
+                                        unawaited(
+                                          Future<void>.sync(
+                                            () => rust_pb.reorderQueueItem(
                                               fromIndex: fromIdx,
                                               toIndex: targetIdx,
                                             ),
-                                          );
-                                        },
-                                      ),
-                                    );
-                                  },
-                                  childCount: queue.totalCount,
-                                  findChildIndexCallback: (key) {
-                                    if (key is ValueKey<String>) {
-                                      return keyToIndex[key.value];
-                                    }
-                                    return null;
-                                  },
-                                ),
+                                          ).catchError((_) {}),
+                                        );
+                                      },
+                                    ),
+                                  );
+                                },
+                                childCount: queue.totalCount,
+                                findChildIndexCallback: (key) {
+                                  if (key is ValueKey<String>) {
+                                    return keyToIndex[key.value];
+                                  }
+                                  return null;
+                                },
                               ),
                             ),
-                          ],
-                        ),
+                          ),
+                        ],
                       ),
                     ),
                   ),
@@ -417,6 +415,7 @@ class _AgileQueueRowState extends State<_AgileQueueRow>
   bool _crossedDeleteThreshold = false;
   bool _deletingOut = false;
   bool _handleTouchActive = false;
+  int? _activePointerId;
   DateTime _lastSwapTime = DateTime.fromMillisecondsSinceEpoch(0);
 
   @override
@@ -424,7 +423,7 @@ class _AgileQueueRowState extends State<_AgileQueueRow>
     super.initState();
     _flipCtrl = AnimationController(
       vsync: this,
-      duration: WindChimeMotion.medium,
+      duration: _kAgileQueueFlipDuration,
       value: 1.0,
     );
   }
@@ -446,7 +445,7 @@ class _AgileQueueRowState extends State<_AgileQueueRow>
 
   double _currentFlipDy() {
     if (_flipCtrl.isCompleted || _flipFromDy == 0.0) return 0.0;
-    final t = WindChimeMotion.jelly.transform(_flipCtrl.value);
+    final t = _kAgileQueueElasticCurve.transform(_flipCtrl.value);
     return _flipFromDy * (1.0 - t);
   }
 
@@ -459,26 +458,32 @@ class _AgileQueueRowState extends State<_AgileQueueRow>
     super.dispose();
   }
 
-  void _onHandleStart(DragStartDetails d) {
+  void _onHandlePointerDown(PointerDownEvent e) {
+    if (_activePointerId != null || _deletingOut) return;
+    _activePointerId = e.pointer;
+    // Lock outer list scrolling at 0ms on pointer-down (matching Fluid UI's proven
+    // handle design) so `CustomScrollView` NEVER steals vertical reorder drags!
     _handleTouchActive = true;
     widget.onReorderActiveChanged(true);
-    _dragOrigin = d.globalPosition;
-    _slotAnchorY = d.globalPosition.dy;
+    _dragOrigin = e.position;
+    _slotAnchorY = e.position.dy;
     _dragFollowDy = 0.0;
     _axisLock = _AgileHandleAxis.none;
     _swipeLeftDx = 0.0;
     _crossedDeleteThreshold = false;
   }
 
-  void _onHandleUpdate(DragUpdateDetails d) {
-    final delta = d.globalPosition - _dragOrigin;
+  void _onHandlePointerMove(PointerMoveEvent e) {
+    if (e.pointer != _activePointerId || _deletingOut) return;
+    final delta = e.position - _dragOrigin;
     if (_axisLock == _AgileHandleAxis.none) {
       if (delta.distance < _axisDeadzonePx) return;
       final nextLock = delta.dx.abs() > delta.dy.abs()
           ? _AgileHandleAxis.horizontalDelete
           : _AgileHandleAxis.verticalReorder;
       if (nextLock == _AgileHandleAxis.verticalReorder) {
-        _slotAnchorY = d.globalPosition.dy;
+        _slotAnchorY = e.position.dy;
+        WindChimeHaptics.tap();
       }
       setState(() {
         _axisLock = nextLock;
@@ -500,11 +505,11 @@ class _AgileQueueRowState extends State<_AgileQueueRow>
         _trashVisible = true;
       });
     } else if (_axisLock == _AgileHandleAxis.verticalReorder) {
-      var dy = d.globalPosition.dy - _slotAnchorY;
+      var dy = e.position.dy - _slotAnchorY;
       final now = DateTime.now();
-      const double swapThreshold = _AgileQueuePageState._rowExtent * 0.52;
+      const double swapThreshold = _AgileQueuePageState._rowExtent * 0.50;
       if (dy.abs() >= swapThreshold &&
-          now.difference(_lastSwapTime).inMilliseconds >= 95) {
+          now.difference(_lastSwapTime).inMilliseconds >= 90) {
         final dir = dy > 0 ? 1 : -1;
         final fromIdx = widget.index;
         final target = fromIdx + dir;
@@ -525,7 +530,9 @@ class _AgileQueueRowState extends State<_AgileQueueRow>
     }
   }
 
-  Future<void> _onHandleEnd(DragEndDetails _) async {
+  Future<void> _onHandlePointerUp(PointerUpEvent e) async {
+    if (e.pointer != _activePointerId) return;
+    _activePointerId = null;
     if (_handleTouchActive) {
       _handleTouchActive = false;
       widget.onReorderActiveChanged(false);
@@ -549,21 +556,34 @@ class _AgileQueueRowState extends State<_AgileQueueRow>
       return;
     }
 
+    // Smooth spring settle back into final vertical slot instead of 0ms jump
+    final residualDy = _axisLock == _AgileHandleAxis.verticalReorder
+        ? _dragFollowDy
+        : 0.0;
     setState(() {
       _axisLock = _AgileHandleAxis.none;
       _swipeLeftDx = 0.0;
       _dragFollowDy = 0.0;
       _trashVisible = false;
       _crossedDeleteThreshold = false;
+      if (residualDy.abs() > 0.5) {
+        _flipFromDy = residualDy;
+        _flipCtrl.forward(from: 0.0);
+      }
     });
   }
 
-  void _onHandleCancel() {
+  void _onHandlePointerCancel(PointerCancelEvent e) {
+    if (e.pointer != _activePointerId) return;
+    _activePointerId = null;
     if (_handleTouchActive) {
       _handleTouchActive = false;
       widget.onReorderActiveChanged(false);
     }
     if (!mounted || _deletingOut) return;
+    final residualDy = _axisLock == _AgileHandleAxis.verticalReorder
+        ? _dragFollowDy
+        : 0.0;
     // Cancel NEVER deletes — always spring cleanly back to rest!
     setState(() {
       _axisLock = _AgileHandleAxis.none;
@@ -571,6 +591,10 @@ class _AgileQueueRowState extends State<_AgileQueueRow>
       _dragFollowDy = 0.0;
       _trashVisible = false;
       _crossedDeleteThreshold = false;
+      if (residualDy.abs() > 0.5) {
+        _flipFromDy = residualDy;
+        _flipCtrl.forward(from: 0.0);
+      }
     });
   }
 
@@ -622,8 +646,8 @@ class _AgileQueueRowState extends State<_AgileQueueRow>
                 child: AnimatedContainer(
                   duration: draggingHoriz
                       ? Duration.zero
-                      : WindChimeMotion.standard,
-                  curve: WindChimeMotion.jelly,
+                      : _kAgileQueueRowSnapDuration,
+                  curve: _kAgileQueueElasticCurve,
                   transform: Matrix4.translationValues(trashTx, 0, 0),
                   child: AnimatedOpacity(
                     opacity: _trashVisible ? 1.0 : 0.0,
@@ -664,8 +688,8 @@ class _AgileQueueRowState extends State<_AgileQueueRow>
             AnimatedContainer(
               duration: draggingHoriz
                   ? Duration.zero
-                  : WindChimeMotion.standard,
-              curve: _deletingOut ? Curves.ease : WindChimeMotion.jelly,
+                  : _kAgileQueueRowSnapDuration,
+              curve: _deletingOut ? Curves.ease : _kAgileQueueElasticCurve,
               transform: Matrix4.translationValues(_swipeLeftDx, 0, 0),
               decoration: BoxDecoration(
                 color: rowBg,
@@ -752,40 +776,42 @@ class _AgileQueueRowState extends State<_AgileQueueRow>
                           ),
                         ),
                       ),
-                      // Fluid-style right 2-dot handle (RawGestureDetector wins arena over CustomScrollView!)
+                      // Fluid-style right 2-dot handle: `EagerGestureRecognizer` claims
+                      // the arena at t=0ms on pointer-down (zero 1-frame scroll leak into
+                      // CustomScrollView), while raw `Listener` drives 0ms reorder & swipe-delete!
                       RawGestureDetector(
                         behavior: HitTestBehavior.opaque,
                         gestures: <Type, GestureRecognizerFactory>{
-                          PanGestureRecognizer:
+                          EagerGestureRecognizer:
                               GestureRecognizerFactoryWithHandlers<
-                                PanGestureRecognizer
+                                EagerGestureRecognizer
                               >(
-                                () => PanGestureRecognizer(
-                                  debugOwner: this,
-                                ),
-                                (PanGestureRecognizer instance) {
-                                  instance
-                                    ..onStart = _onHandleStart
-                                    ..onUpdate = _onHandleUpdate
-                                    ..onEnd = (d) {
-                                      unawaited(_onHandleEnd(d));
-                                    }
-                                    ..onCancel = _onHandleCancel;
-                                },
+                                () => EagerGestureRecognizer(),
+                                (_) {},
                               ),
                         },
-                        child: SizedBox(
-                          width: 48,
-                          height: 60,
-                          child: Center(
-                            child: WindChimeIcon(
-                              WindChimeIconData.dragHandle,
-                              size: 20,
-                              color: deleteProgress > 0.35
-                                  ? Colors.white
-                                  : (reorderingThis
-                                        ? widget.accent
-                                        : AgileUiColors.textSub),
+                        child: Listener(
+                          behavior: HitTestBehavior.opaque,
+                          onPointerDown: _onHandlePointerDown,
+                          onPointerMove: _onHandlePointerMove,
+                          onPointerUp: (e) => unawaited(_onHandlePointerUp(e)),
+                          onPointerCancel: _onHandlePointerCancel,
+                          child: SizedBox(
+                            width: 48,
+                            height: 60,
+                            child: Center(
+                              key: ValueKey<String>(
+                                'agile_q_handle_${widget.index}',
+                              ),
+                              child: WindChimeIcon(
+                                WindChimeIconData.dragHandle,
+                                size: 20,
+                                color: deleteProgress > 0.35
+                                    ? Colors.white
+                                    : (reorderingThis
+                                          ? widget.accent
+                                          : AgileUiColors.textSub),
+                              ),
                             ),
                           ),
                         ),

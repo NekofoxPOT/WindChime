@@ -6,7 +6,7 @@ import 'package:windchime/core/state/navigation_state.dart';
 import 'package:windchime/core/state/windchime_state.dart';
 import 'package:windchime/core/ui_host/theme_transition_controller.dart';
 import 'package:windchime/core/ui_host/windchime_ui_mode.dart';
-import 'package:windchime/core/ui_host/windchime_ui_registry.dart';
+import 'package:windchime/ui/windchime_ui_registry.dart';
 
 /// Root UI theme dispatcher mirroring `[Archive] LinMusic/entry/src/main/ets/pages/ui/ui.ets`
 /// (D14: `fluid_ui` / `native_ui` / `agile_ui` / `web_ui`), with a smooth pure-white
@@ -58,17 +58,16 @@ class _WindChimeUiHostRouterState extends ConsumerState<WindChimeUiHostRouter>
       if (!mounted) return;
 
       // Phase 2: Commit theme switch behind the opaque white curtain so zero flash occurs,
-      // clean transient modals/subpages, land on the target theme's canonical home page,
-      // and guarantee active track lyrics stay 100% in sync!
-      final int homePage = switch (targetMode) {
-        WindChimeUiMode.agile => ShellPageIndex.queue,
-        WindChimeUiMode.fluid ||
-        WindChimeUiMode.native ||
-        WindChimeUiMode.web => ShellPageIndex.player,
-      };
+      // clean transient modals/subpages, land on the target theme's self-declared home page,
+      // sync its theme-scoped library tab selection, and keep active track lyrics in sync!
+      final targetEntry = WindChimeUiRegistry.entryFor(targetMode);
       final navNotifier = ref.read(shellNavigationProvider.notifier);
-      navNotifier.landOnThemeHome(homePage);
+      navNotifier.landOnThemeHome(targetEntry.defaultHomePage);
       await ref.read(uiPrefsProvider.notifier).setUiMode(targetMode);
+      final targetVisibleTabs = ref.read(uiPrefsProvider).visibleTabs;
+      if (targetVisibleTabs.isNotEmpty) {
+        navNotifier.syncDefaultLibraryTab(targetVisibleTabs.first);
+      }
       final activeTrackId = ref.read(playbackProvider).track?.id;
       if (activeTrackId != null) {
         unawaited(

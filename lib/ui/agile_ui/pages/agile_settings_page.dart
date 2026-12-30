@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:io';
 import 'dart:math' as math;
 
 import 'package:flutter/physics.dart';
@@ -19,16 +18,18 @@ import 'package:windchime/src/rust/api/commands/settings.dart' as rust_set;
 import 'package:windchime/src/rust/api/dto.dart';
 import 'package:windchime/ui/agile_ui/agile_ui_theme.dart';
 import 'package:windchime/ui/agile_ui/widgets/agile_spring_scroll.dart';
-import 'package:windchime/ui/fluid_ui/theme/windchime_glass_theme.dart';
-import 'package:windchime/ui/fluid_ui/widgets/windchime_icons.dart';
+import 'package:windchime/core/theme/windchime_brand_colors.dart';
+import 'package:windchime/ui/shared/windchime_icons.dart';
 import 'package:windchime/ui/shared/custom_color_dialog.dart';
+import 'package:windchime/ui/shared/haptic_tuning_control.dart';
 import 'package:windchime/ui/shared/theme_picker_grid.dart';
 
 /// Page 2 (`设置` / Settings) for `agile_ui` (灵动) — Agile #9:
 ///
-/// Full-featured 5-section layout modeled after Fluid UI in Agile's crisp `#000000` + `#141414`
-/// dark card language with smooth 2-column horizontal slide transitions:
-/// 1. Circular Settings Avatar / Gear Crest + Title
+/// Full-featured 5-section layout in Agile's crisp `#000000` + `#141414` dark card
+/// language with smooth 2-column horizontal slide transitions (avatar is exclusive to
+/// `fluid_ui` per D20):
+/// 1. Clean Settings Header (`设置`)
 /// 2. Dual Core Side-by-Side Card (`UI 设置` | `音频设置`)
 /// 3. Language (`中文 / English`)
 /// 4. Multi-Folder Library Manager (`曲库文件夹管理`)
@@ -61,7 +62,6 @@ class _AgileSettingsPageState extends ConsumerState<AgileSettingsPage>
   bool _loadingFolders = false;
   bool _backupBusy = false;
   SettingsSubPage _activeSubPage = SettingsSubPage.uiAppearance;
-  int _lastHapticBucket = -1;
 
   @override
   bool get wantKeepAlive => true;
@@ -160,7 +160,7 @@ class _AgileSettingsPageState extends ConsumerState<AgileSettingsPage>
           '${tmpDir.path}/windchime_backup_${DateTime.now().millisecondsSinceEpoch}.nwce';
       final report = await rust_set.exportNwceBackup(
         destPath: tmpPath,
-        avatarPath: ref.read(uiPrefsProvider).settingsAvatarPath,
+        avatarPath: ref.read(uiPrefsProvider).fluidSettingsAvatarPath,
       );
       final saved = await WindChimePlatformBridge.instance.saveDocumentWithSaf(
         suggestedName: 'WindChime_Backup.nwce',
@@ -516,8 +516,6 @@ class _AgileSettingsPageState extends ConsumerState<AgileSettingsPage>
     double bottomPad,
   ) {
     final accent = Theme.of(context).colorScheme.primary;
-    final avatarPath = prefs.settingsAvatarPath;
-    final hasCustomAvatar = avatarPath != null && avatarPath.isNotEmpty;
 
     return NotificationListener<ScrollNotification>(
       onNotification: _rootSpringScroll.handleNotification,
@@ -528,73 +526,30 @@ class _AgileSettingsPageState extends ConsumerState<AgileSettingsPage>
           physics: const BouncingScrollPhysics(
             parent: AlwaysScrollableScrollPhysics(),
           ),
-          padding: EdgeInsets.fromLTRB(18, topPad + 16, 18, bottomPad),
+          padding: EdgeInsets.fromLTRB(18, topPad + 18, 18, bottomPad),
           children: [
-            // Circular Settings Avatar / Gear Crest (`Fluid-inspired`)
+            // Clean Agile Settings Header (avatar is exclusive to `fluid_ui`, D20)
             AgileSpringListItem(
               index: 0,
-              child: Center(
-                child: Column(
+              child: Padding(
+                padding: const EdgeInsets.only(left: 4, bottom: 4),
+                child: Row(
                   children: [
-                    GestureDetector(
-                      onLongPress: hasCustomAvatar
-                          ? () async {
-                              WindChimeHaptics.heavy();
-                        await WindChimePlatformBridge.instance
-                            .clearAvatarImage();
-                        await ref
-                            .read(uiPrefsProvider.notifier)
-                            .setSettingsAvatarPath(null);
-                        ref
-                            .read(toastProvider.notifier)
-                            .show(l10n.avatarResetToast);
-                      }
-                    : null,
-                child: Container(
-                  width: 88,
-                  height: 88,
-                  decoration: BoxDecoration(
-                    shape: BoxShape.circle,
-                    color: AgileUiColors.dockBg,
-                    border: Border.all(color: AgileUiColors.line, width: 1.0),
-                  ),
-                  alignment: Alignment.center,
-                  child: hasCustomAvatar
-                      ? ClipOval(
-                          child: Image.file(
-                            File(avatarPath),
-                            width: 88,
-                            height: 88,
-                            fit: BoxFit.cover,
-                            cacheWidth: 256,
-                            errorBuilder: (_, _, _) => const WindChimeIcon(
-                              WindChimeIconData.settingsGear,
-                              size: 44,
-                              color: AgileUiColors.text,
-                            ),
-                          ),
-                        )
-                      : const WindChimeIcon(
-                          WindChimeIconData.settingsGear,
-                          size: 44,
-                          color: AgileUiColors.text,
-                        ),
+                    Text(
+                      l10n.settingsTitle,
+                      key: const ValueKey<String>('agile_settings_header'),
+                      style: const TextStyle(
+                        fontSize: 28,
+                        fontWeight: FontWeight.w800,
+                        letterSpacing: -0.3,
+                        color: AgileUiColors.text,
+                      ),
+                    ),
+                  ],
                 ),
               ),
-              const SizedBox(height: 12),
-              Text(
-                l10n.settingsTitle,
-                style: const TextStyle(
-                  fontSize: 20,
-                  fontWeight: FontWeight.w700,
-                  color: AgileUiColors.text,
-                ),
-              ),
-            ],
-          ),
-        ),
-        ),
-        const SizedBox(height: 22),
+            ),
+            const SizedBox(height: 18),
 
         // Dual Core Card: UI Settings | Audio Settings (Fluid 5-Section Structure!)
         AgileSpringListItem(
@@ -851,7 +806,6 @@ class _AgileSettingsPageState extends ConsumerState<AgileSettingsPage>
     double bottomPad,
   ) {
     final accent = Theme.of(context).colorScheme.primary;
-    final strengthPct = (prefs.hapticStrength * 100).round().clamp(10, 100);
 
     return Column(
       children: [
@@ -1001,47 +955,47 @@ class _AgileSettingsPageState extends ConsumerState<AgileSettingsPage>
               ),
               const SizedBox(height: 12),
 
-              // Haptic Feedback + Strength Slider
-              _agileCard(
-                child: Column(
-                  children: [
-                    _agileSwitchRow(
-                      title: l10n.hapticFeedbackTitle,
-                      subtitle: l10n.hapticFeedbackSubtitle(
-                        enabled: prefs.hapticEnabled,
-                        percent: strengthPct,
-                      ),
-                      value: prefs.hapticEnabled,
-                      accent: accent,
-                      onChanged: (v) => unawaited(
-                        ref.read(uiPrefsProvider.notifier).setHapticEnabled(v),
-                      ),
+              // Reusable Global Haptic Tuning Component (D20 / D21)
+              WindChimeHapticTuner(
+                key: const ValueKey<String>('agile_haptic_tuner'),
+                accentColor: accent,
+                textPrimary: AgileUiColors.text,
+                textSecondary: AgileUiColors.textSub,
+                surfaceColor: AgileUiColors.dockBg,
+                borderColor: AgileUiColors.line,
+                borderRadius: 20,
+                padding: const EdgeInsets.all(16),
+                switchBuilder: (enabled, onChanged) => GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTap: () => onChanged(!enabled),
+                  child: AnimatedContainer(
+                    duration: const Duration(milliseconds: 220),
+                    curve: Curves.easeOutCubic,
+                    width: 46,
+                    height: 27,
+                    padding: const EdgeInsets.all(3),
+                    decoration: BoxDecoration(
+                      borderRadius: BorderRadius.circular(999),
+                      color: enabled
+                          ? accent
+                          : Colors.white.withValues(alpha: 0.18),
                     ),
-                    if (prefs.hapticEnabled) ...[
-                      const SizedBox(height: 6),
-                      Slider(
-                        value: prefs.hapticStrength.clamp(0.1, 1.0),
-                        min: 0.1,
-                        max: 1.0,
-                        onChanged: (v) {
-                          final snapped = (v * 100).round() / 100.0;
-                          final bucket = (snapped * 100).round() ~/ 5;
-                          ref
-                              .read(uiPrefsProvider.notifier)
-                              .setHapticStrengthPreview(snapped);
-                          if (bucket != _lastHapticBucket) {
-                            _lastHapticBucket = bucket;
-                            WindChimeHaptics.previewTapThrottled();
-                          }
-                        },
-                        onChangeEnd: (v) => unawaited(
-                          ref
-                              .read(uiPrefsProvider.notifier)
-                              .commitHapticStrength(v),
+                    child: AnimatedAlign(
+                      duration: const Duration(milliseconds: 260),
+                      curve: AgileUiMotion.springSnap,
+                      alignment: enabled
+                          ? Alignment.centerRight
+                          : Alignment.centerLeft,
+                      child: Container(
+                        width: 21,
+                        height: 21,
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          color: enabled ? Colors.black : AgileUiColors.text,
                         ),
                       ),
-                    ],
-                  ],
+                    ),
+                  ),
                 ),
               ),
               const SizedBox(height: 12),

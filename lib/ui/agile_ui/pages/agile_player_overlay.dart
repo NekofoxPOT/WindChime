@@ -15,10 +15,9 @@ import 'package:windchime/src/rust/api/commands/playback.dart' as rust_pb;
 import 'package:windchime/src/rust/api/dto.dart';
 import 'package:windchime/ui/agile_ui/agile_ui_theme.dart';
 import 'package:windchime/ui/agile_ui/widgets/agile_mini_disc_capsule.dart';
-import 'package:windchime/ui/fluid_ui/features/player/player_lyrics_stage.dart'
-    show findActiveLyricIndex;
-import 'package:windchime/ui/fluid_ui/theme/windchime_motion.dart';
-import 'package:windchime/ui/fluid_ui/widgets/racing_chevrons.dart';
+import 'package:windchime/core/utils/lyrics_sync.dart';
+import 'package:windchime/core/utils/windchime_formatters.dart';
+import 'package:windchime/ui/shared/racing_chevrons.dart';
 
 /// Fullscreen Player Overlay for `agile_ui` (灵动):
 ///

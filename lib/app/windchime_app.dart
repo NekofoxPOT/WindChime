@@ -1,15 +1,14 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:windchime/core/state/windchime_state.dart';
 import 'package:windchime/core/l10n/windchime_l10n.dart';
-import 'package:windchime/core/ui_host/windchime_ui_mode.dart';
-import 'package:windchime/ui/agile_ui/agile_ui_theme.dart';
-import 'package:windchime/ui/fluid_ui/theme/windchime_glass_theme.dart';
-import 'package:windchime/ui/fluid_ui/theme/windchime_motion.dart';
-import 'package:windchime/ui/native_ui/native_ui_theme.dart';
+import 'package:windchime/core/state/windchime_state.dart';
 import 'package:windchime/ui/ui_host_router.dart';
+import 'package:windchime/ui/windchime_ui_registry.dart';
 
 /// Root 100% Pure Native Flutter WindChime (铃音) Application.
+///
+/// Theme resolution is delegated 100% polymorphically to [WindChimeThemeEntry.buildTheme]
+/// so adding a future UI theme requires zero modifications here (D21).
 class WindChimeApp extends StatelessWidget {
   const WindChimeApp({
     super.key,
@@ -43,37 +42,17 @@ class _WindChimeThemedRoot extends ConsumerWidget {
     );
     final l10n = ref.watch(windChimeL10nProvider);
 
-    final ThemeData themeData;
-    final Duration themeAnimDuration;
-    if (uiMode == WindChimeUiMode.native) {
-      // Low-overhead pure-black official Material 3 theme: never rebuilds on album cover luminance!
-      final accent = ref.watch(uiPrefsProvider.select((s) => s.accentColor));
-      themeData = buildNativeUiThemeData(
-        accentColor: accent,
-        systemFontFamily: systemFontFamily,
-      );
-      themeAnimDuration = const Duration(milliseconds: 160);
-    } else if (uiMode == WindChimeUiMode.agile) {
-      final accent = ref.watch(uiPrefsProvider.select((s) => s.accentColor));
-      themeData = buildAgileUiThemeData(
-        accentColor: accent,
-        systemFontFamily: systemFontFamily,
-      );
-      themeAnimDuration = const Duration(milliseconds: 180);
-    } else {
-      final glassTheme = ref.watch(windChimeGlassThemeProvider);
-      themeData = buildWindChimeThemeData(
-        glassTheme,
-        systemFontFamily: systemFontFamily,
-      );
-      themeAnimDuration = WindChimeMotion.standard;
-    }
+    final entry = WindChimeUiRegistry.entryFor(uiMode);
+    final resolvedTheme = entry.buildTheme(
+      ref,
+      systemFontFamily: systemFontFamily,
+    );
 
     return MaterialApp(
       title: l10n.appName,
       debugShowCheckedModeBanner: false,
-      theme: themeData,
-      themeAnimationDuration: themeAnimDuration,
+      theme: resolvedTheme.themeData,
+      themeAnimationDuration: resolvedTheme.animationDuration,
       themeAnimationCurve: Curves.ease,
       home: WindChimeUiHostRouter(autoStartEngine: autoStartEngine),
     );

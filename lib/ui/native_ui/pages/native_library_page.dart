@@ -13,7 +13,7 @@ import 'package:windchime/core/state/windchime_state.dart';
 import 'package:windchime/src/rust/api/commands/library.dart' as rust_lib;
 import 'package:windchime/src/rust/api/commands/playback.dart' as rust_pb;
 import 'package:windchime/src/rust/api/dto.dart';
-import 'package:windchime/ui/fluid_ui/theme/windchime_motion.dart';
+import 'package:windchime/core/utils/windchime_formatters.dart';
 import 'package:windchime/ui/native_ui/native_ui_theme.dart';
 import 'package:windchime/ui/shared/playlist_cover_collage.dart';
 

@@ -9,9 +9,9 @@ import 'package:windchime/core/l10n/windchime_l10n.dart';
 import 'package:windchime/core/platform/windchime_haptics.dart';
 import 'package:windchime/core/state/windchime_state.dart';
 import 'package:windchime/ui/agile_ui/agile_ui_theme.dart';
-import 'package:windchime/ui/fluid_ui/theme/windchime_motion.dart';
-import 'package:windchime/ui/fluid_ui/widgets/feather_mask.dart';
-import 'package:windchime/ui/fluid_ui/widgets/marquee_text.dart';
+import 'package:windchime/core/utils/windchime_formatters.dart';
+import 'package:windchime/ui/shared/feather_mask.dart';
+import 'package:windchime/ui/shared/marquee_text.dart';
 
 /// Shared interactive Play Disc / Title-Expanded Detail Pill used by both the
 /// `agile_ui` bottom dock and the fullscreen Apple Music Lyrics Mode (`灵动 #5`).
