@@ -50,8 +50,6 @@ class _AgileLibraryPageState extends ConsumerState<AgileLibraryPage>
   static const double _songRowExtent = 62.0;
   static const double _groupRowExtent = 66.0;
 
-  final ScrollController _scrollController = ScrollController();
-  late final AgileSpringScrollController _springScroll;
   final TextEditingController _searchCtrl = TextEditingController();
   Timer? _searchDebounce;
 
@@ -60,6 +58,12 @@ class _AgileLibraryPageState extends ConsumerState<AgileLibraryPage>
   String? _error;
   String _lastLoadKey = '';
   int _loadEpoch = 0;
+
+  // Directional 一镜到底 transition tracking across Library tabs & drill-downs
+  LibraryTabId _lastTransitionTab = LibraryTabId.all;
+  int _lastDrillDepth = 0;
+  int _contentSlideDir = 1;
+  bool _contentIsDrill = false;
 
   /// Atomic rendered snapshot (prevents 1-frame blank/empty flash when switching tabs or sub-items — Agile #8!).
   _AgileLibViewSnapshot? _displayed;
@@ -74,19 +78,8 @@ class _AgileLibraryPageState extends ConsumerState<AgileLibraryPage>
   bool get wantKeepAlive => true;
 
   @override
-  void initState() {
-    super.initState();
-    _springScroll = AgileSpringScrollController(
-      vsync: this,
-      scrollController: _scrollController,
-    );
-  }
-
-  @override
   void dispose() {
     _searchDebounce?.cancel();
-    _springScroll.dispose();
-    _scrollController.dispose();
     _searchCtrl.dispose();
     super.dispose();
   }
@@ -373,7 +366,7 @@ class _AgileLibraryPageState extends ConsumerState<AgileLibraryPage>
     VoidCallback onPlayNow,
   ) {
     WindChimeHaptics.tap();
-    showModalBottomSheet<void>(
+    showAgileSpringModalSheet<void>(
       context: context,
       isScrollControlled: true,
       builder: (_) => _AgileSongInfoSheet(
@@ -484,7 +477,7 @@ class _AgileLibraryPageState extends ConsumerState<AgileLibraryPage>
     LibraryDrillDown? drill,
   ) {
     final l10n = ref.read(windChimeL10nProvider);
-    showModalBottomSheet<void>(
+    showAgileSpringModalSheet<void>(
       context: context,
       builder: (ctx) => SafeArea(
         child: Padding(
@@ -630,21 +623,24 @@ class _AgileLibraryPageState extends ConsumerState<AgileLibraryPage>
     required VoidCallback onTap,
     bool danger = false,
   }) {
-    return GestureDetector(
-      onTap: onTap,
-      child: Container(
-        height: 46,
-        decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(14),
-          color: danger ? AgileUiColors.dangerBg : AgileUiColors.surface,
-        ),
-        alignment: Alignment.center,
-        child: Text(
-          label,
-          style: TextStyle(
-            fontSize: 14.5,
-            fontWeight: FontWeight.w600,
-            color: danger ? AgileUiColors.dangerText : AgileUiColors.text,
+    return AgileSpringPress(
+      pressedScale: 0.95,
+      child: GestureDetector(
+        onTap: onTap,
+        child: Container(
+          height: 46,
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(14),
+            color: danger ? AgileUiColors.dangerBg : AgileUiColors.surface,
+          ),
+          alignment: Alignment.center,
+          child: Text(
+            label,
+            style: TextStyle(
+              fontSize: 14.5,
+              fontWeight: FontWeight.w600,
+              color: danger ? AgileUiColors.dangerText : AgileUiColors.text,
+            ),
           ),
         ),
       ),
@@ -681,6 +677,33 @@ class _AgileLibraryPageState extends ConsumerState<AgileLibraryPage>
         ? activeTab
         : (visibleTabs.isNotEmpty ? visibleTabs.first : LibraryTabId.all);
 
+    final int nextDrillDepth = drill == null
+        ? 0
+        : (drill.groupId != null
+              ? drill.folderStack.length + 1
+              : drill.folderStack.length);
+    if (effectiveTab != _lastTransitionTab ||
+        nextDrillDepth != _lastDrillDepth) {
+      if (effectiveTab == _lastTransitionTab &&
+          nextDrillDepth != _lastDrillDepth) {
+        _contentIsDrill = true;
+        _contentSlideDir = nextDrillDepth > _lastDrillDepth ? 1 : -1;
+      } else if (nextDrillDepth > 0 && _lastDrillDepth == 0) {
+        _contentIsDrill = true;
+        _contentSlideDir = 1;
+      } else if (nextDrillDepth == 0 && _lastDrillDepth > 0) {
+        _contentIsDrill = true;
+        _contentSlideDir = -1;
+      } else {
+        final prevIdx = visibleTabs.indexOf(_lastTransitionTab);
+        final nextIdx = visibleTabs.indexOf(effectiveTab);
+        _contentIsDrill = false;
+        _contentSlideDir = (nextIdx >= prevIdx) ? 1 : -1;
+      }
+      _lastTransitionTab = effectiveTab;
+      _lastDrillDepth = nextDrillDepth;
+    }
+
     final nextKey = _computeLoadKey(effectiveTab, drill, sync, engineReady);
     if (engineReady && nextKey != _lastLoadKey) {
       _lastLoadKey = nextKey;
@@ -709,193 +732,286 @@ class _AgileLibraryPageState extends ConsumerState<AgileLibraryPage>
           children: [
             Column(
               children: [
-                // `.page_header`: bold 26px `文件管理` + Search + `⋮` More
+                // `.page_header`: bold 26px `文件管理` + Search + `⋮` More (smoothly animated!)
                 Padding(
                   padding: EdgeInsets.fromLTRB(22, topPad + 8, 16, 6),
-                  child: Row(
-                    children: [
-                      if (searchOpen) ...[
-                        AgileIconButton(
-                          icon: Icons.arrow_back_rounded,
-                          onTap: () {
-                            _searchCtrl.clear();
-                            setState(() {
-                              _searchResult = null;
-                              _searching = false;
-                            });
-                            ref
-                                .read(shellNavigationProvider.notifier)
-                                .setLibrarySearchOpen(false);
-                          },
+                  child: AnimatedSwitcher(
+                    duration: const Duration(milliseconds: 240),
+                    switchInCurve: Curves.linear,
+                    switchOutCurve: Curves.linear,
+                    transitionBuilder: (child, anim) {
+                      final fade = CurvedAnimation(
+                        parent: anim,
+                        curve: Curves.easeOut,
+                        reverseCurve: Curves.easeIn,
+                      );
+                      final slide = CurvedAnimation(
+                        parent: anim,
+                        curve: AgileUiMotion.springOvershoot,
+                        reverseCurve: Curves.easeInCubic,
+                      );
+                      return FadeTransition(
+                        opacity: fade,
+                        child: SlideTransition(
+                          position: Tween<Offset>(
+                            begin: const Offset(0.04, 0),
+                            end: Offset.zero,
+                          ).animate(slide),
+                          child: child,
                         ),
-                        const SizedBox(width: 4),
-                        Expanded(
-                          child: TextField(
-                            controller: _searchCtrl,
-                            autofocus: true,
-                            style: const TextStyle(
-                              fontSize: 16,
-                              color: AgileUiColors.text,
+                      );
+                    },
+                    child: searchOpen
+                        ? Row(
+                            key: const ValueKey<String>(
+                              'agile_lib_header_search',
                             ),
-                            decoration: InputDecoration(
-                              isDense: true,
-                              border: InputBorder.none,
-                              hintText: l10n.searchInputHint,
-                              hintStyle: const TextStyle(
-                                fontSize: 15,
-                                color: AgileUiColors.textSub,
+                            children: [
+                              AgileIconButton(
+                                icon: Icons.arrow_back_rounded,
+                                onTap: () {
+                                  _searchCtrl.clear();
+                                  setState(() {
+                                    _searchResult = null;
+                                    _searching = false;
+                                  });
+                                  ref
+                                      .read(shellNavigationProvider.notifier)
+                                      .setLibrarySearchOpen(false);
+                                },
                               ),
+                              const SizedBox(width: 4),
+                              Expanded(
+                                child: TextField(
+                                  controller: _searchCtrl,
+                                  autofocus: true,
+                                  style: const TextStyle(
+                                    fontSize: 16,
+                                    color: AgileUiColors.text,
+                                  ),
+                                  decoration: InputDecoration(
+                                    isDense: true,
+                                    border: InputBorder.none,
+                                    hintText: l10n.searchInputHint,
+                                    hintStyle: const TextStyle(
+                                      fontSize: 15,
+                                      color: AgileUiColors.textSub,
+                                    ),
+                                  ),
+                                  onChanged: _scheduleSearch,
+                                ),
+                              ),
+                              if (_searchCtrl.text.isNotEmpty)
+                                AgileIconButton(
+                                  icon: Icons.close_rounded,
+                                  iconSize: 20,
+                                  onTap: () {
+                                    _searchCtrl.clear();
+                                    _scheduleSearch('');
+                                  },
+                                ),
+                            ],
+                          )
+                        : Row(
+                            key: const ValueKey<String>(
+                              'agile_lib_header_title',
                             ),
-                            onChanged: _scheduleSearch,
+                            children: [
+                              Expanded(
+                                child: Text(
+                                  l10n.isEn ? 'Files' : '文件管理',
+                                  style: const TextStyle(
+                                    fontSize: 26,
+                                    fontWeight: FontWeight.w700,
+                                    letterSpacing: 0.2,
+                                    color: AgileUiColors.text,
+                                  ),
+                                ),
+                              ),
+                              AgileIconButton(
+                                icon: Icons.search_rounded,
+                                iconSize: 22,
+                                semanticLabel: l10n.searchLibrarySemantic,
+                                onTap: () {
+                                  WindChimeHaptics.tap();
+                                  setState(() => _moreMenuOpen = false);
+                                  ref
+                                      .read(shellNavigationProvider.notifier)
+                                      .setLibrarySearchOpen(true);
+                                },
+                              ),
+                              AgileIconButton(
+                                key: const ValueKey<String>(
+                                  'agile_library_more_btn',
+                                ),
+                                icon: Icons.more_vert_rounded,
+                                iconSize: 22,
+                                onTap: () {
+                                  WindChimeHaptics.tap();
+                                  setState(() => _moreMenuOpen = !_moreMenuOpen);
+                                },
+                              ),
+                            ],
                           ),
-                        ),
-                        if (_searchCtrl.text.isNotEmpty)
-                          AgileIconButton(
-                            icon: Icons.close_rounded,
-                            iconSize: 20,
-                            onTap: () {
-                              _searchCtrl.clear();
-                              _scheduleSearch('');
-                            },
-                          ),
-                      ] else ...[
-                        Expanded(
-                          child: Text(
-                            l10n.isEn ? 'Files' : '文件管理',
-                            style: const TextStyle(
-                              fontSize: 26,
-                              fontWeight: FontWeight.w700,
-                              letterSpacing: 0.2,
-                              color: AgileUiColors.text,
-                            ),
-                          ),
-                        ),
-                        AgileIconButton(
-                          icon: Icons.search_rounded,
-                          iconSize: 22,
-                          semanticLabel: l10n.searchLibrarySemantic,
-                          onTap: () {
-                            WindChimeHaptics.tap();
-                            setState(() => _moreMenuOpen = false);
-                            ref
-                                .read(shellNavigationProvider.notifier)
-                                .setLibrarySearchOpen(true);
-                          },
-                        ),
-                        AgileIconButton(
-                          icon: Icons.more_vert_rounded,
-                          iconSize: 22,
-                          onTap: () {
-                            WindChimeHaptics.tap();
-                            setState(() => _moreMenuOpen = !_moreMenuOpen);
-                          },
-                        ),
-                      ],
-                    ],
                   ),
                 ),
 
                 // `.sub_header` when inside group/folder; otherwise `.file_tab_bar`
                 if (!searchOpen)
-                  if (drill != null)
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(10, 2, 14, 4),
-                      child: Row(
-                        children: [
-                          AgileIconButton(
-                            icon: Icons.chevron_left_rounded,
-                            iconSize: 26,
-                            onTap: () {
-                              WindChimeHaptics.tap();
-                              if (drill.tab == LibraryTabId.folders &&
-                                  drill.folderStack.length > 1) {
-                                ref
-                                    .read(shellNavigationProvider.notifier)
-                                    .jumpFolderBreadcrumb(
-                                      drill.folderStack.length - 2,
-                                    );
-                              } else {
-                                ref
-                                    .read(shellNavigationProvider.notifier)
-                                    .consumeBack();
-                              }
-                            },
-                          ),
-                          const SizedBox(width: 4),
-                          Expanded(
-                            child: Text(
-                              drill.folderStack.isNotEmpty
-                                  ? drill.folderStack
-                                        .map(
-                                          (p) =>
-                                              p
-                                                  .split(RegExp(r'[/\\]'))
-                                                  .where((s) => s.isNotEmpty)
-                                                  .lastOrNull ??
-                                              p,
-                                        )
-                                        .join(' / ')
-                                  : drill.title,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(
-                                fontSize: 15,
-                                fontWeight: FontWeight.w600,
-                                color: AgileUiColors.text,
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                    )
-                  else
-                    SizedBox(
-                      height: 44,
-                      child: ListView.separated(
-                        scrollDirection: Axis.horizontal,
-                        padding: const EdgeInsets.fromLTRB(18, 4, 18, 8),
-                        itemCount: visibleTabs.length,
-                        separatorBuilder: (_, _) => const SizedBox(width: 8),
-                        itemBuilder: (context, index) {
-                          final tab = visibleTabs[index];
-                          final active = tab == effectiveTab;
-                          return GestureDetector(
-                            onTap: () {
-                              WindChimeHaptics.tap();
-                              ref
-                                  .read(shellNavigationProvider.notifier)
-                                  .selectLibraryTab(tab);
-                            },
-                            child: AnimatedContainer(
-                              duration: const Duration(milliseconds: 150),
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 14,
-                                vertical: 7,
-                              ),
-                              decoration: BoxDecoration(
-                                borderRadius: BorderRadius.circular(999),
-                                color: active
-                                    ? AgileUiColors.text
-                                    : AgileUiColors.surface,
-                              ),
-                              alignment: Alignment.center,
-                              child: Text(
-                                l10n.libraryTabLabel(tab),
-                                style: TextStyle(
-                                  fontSize: 13,
-                                  fontWeight: active
-                                      ? FontWeight.w600
-                                      : FontWeight.w500,
-                                  color: active
-                                      ? const Color(0xFF000000)
-                                      : AgileUiColors.textSub,
+                  AnimatedSwitcher(
+                    duration: const Duration(milliseconds: 260),
+                    switchInCurve: Curves.linear,
+                    switchOutCurve: Curves.linear,
+                    transitionBuilder: (child, anim) {
+                      final fade = CurvedAnimation(
+                        parent: anim,
+                        curve: Curves.easeOut,
+                        reverseCurve: Curves.easeIn,
+                      );
+                      final slide = CurvedAnimation(
+                        parent: anim,
+                        curve: AgileUiMotion.springOvershoot,
+                        reverseCurve: Curves.easeInCubic,
+                      );
+                      return FadeTransition(
+                        opacity: fade,
+                        child: SlideTransition(
+                          position: Tween<Offset>(
+                            begin: Offset(_contentSlideDir * 0.08, 0),
+                            end: Offset.zero,
+                          ).animate(slide),
+                          child: child,
+                        ),
+                      );
+                    },
+                    child: drill != null
+                        ? Padding(
+                            key: const ValueKey<String>('agile_lib_subheader'),
+                            padding: const EdgeInsets.fromLTRB(10, 2, 14, 4),
+                            child: Row(
+                              children: [
+                                AgileIconButton(
+                                  icon: Icons.chevron_left_rounded,
+                                  iconSize: 26,
+                                  onTap: () {
+                                    WindChimeHaptics.tap();
+                                    if (drill.tab == LibraryTabId.folders &&
+                                        drill.folderStack.length > 1) {
+                                      ref
+                                          .read(
+                                            shellNavigationProvider.notifier,
+                                          )
+                                          .jumpFolderBreadcrumb(
+                                            drill.folderStack.length - 2,
+                                          );
+                                    } else {
+                                      ref
+                                          .read(
+                                            shellNavigationProvider.notifier,
+                                          )
+                                          .consumeBack();
+                                    }
+                                  },
                                 ),
-                              ),
+                                const SizedBox(width: 4),
+                                Expanded(
+                                  child: Text(
+                                    drill.folderStack.isNotEmpty
+                                        ? drill.folderStack
+                                              .map(
+                                                (p) =>
+                                                    p
+                                                        .split(RegExp(r'[/\\]'))
+                                                        .where(
+                                                          (s) => s.isNotEmpty,
+                                                        )
+                                                        .lastOrNull ??
+                                                    p,
+                                              )
+                                              .join(' / ')
+                                        : drill.title,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(
+                                      fontSize: 15,
+                                      fontWeight: FontWeight.w600,
+                                      color: AgileUiColors.text,
+                                    ),
+                                  ),
+                                ),
+                              ],
                             ),
-                          );
-                        },
-                      ),
-                    ),
+                          )
+                        : SizedBox(
+                            key: const ValueKey<String>('agile_lib_tabbar'),
+                            height: 44,
+                            child: ListView.separated(
+                              scrollDirection: Axis.horizontal,
+                              physics: const BouncingScrollPhysics(
+                                parent: AlwaysScrollableScrollPhysics(),
+                              ),
+                              padding: const EdgeInsets.fromLTRB(18, 4, 18, 8),
+                              itemCount: visibleTabs.length,
+                              separatorBuilder: (_, _) =>
+                                  const SizedBox(width: 8),
+                              itemBuilder: (context, index) {
+                                final tab = visibleTabs[index];
+                                final active = tab == effectiveTab;
+                                return AgileSpringPress(
+                                  pressedScale: 0.92,
+                                  child: GestureDetector(
+                                    onTap: () {
+                                      WindChimeHaptics.tap();
+                                      ref
+                                          .read(
+                                            shellNavigationProvider.notifier,
+                                          )
+                                          .selectLibraryTab(tab);
+                                    },
+                                    child: AnimatedScale(
+                                      scale: active ? 1.04 : 1.0,
+                                      duration: const Duration(
+                                        milliseconds: 240,
+                                      ),
+                                      curve: AgileUiMotion.springSnap,
+                                      child: AnimatedContainer(
+                                        duration: const Duration(
+                                          milliseconds: 220,
+                                        ),
+                                        curve: AgileUiMotion.springOvershoot,
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 14,
+                                          vertical: 7,
+                                        ),
+                                        decoration: BoxDecoration(
+                                          borderRadius: BorderRadius.circular(
+                                            999,
+                                          ),
+                                          color: active
+                                              ? AgileUiColors.text
+                                              : AgileUiColors.surface,
+                                        ),
+                                        alignment: Alignment.center,
+                                        child: Text(
+                                          l10n.libraryTabLabel(tab),
+                                          style: TextStyle(
+                                            fontSize: 13,
+                                            fontWeight: active
+                                                ? FontWeight.w600
+                                                : FontWeight.w500,
+                                            color: active
+                                                ? const Color(0xFF000000)
+                                                : AgileUiColors.textSub,
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                );
+                              },
+                            ),
+                          ),
+                  ),
 
                 if (sync.scanning)
                   LinearProgressIndicator(
@@ -907,7 +1023,7 @@ class _AgileLibraryPageState extends ConsumerState<AgileLibraryPage>
                     valueColor: AlwaysStoppedAnimation<Color>(accent),
                   ),
 
-                // Main scrollable list
+                // Main scrollable list with directional 一镜到底 spring transitions
                 Expanded(
                   child: searchOpen
                       ? _buildSearchBody(
@@ -916,7 +1032,7 @@ class _AgileLibraryPageState extends ConsumerState<AgileLibraryPage>
                           currentTrackId,
                           bottomPad,
                         )
-                      : _buildContentBody(
+                      : _buildContentSwitcher(
                           effectiveTab,
                           drill,
                           l10n,
@@ -928,57 +1044,75 @@ class _AgileLibraryPageState extends ConsumerState<AgileLibraryPage>
               ],
             ),
 
-            // Top-right `#file_more_menu` dropdown (`#1C1C1E`)
-            if (_moreMenuOpen)
-              Positioned(
-                top: topPad + 54,
-                right: 16,
-                child: Container(
-                  width: 156,
-                  padding: const EdgeInsets.all(6),
-                  decoration: BoxDecoration(
-                    color: AgileUiColors.menuBg,
-                    borderRadius: BorderRadius.circular(14),
-                    border: Border.all(color: AgileUiColors.line, width: 1.0),
-                    boxShadow: const [
-                      BoxShadow(
-                        color: Color.fromRGBO(0, 0, 0, 0.60),
-                        offset: Offset(0, 12),
-                        blurRadius: 40,
+            // Top-right `#file_more_menu` origin-anchored spring dropdown (`#1C1C1E`)
+            Positioned(
+              top: topPad + 54,
+              right: 16,
+              child: IgnorePointer(
+                ignoring: !_moreMenuOpen,
+                child: AnimatedOpacity(
+                  opacity: _moreMenuOpen ? 1.0 : 0.0,
+                  duration: const Duration(milliseconds: 160),
+                  child: AnimatedScale(
+                    alignment: Alignment.topRight,
+                    scale: _moreMenuOpen ? 1.0 : 0.72,
+                    duration: Duration(milliseconds: _moreMenuOpen ? 280 : 180),
+                    curve: _moreMenuOpen
+                        ? AgileUiMotion.springSnap
+                        : Curves.easeInCubic,
+                    child: Container(
+                      key: const ValueKey<String>('agile_library_more_menu'),
+                      width: 156,
+                      padding: const EdgeInsets.all(6),
+                      decoration: BoxDecoration(
+                        color: AgileUiColors.menuBg,
+                        borderRadius: BorderRadius.circular(14),
+                        border: Border.all(
+                          color: AgileUiColors.line,
+                          width: 1.0,
+                        ),
+                        boxShadow: const [
+                          BoxShadow(
+                            color: Color.fromRGBO(0, 0, 0, 0.60),
+                            offset: Offset(0, 12),
+                            blurRadius: 40,
+                          ),
+                        ],
                       ),
-                    ],
-                  ),
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      _menuTile(
-                        Icons.add_rounded,
-                        l10n.createPlaylistBtn,
-                        () {
-                          setState(() => _moreMenuOpen = false);
-                          _openCreatePlaylistDialog(effectiveTab, drill);
-                        },
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          _menuTile(
+                            Icons.add_rounded,
+                            l10n.createPlaylistBtn,
+                            () {
+                              setState(() => _moreMenuOpen = false);
+                              _openCreatePlaylistDialog(effectiveTab, drill);
+                            },
+                          ),
+                          _menuTile(
+                            Icons.refresh_rounded,
+                            l10n.quickScan,
+                            () {
+                              setState(() => _moreMenuOpen = false);
+                              unawaited(rust_lib.startScan(fullRescan: false));
+                            },
+                          ),
+                          _menuTile(
+                            Icons.manage_search_rounded,
+                            l10n.fullRescan,
+                            () {
+                              setState(() => _moreMenuOpen = false);
+                              unawaited(rust_lib.startScan(fullRescan: true));
+                            },
+                          ),
+                        ],
                       ),
-                      _menuTile(
-                        Icons.refresh_rounded,
-                        l10n.quickScan,
-                        () {
-                          setState(() => _moreMenuOpen = false);
-                          unawaited(rust_lib.startScan(fullRescan: false));
-                        },
-                      ),
-                      _menuTile(
-                        Icons.manage_search_rounded,
-                        l10n.fullRescan,
-                        () {
-                          setState(() => _moreMenuOpen = false);
-                          unawaited(rust_lib.startScan(fullRescan: true));
-                        },
-                      ),
-                    ],
+                    ),
                   ),
                 ),
               ),
+            ),
           ],
         ),
       ),
@@ -986,24 +1120,30 @@ class _AgileLibraryPageState extends ConsumerState<AgileLibraryPage>
   }
 
   Widget _menuTile(IconData icon, String label, VoidCallback onTap) {
-    return InkWell(
-      borderRadius: BorderRadius.circular(10),
-      onTap: onTap,
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
-        child: Row(
-          children: [
-            Icon(icon, size: 18, color: AgileUiColors.textSub),
-            const SizedBox(width: 10),
-            Expanded(
-              child: Text(
-                label,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(fontSize: 14.5, color: AgileUiColors.text),
+    return AgileSpringPress(
+      pressedScale: 0.95,
+      child: InkWell(
+        borderRadius: BorderRadius.circular(10),
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
+          child: Row(
+            children: [
+              Icon(icon, size: 18, color: AgileUiColors.textSub),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontSize: 14.5,
+                    color: AgileUiColors.text,
+                  ),
+                ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );
@@ -1162,6 +1302,70 @@ class _AgileLibraryPageState extends ConsumerState<AgileLibraryPage>
     );
   }
 
+  Widget _buildContentSwitcher(
+    LibraryTabId requestedTab,
+    LibraryDrillDown? requestedDrill,
+    WindChimeL10n l10n,
+    Color accent,
+    int? currentTrackId,
+    double bottomPad,
+  ) {
+    final activeKey = _displayed != null
+        ? ValueKey<String>(_displayed!.slotKey)
+        : const ValueKey<String>('__agile_lib_initial__');
+    final int slideDir = _contentSlideDir;
+    final bool isDrill = _contentIsDrill;
+    return ClipRect(
+      child: AnimatedSwitcher(
+        duration: AgileUiMotion.subPageDuration,
+        reverseDuration: const Duration(milliseconds: 220),
+        switchInCurve: Curves.linear,
+        switchOutCurve: Curves.linear,
+        transitionBuilder: (child, anim) {
+          final isIncoming = child.key == activeKey;
+          final beginOffset = isIncoming
+              ? Offset(slideDir * (isDrill ? 0.16 : 0.10), 0)
+              : Offset(-slideDir * (isDrill ? 0.08 : 0.06), 0);
+          final beginScale = isIncoming ? (isDrill ? 0.96 : 0.985) : 0.96;
+          final fade = CurvedAnimation(
+            parent: anim,
+            curve: Curves.easeOut,
+            reverseCurve: Curves.easeIn,
+          );
+          final motion = CurvedAnimation(
+            parent: anim,
+            curve: AgileUiMotion.subPageCurve,
+            reverseCurve: Curves.easeInCubic,
+          );
+          return FadeTransition(
+            opacity: fade,
+            child: SlideTransition(
+              position: Tween<Offset>(
+                begin: beginOffset,
+                end: Offset.zero,
+              ).animate(motion),
+              child: ScaleTransition(
+                scale: Tween<double>(begin: beginScale, end: 1.0).animate(motion),
+                child: child,
+              ),
+            ),
+          );
+        },
+        child: KeyedSubtree(
+          key: activeKey,
+          child: _buildContentBody(
+            requestedTab,
+            requestedDrill,
+            l10n,
+            accent,
+            currentTrackId,
+            bottomPad,
+          ),
+        ),
+      ),
+    );
+  }
+
   Widget _buildContentBody(
     LibraryTabId requestedTab,
     LibraryDrillDown? requestedDrill,
@@ -1207,102 +1411,91 @@ class _AgileLibraryPageState extends ConsumerState<AgileLibraryPage>
       final folders = listing.folders;
       final pls = listing.playlists;
       final total = folders.length + pls.length + tracks.length;
-      return Listener(
-        behavior: HitTestBehavior.translucent,
-        onPointerDown: (e) => _springScroll.recordTouchAt(
-          localY: e.localPosition.dy,
-          itemExtent: _songRowExtent,
-          topOffset: 4.0,
-        ),
-        child: NotificationListener<ScrollNotification>(
-          onNotification: _springScroll.handleNotification,
-          child: AgileSpringScrollScope(
-            controller: _springScroll,
-            child: ListView.builder(
-              key: ValueKey<String>(snap.slotKey),
-              controller: _scrollController,
-              physics: const BouncingScrollPhysics(
-                parent: AlwaysScrollableScrollPhysics(),
-              ),
-              padding: EdgeInsets.fromLTRB(14, 4, 14, bottomPad),
-              itemCount: total,
-              itemBuilder: (context, index) {
-              if (index < folders.length) {
-                final f = folders[index];
-                return AgileSpringListItem(
-                  index: index,
-                  itemExtent: _groupRowExtent,
-                  topOffset: 4.0,
-                  child: _AgileGroupRow(
-                    icon: Icons.folder_outlined,
-                    name: f.name,
-                    sub: l10n.trackCountLabel(f.trackCount),
-                    onTap: () {
-                      WindChimeHaptics.tap();
-                      ref
-                          .read(shellNavigationProvider.notifier)
-                          .pushFolderPath(f.path, f.name);
-                    },
-                  ),
-                );
-              }
-              final pIdx = index - folders.length;
-              if (pIdx < pls.length) {
-                final p = pls[pIdx];
-                return AgileSpringListItem(
-                  index: index,
-                  itemExtent: _groupRowExtent,
-                  topOffset: 4.0,
-                  child: _AgileGroupRow(
-                    icon: Icons.queue_music_rounded,
-                    name: p.name,
-                    sub: l10n.trackCountLabel(p.trackCount),
-                    onTap: () {
-                      WindChimeHaptics.tap();
-                      ref
-                          .read(shellNavigationProvider.notifier)
-                          .pushLibraryGroup(
-                            LibraryTabId.playlists,
-                            '${p.playlistId}',
-                            p.name,
-                          );
-                    },
-                  ),
-                );
-              }
-              final tIdx = pIdx - pls.length;
-              final t = tracks[tIdx];
-              void play() => unawaited(
-                _playTrack(
-                  tab: tab,
-                  drill: drill,
-                  track: t,
-                  fallbackList: tracks,
-                  fallbackIndex: tIdx,
-                ),
-              );
+      return _AgileLibrarySpringViewport(
+        key: ValueKey<String>('vp_folders_${snap.slotKey}'),
+        recordItemExtent: _songRowExtent,
+        builder: (scrollCtrl, springCtrl) => ListView.builder(
+          controller: scrollCtrl,
+          physics: const BouncingScrollPhysics(
+            parent: AlwaysScrollableScrollPhysics(),
+          ),
+          padding: EdgeInsets.fromLTRB(14, 4, 14, bottomPad),
+          itemCount: total,
+          itemBuilder: (context, index) {
+            if (index < folders.length) {
+              final f = folders[index];
               return AgileSpringListItem(
                 index: index,
-                itemExtent: _songRowExtent,
+                itemExtent: _groupRowExtent,
                 topOffset: 4.0,
-                child: _AgileSongRow(
-                  index: tIdx,
-                  track: t,
-                  isPlaying: currentTrackId == t.id,
-                  accent: accent,
-                  l10n: l10n,
-                  onTap: play,
-                  onTapInfo: () => _openSongSheet(t, tab, drill, play),
+                child: _AgileGroupRow(
+                  icon: Icons.folder_outlined,
+                  name: f.name,
+                  sub: l10n.trackCountLabel(f.trackCount),
+                  onTap: () {
+                    WindChimeHaptics.tap();
+                    ref
+                        .read(shellNavigationProvider.notifier)
+                        .pushFolderPath(f.path, f.name);
+                  },
                 ),
               );
-            },
-          ),
-        ),
+            }
+            final pIdx = index - folders.length;
+            if (pIdx < pls.length) {
+              final p = pls[pIdx];
+              return AgileSpringListItem(
+                index: index,
+                itemExtent: _groupRowExtent,
+                topOffset: 4.0,
+                child: _AgileGroupRow(
+                  icon: Icons.queue_music_rounded,
+                  name: p.name,
+                  sub: l10n.trackCountLabel(p.trackCount),
+                  onTap: () {
+                    WindChimeHaptics.tap();
+                    ref
+                        .read(shellNavigationProvider.notifier)
+                        .pushLibraryGroup(
+                          LibraryTabId.playlists,
+                          '${p.playlistId}',
+                          p.name,
+                        );
+                  },
+                ),
+              );
+            }
+            final tIdx = pIdx - pls.length;
+            final t = tracks[tIdx];
+            void play() => unawaited(
+              _playTrack(
+                tab: tab,
+                drill: drill,
+                track: t,
+                fallbackList: tracks,
+                fallbackIndex: tIdx,
+              ),
+            );
+            return AgileSpringListItem(
+              index: index,
+              itemExtent: _songRowExtent,
+              topOffset: 4.0,
+              child: _AgileSongRow(
+                index: tIdx,
+                track: t,
+                isPlaying: currentTrackId == t.id,
+                accent: accent,
+                l10n: l10n,
+                onTap: play,
+                onTapInfo: () => _openSongSheet(t, tab, drill, play),
+              ),
+            );
+          },
         ),
       );
     }
 
-    // 2. Dual-zone Playlists view (with 2×2 four-tile album cover collage!)
+    // 2. Dual-zone Playlists view (with 2×2 four-tile album cover collage + EMUI spring scroll!)
     if (tab == LibraryTabId.playlists && drill == null) {
       final internal = playlists
           .where((p) => p.kind == PlaylistKindDto.internal)
@@ -1310,205 +1503,216 @@ class _AgileLibraryPageState extends ConsumerState<AgileLibraryPage>
       final external = playlists
           .where((p) => p.kind == PlaylistKindDto.external_)
           .toList(growable: false);
-      return ListView(
-        key: ValueKey<String>(snap.slotKey),
-        padding: EdgeInsets.fromLTRB(14, 4, 14, bottomPad),
-        children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(6, 6, 6, 10),
-            child: GestureDetector(
-              onTap: () => _openCreatePlaylistDialog(tab, drill),
-              child: Container(
-                height: 46,
-                decoration: BoxDecoration(
-                  color: AgileUiColors.surface,
-                  borderRadius: BorderRadius.circular(14),
-                  border: Border.all(color: AgileUiColors.line),
-                ),
-                child: Row(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    const Icon(
-                      Icons.add_rounded,
-                      size: 19,
-                      color: AgileUiColors.text,
-                    ),
-                    const SizedBox(width: 6),
-                    Text(
-                      l10n.createPlaylistBtn,
-                      style: const TextStyle(
-                        fontSize: 14,
-                        fontWeight: FontWeight.w600,
-                        color: AgileUiColors.text,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
+      return _AgileLibrarySpringViewport(
+        key: ValueKey<String>('vp_playlists_${snap.slotKey}'),
+        recordItemExtent: _groupRowExtent,
+        builder: (scrollCtrl, _) => ListView(
+          controller: scrollCtrl,
+          physics: const BouncingScrollPhysics(
+            parent: AlwaysScrollableScrollPhysics(),
           ),
-          if (internal.isEmpty && external.isEmpty)
+          padding: EdgeInsets.fromLTRB(14, 4, 14, bottomPad),
+          children: [
             Padding(
-              padding: const EdgeInsets.symmetric(vertical: 48),
-              child: Text(
-                l10n.noPlaylistsTitle,
-                textAlign: TextAlign.center,
-                style: const TextStyle(
-                  fontSize: 13,
-                  color: AgileUiColors.textSub,
-                ),
-              ),
-            ),
-          if (internal.isNotEmpty) ...[
-            _sectionLabel(l10n.internalPlaylistsSection),
-            for (final pl in internal)
-              _AgileGroupRow(
-                icon: Icons.queue_music_rounded,
-                iconColor: accent,
-                leadingOverride: WindChimePlaylistCoverCollage(
-                  coverPaths: pl.coverPaths,
-                  size: 46,
-                  borderRadius: 12,
-                  dividerColor: AgileUiColors.line,
-                  fallback: ColoredBox(
-                    color: AgileUiColors.surface,
-                    child: Center(
-                      child: Icon(
-                        Icons.queue_music_rounded,
-                        size: 22,
-                        color: accent,
-                      ),
+              padding: const EdgeInsets.fromLTRB(6, 6, 6, 10),
+              child: AgileSpringPress(
+                pressedScale: 0.96,
+                child: GestureDetector(
+                  onTap: () => _openCreatePlaylistDialog(tab, drill),
+                  child: Container(
+                    height: 46,
+                    decoration: BoxDecoration(
+                      color: AgileUiColors.surface,
+                      borderRadius: BorderRadius.circular(14),
+                      border: Border.all(color: AgileUiColors.line),
+                    ),
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        const Icon(
+                          Icons.add_rounded,
+                          size: 19,
+                          color: AgileUiColors.text,
+                        ),
+                        const SizedBox(width: 6),
+                        Text(
+                          l10n.createPlaylistBtn,
+                          style: const TextStyle(
+                            fontSize: 14,
+                            fontWeight: FontWeight.w600,
+                            color: AgileUiColors.text,
+                          ),
+                        ),
+                      ],
                     ),
                   ),
                 ),
-                name: pl.name,
-                sub: l10n.trackCountLabel(pl.trackCount),
-                trailing: Semantics(
-                  button: true,
-                  label: l10n.playlistDetailSemantic,
-                  child: Material(
-                    type: MaterialType.transparency,
-                    child: InkWell(
-                      key: ValueKey<String>('agile_playlist_detail_${pl.id}'),
-                      borderRadius: BorderRadius.circular(14),
-                      splashColor: AgileUiColors.surfaceActive,
-                      highlightColor: AgileUiColors.surface,
-                      onTap: () {
-                        WindChimeHaptics.tap();
-                        _openPlaylistMenu(pl, tab, drill);
-                      },
-                      child: const SizedBox(
-                        width: 48,
-                        height: 58,
+              ),
+            ),
+            if (internal.isEmpty && external.isEmpty)
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 48),
+                child: Text(
+                  l10n.noPlaylistsTitle,
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(
+                    fontSize: 13,
+                    color: AgileUiColors.textSub,
+                  ),
+                ),
+              ),
+            if (internal.isNotEmpty) ...[
+              _sectionLabel(l10n.internalPlaylistsSection),
+              for (int i = 0; i < internal.length; i++)
+                AgileSpringListItem(
+                  index: i + 1,
+                  child: _AgileGroupRow(
+                    icon: Icons.queue_music_rounded,
+                    iconColor: accent,
+                    leadingOverride: WindChimePlaylistCoverCollage(
+                      coverPaths: internal[i].coverPaths,
+                      size: 46,
+                      borderRadius: 12,
+                      dividerColor: AgileUiColors.line,
+                      fallback: ColoredBox(
+                        color: AgileUiColors.surface,
                         child: Center(
-                          child: WindChimeIcon(
-                            WindChimeIconData.fourDots,
-                            size: 19,
+                          child: Icon(
+                            Icons.queue_music_rounded,
+                            size: 22,
+                            color: accent,
+                          ),
+                        ),
+                      ),
+                    ),
+                    name: internal[i].name,
+                    sub: l10n.trackCountLabel(internal[i].trackCount),
+                    trailing: Semantics(
+                      button: true,
+                      label: l10n.playlistDetailSemantic,
+                      child: AgileSpringPress(
+                        pressedScale: 0.88,
+                        child: Material(
+                          type: MaterialType.transparency,
+                          child: InkWell(
+                            key: ValueKey<String>(
+                              'agile_playlist_detail_${internal[i].id}',
+                            ),
+                            borderRadius: BorderRadius.circular(14),
+                            splashColor: AgileUiColors.surfaceActive,
+                            highlightColor: AgileUiColors.surface,
+                            onTap: () {
+                              WindChimeHaptics.tap();
+                              _openPlaylistMenu(internal[i], tab, drill);
+                            },
+                            child: const SizedBox(
+                              width: 48,
+                              height: 58,
+                              child: Center(
+                                child: WindChimeIcon(
+                                  WindChimeIconData.fourDots,
+                                  size: 19,
+                                  color: AgileUiColors.textSub,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                    onTap: () {
+                      WindChimeHaptics.tap();
+                      ref
+                          .read(shellNavigationProvider.notifier)
+                          .pushLibraryGroup(
+                            LibraryTabId.playlists,
+                            '${internal[i].id}',
+                            internal[i].name,
+                          );
+                    },
+                  ),
+                ),
+            ],
+            if (external.isNotEmpty) ...[
+              _sectionLabel(l10n.externalPlaylistsSection),
+              for (int i = 0; i < external.length; i++)
+                AgileSpringListItem(
+                  index: internal.length + i + 2,
+                  child: _AgileGroupRow(
+                    icon: Icons.playlist_play_rounded,
+                    leadingOverride: WindChimePlaylistCoverCollage(
+                      coverPaths: external[i].coverPaths,
+                      size: 46,
+                      borderRadius: 12,
+                      dividerColor: AgileUiColors.line,
+                      fallback: const ColoredBox(
+                        color: AgileUiColors.surface,
+                        child: Center(
+                          child: Icon(
+                            Icons.playlist_play_rounded,
+                            size: 22,
                             color: AgileUiColors.textSub,
                           ),
                         ),
                       ),
                     ),
+                    name: external[i].name,
+                    sub: external[i].sourceLabel != null &&
+                            external[i].sourceLabel!.isNotEmpty
+                        ? '${l10n.playlistFromSource(external[i].sourceLabel!)} · ${l10n.trackCountLabel(external[i].trackCount)}'
+                        : l10n.trackCountLabel(external[i].trackCount),
+                    onTap: () {
+                      WindChimeHaptics.tap();
+                      ref
+                          .read(shellNavigationProvider.notifier)
+                          .pushLibraryGroup(
+                            LibraryTabId.playlists,
+                            '${external[i].id}',
+                            external[i].name,
+                          );
+                    },
                   ),
                 ),
-                onTap: () {
-                  WindChimeHaptics.tap();
-                  ref
-                      .read(shellNavigationProvider.notifier)
-                      .pushLibraryGroup(
-                        LibraryTabId.playlists,
-                        '${pl.id}',
-                        pl.name,
-                      );
-                },
-              ),
+            ],
           ],
-          if (external.isNotEmpty) ...[
-            _sectionLabel(l10n.externalPlaylistsSection),
-            for (final pl in external)
-              _AgileGroupRow(
-                icon: Icons.playlist_play_rounded,
-                leadingOverride: WindChimePlaylistCoverCollage(
-                  coverPaths: pl.coverPaths,
-                  size: 46,
-                  borderRadius: 12,
-                  dividerColor: AgileUiColors.line,
-                  fallback: const ColoredBox(
-                    color: AgileUiColors.surface,
-                    child: Center(
-                      child: Icon(
-                        Icons.playlist_play_rounded,
-                        size: 22,
-                        color: AgileUiColors.textSub,
-                      ),
-                    ),
-                  ),
-                ),
-                name: pl.name,
-                sub: pl.sourceLabel != null && pl.sourceLabel!.isNotEmpty
-                    ? '${l10n.playlistFromSource(pl.sourceLabel!)} · ${l10n.trackCountLabel(pl.trackCount)}'
-                    : l10n.trackCountLabel(pl.trackCount),
-                onTap: () {
-                  WindChimeHaptics.tap();
-                  ref
-                      .read(shellNavigationProvider.notifier)
-                      .pushLibraryGroup(
-                        LibraryTabId.playlists,
-                        '${pl.id}',
-                        pl.name,
-                      );
-                },
-              ),
-          ],
-        ],
+        ),
       );
     }
 
     // 3. Group rows (Artist / Album / AlbumArtist / Genre)
     if (groups.isNotEmpty) {
-      return Listener(
-        behavior: HitTestBehavior.translucent,
-        onPointerDown: (e) => _springScroll.recordTouchAt(
-          localY: e.localPosition.dy,
-          itemExtent: _groupRowExtent,
-          topOffset: 4.0,
-        ),
-        child: NotificationListener<ScrollNotification>(
-          onNotification: _springScroll.handleNotification,
-          child: AgileSpringScrollScope(
-            controller: _springScroll,
-            child: ListView.builder(
-              key: ValueKey<String>(snap.slotKey),
-              controller: _scrollController,
-              physics: const BouncingScrollPhysics(
-                parent: AlwaysScrollableScrollPhysics(),
-              ),
-              padding: EdgeInsets.fromLTRB(14, 4, 14, bottomPad),
-              itemExtent: _groupRowExtent,
-              itemCount: groups.length,
-              itemBuilder: (context, index) {
-              final g = groups[index];
-              final title = l10n.localizeGroupTitle(tab, g.title);
-              return AgileSpringListItem(
-                index: index,
-                itemExtent: _groupRowExtent,
-                topOffset: 4.0,
-                child: _AgileGroupRow(
-                  icon: _groupIconFor(tab),
-                  name: title,
-                  sub:
-                      '${l10n.libraryTabLabel(tab)} · ${l10n.trackCountLabel(g.trackCount)}',
-                  onTap: () {
-                    WindChimeHaptics.tap();
-                    ref
-                        .read(shellNavigationProvider.notifier)
-                        .pushLibraryGroup(tab, g.id, title);
-                  },
-                ),
-              );
-            },
+      return _AgileLibrarySpringViewport(
+        key: ValueKey<String>('vp_groups_${snap.slotKey}'),
+        recordItemExtent: _groupRowExtent,
+        builder: (scrollCtrl, _) => ListView.builder(
+          controller: scrollCtrl,
+          physics: const BouncingScrollPhysics(
+            parent: AlwaysScrollableScrollPhysics(),
           ),
-        ),
+          padding: EdgeInsets.fromLTRB(14, 4, 14, bottomPad),
+          itemExtent: _groupRowExtent,
+          itemCount: groups.length,
+          itemBuilder: (context, index) {
+            final g = groups[index];
+            final title = l10n.localizeGroupTitle(tab, g.title);
+            return AgileSpringListItem(
+              index: index,
+              itemExtent: _groupRowExtent,
+              topOffset: 4.0,
+              child: _AgileGroupRow(
+                icon: _groupIconFor(tab),
+                name: title,
+                sub:
+                    '${l10n.libraryTabLabel(tab)} · ${l10n.trackCountLabel(g.trackCount)}',
+                onTap: () {
+                  WindChimeHaptics.tap();
+                  ref
+                      .read(shellNavigationProvider.notifier)
+                      .pushLibraryGroup(tab, g.id, title);
+                },
+              ),
+            );
+          },
         ),
       );
     }
@@ -1527,62 +1731,48 @@ class _AgileLibraryPageState extends ConsumerState<AgileLibraryPage>
       );
     }
 
-    return Listener(
-      behavior: HitTestBehavior.translucent,
-      onPointerDown: (e) => _springScroll.recordTouchAt(
-        localY: e.localPosition.dy,
-        itemExtent: _songRowExtent,
-        topOffset: 4.0,
-      ),
-      child: NotificationListener<ScrollNotification>(
-        onNotification: (n) {
-          _springScroll.handleNotification(n);
-          if (hasMoreTracks &&
-              !_loading &&
-              n.metrics.pixels >= n.metrics.maxScrollExtent - 320) {
-            unawaited(_loadView(tab: tab, drill: drill, append: true));
-          }
-          return false;
-        },
-        child: AgileSpringScrollScope(
-          controller: _springScroll,
-          child: ListView.builder(
-            key: ValueKey<String>(snap.slotKey),
-            controller: _scrollController,
-            physics: const BouncingScrollPhysics(
-              parent: AlwaysScrollableScrollPhysics(),
-            ),
-            padding: EdgeInsets.fromLTRB(14, 4, 14, bottomPad),
-            itemExtent: _songRowExtent,
-            itemCount: tracks.length,
-            itemBuilder: (context, index) {
-              final t = tracks[index];
-              void play() => unawaited(
-                _playTrack(
-                  tab: tab,
-                  drill: drill,
-                  track: t,
-                  fallbackList: tracks,
-                  fallbackIndex: index,
-                ),
-              );
-              return AgileSpringListItem(
-                index: index,
-                itemExtent: _songRowExtent,
-                topOffset: 4.0,
-                child: _AgileSongRow(
-                  index: index,
-                  track: t,
-                  isPlaying: currentTrackId == t.id,
-                  accent: accent,
-                  l10n: l10n,
-                  onTap: play,
-                  onTapInfo: () => _openSongSheet(t, tab, drill, play),
-                ),
-              );
-            },
-          ),
+    return _AgileLibrarySpringViewport(
+      key: ValueKey<String>('vp_tracks_${snap.slotKey}'),
+      recordItemExtent: _songRowExtent,
+      onNearBottom: () {
+        if (hasMoreTracks && !_loading) {
+          unawaited(_loadView(tab: tab, drill: drill, append: true));
+        }
+      },
+      builder: (scrollCtrl, _) => ListView.builder(
+        controller: scrollCtrl,
+        physics: const BouncingScrollPhysics(
+          parent: AlwaysScrollableScrollPhysics(),
         ),
+        padding: EdgeInsets.fromLTRB(14, 4, 14, bottomPad),
+        itemExtent: _songRowExtent,
+        itemCount: tracks.length,
+        itemBuilder: (context, index) {
+          final t = tracks[index];
+          void play() => unawaited(
+            _playTrack(
+              tab: tab,
+              drill: drill,
+              track: t,
+              fallbackList: tracks,
+              fallbackIndex: index,
+            ),
+          );
+          return AgileSpringListItem(
+            index: index,
+            itemExtent: _songRowExtent,
+            topOffset: 4.0,
+            child: _AgileSongRow(
+              index: index,
+              track: t,
+              isPlaying: currentTrackId == t.id,
+              accent: accent,
+              l10n: l10n,
+              onTap: play,
+              onTapInfo: () => _openSongSheet(t, tab, drill, play),
+            ),
+          );
+        },
       ),
     );
   }
@@ -1632,29 +1822,106 @@ class _AgileLibraryPageState extends ConsumerState<AgileLibraryPage>
             ),
             if (showFolderAction) ...[
               const SizedBox(height: 16),
-              GestureDetector(
-                onTap: widget.onOpenSettingsFolders,
-                child: Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 18,
-                    vertical: 11,
-                  ),
-                  decoration: BoxDecoration(
-                    color: AgileUiColors.text,
-                    borderRadius: BorderRadius.circular(14),
-                  ),
-                  child: Text(
-                    l10n.goToAddFolders,
-                    style: const TextStyle(
-                      fontSize: 13.5,
-                      fontWeight: FontWeight.w600,
-                      color: Color(0xFF000000),
+              AgileSpringPress(
+                pressedScale: 0.94,
+                child: GestureDetector(
+                  onTap: widget.onOpenSettingsFolders,
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 18,
+                      vertical: 11,
+                    ),
+                    decoration: BoxDecoration(
+                      color: AgileUiColors.text,
+                      borderRadius: BorderRadius.circular(14),
+                    ),
+                    child: Text(
+                      l10n.goToAddFolders,
+                      style: const TextStyle(
+                        fontSize: 13.5,
+                        fontWeight: FontWeight.w600,
+                        color: Color(0xFF000000),
+                      ),
                     ),
                   ),
                 ),
               ),
             ],
           ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Owns an isolated [ScrollController] + [AgileSpringScrollController] per Library
+/// view so `AnimatedSwitcher` can cross-animate outgoing and incoming lists smoothly
+/// with zero `ScrollController attached to multiple scroll views` exceptions.
+class _AgileLibrarySpringViewport extends StatefulWidget {
+  const _AgileLibrarySpringViewport({
+    super.key,
+    required this.recordItemExtent,
+    required this.builder,
+    this.onNearBottom,
+  });
+
+  final double recordItemExtent;
+  final Widget Function(
+    ScrollController scrollController,
+    AgileSpringScrollController springController,
+  ) builder;
+  final VoidCallback? onNearBottom;
+
+  @override
+  State<_AgileLibrarySpringViewport> createState() =>
+      _AgileLibrarySpringViewportState();
+}
+
+class _AgileLibrarySpringViewportState
+    extends State<_AgileLibrarySpringViewport>
+    with TickerProviderStateMixin {
+  late final ScrollController _scrollController;
+  late final AgileSpringScrollController _springController;
+
+  @override
+  void initState() {
+    super.initState();
+    _scrollController = ScrollController();
+    _springController = AgileSpringScrollController(
+      vsync: this,
+      scrollController: _scrollController,
+    );
+  }
+
+  @override
+  void dispose() {
+    _springController.dispose();
+    _scrollController.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Listener(
+      behavior: HitTestBehavior.translucent,
+      onPointerDown: (e) => _springController.recordTouchAt(
+        localY: e.localPosition.dy,
+        itemExtent: widget.recordItemExtent,
+        topOffset: 4.0,
+      ),
+      child: NotificationListener<ScrollNotification>(
+        onNotification: (n) {
+          _springController.handleNotification(n);
+          final cb = widget.onNearBottom;
+          if (cb != null &&
+              n.metrics.pixels >= n.metrics.maxScrollExtent - 320) {
+            cb();
+          }
+          return false;
+        },
+        child: AgileSpringScrollScope(
+          controller: _springController,
+          child: widget.builder(_scrollController, _springController),
         ),
       ),
     );
@@ -1711,65 +1978,68 @@ class _AgileGroupRow extends StatelessWidget {
       child: Row(
         children: [
           Expanded(
-            child: InkWell(
-              borderRadius: BorderRadius.circular(14),
-              splashColor: AgileUiColors.surface,
-              highlightColor: AgileUiColors.surface,
-              onTap: onTap,
-              child: Padding(
-                padding: EdgeInsets.only(
-                  left: 10,
-                  right: trailing != null ? 4 : 10,
-                ),
-                child: Row(
-                  children: [
-                    leadingOverride ??
-                        Container(
-                          width: 46,
-                          height: 46,
-                          decoration: BoxDecoration(
-                            borderRadius: BorderRadius.circular(12),
-                            color: AgileUiColors.surface,
+            child: AgileSpringPress(
+              pressedScale: 0.97,
+              child: InkWell(
+                borderRadius: BorderRadius.circular(14),
+                splashColor: AgileUiColors.surface,
+                highlightColor: AgileUiColors.surface,
+                onTap: onTap,
+                child: Padding(
+                  padding: EdgeInsets.only(
+                    left: 10,
+                    right: trailing != null ? 4 : 10,
+                  ),
+                  child: Row(
+                    children: [
+                      leadingOverride ??
+                          Container(
+                            width: 46,
+                            height: 46,
+                            decoration: BoxDecoration(
+                              borderRadius: BorderRadius.circular(12),
+                              color: AgileUiColors.surface,
+                            ),
+                            alignment: Alignment.center,
+                            child: Icon(icon, size: 22, color: iconColor),
                           ),
-                          alignment: Alignment.center,
-                          child: Icon(icon, size: 22, color: iconColor),
+                      const SizedBox(width: 14),
+                      Expanded(
+                        child: Column(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              name,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                fontSize: 15,
+                                fontWeight: FontWeight.w500,
+                                color: AgileUiColors.text,
+                              ),
+                            ),
+                            const SizedBox(height: 4),
+                            Text(
+                              sub,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                fontSize: 12,
+                                color: AgileUiColors.textSub,
+                              ),
+                            ),
+                          ],
                         ),
-                    const SizedBox(width: 14),
-                    Expanded(
-                      child: Column(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            name,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(
-                              fontSize: 15,
-                              fontWeight: FontWeight.w500,
-                              color: AgileUiColors.text,
-                            ),
-                          ),
-                          const SizedBox(height: 4),
-                          Text(
-                            sub,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(
-                              fontSize: 12,
-                              color: AgileUiColors.textSub,
-                            ),
-                          ),
-                        ],
                       ),
-                    ),
-                    if (trailing == null)
-                      const Icon(
-                        Icons.chevron_right_rounded,
-                        size: 18,
-                        color: AgileUiColors.textSub,
-                      ),
-                  ],
+                      if (trailing == null)
+                        const Icon(
+                          Icons.chevron_right_rounded,
+                          size: 18,
+                          color: AgileUiColors.textSub,
+                        ),
+                    ],
+                  ),
                 ),
               ),
             ),
@@ -1808,57 +2078,60 @@ class _AgileSongRow extends StatelessWidget {
       child: Row(
         children: [
           Expanded(
-            child: InkWell(
-              borderRadius: BorderRadius.circular(14),
-              splashColor: AgileUiColors.surface,
-              highlightColor: AgileUiColors.surface,
-              onTap: onTap,
-              child: Padding(
-                padding: const EdgeInsets.only(left: 10, right: 4),
-                child: Row(
-                  children: [
-                    SizedBox(
-                      width: 24,
-                      child: Text(
-                        '${index + 1}',
-                        textAlign: TextAlign.center,
-                        style: TextStyle(
-                          fontSize: 12,
-                          color: isPlaying ? accent : AgileUiColors.textSub,
-                          fontFeatures: const [FontFeature.tabularFigures()],
+            child: AgileSpringPress(
+              pressedScale: 0.97,
+              child: InkWell(
+                borderRadius: BorderRadius.circular(14),
+                splashColor: AgileUiColors.surface,
+                highlightColor: AgileUiColors.surface,
+                onTap: onTap,
+                child: Padding(
+                  padding: const EdgeInsets.only(left: 10, right: 4),
+                  child: Row(
+                    children: [
+                      SizedBox(
+                        width: 24,
+                        child: Text(
+                          '${index + 1}',
+                          textAlign: TextAlign.center,
+                          style: TextStyle(
+                            fontSize: 12,
+                            color: isPlaying ? accent : AgileUiColors.textSub,
+                            fontFeatures: const [FontFeature.tabularFigures()],
+                          ),
                         ),
                       ),
-                    ),
-                    const SizedBox(width: 14),
-                    Expanded(
-                      child: Column(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            track.title,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              fontSize: 15,
-                              fontWeight: FontWeight.w500,
-                              color: isPlaying ? accent : AgileUiColors.text,
+                      const SizedBox(width: 14),
+                      Expanded(
+                        child: Column(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              track.title,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 15,
+                                fontWeight: FontWeight.w500,
+                                color: isPlaying ? accent : AgileUiColors.text,
+                              ),
                             ),
-                          ),
-                          const SizedBox(height: 4),
-                          Text(
-                            l10n.localizeArtist(track.artistDisplay),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(
-                              fontSize: 12,
-                              color: AgileUiColors.textSub,
+                            const SizedBox(height: 4),
+                            Text(
+                              l10n.localizeArtist(track.artistDisplay),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                fontSize: 12,
+                                color: AgileUiColors.textSub,
+                              ),
                             ),
-                          ),
-                        ],
+                          ],
+                        ),
                       ),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
               ),
             ),
@@ -2074,24 +2347,27 @@ class _AgileSongInfoSheetState extends ConsumerState<_AgileSongInfoSheet> {
                       ),
                       const SizedBox(height: 12),
                       // Primary white `.sheet_button`: 立即播放
-                      GestureDetector(
-                        onTap: () {
-                          Navigator.of(context).pop();
-                          widget.onPlayNow();
-                        },
-                        child: Container(
-                          height: 48,
-                          decoration: BoxDecoration(
-                            borderRadius: BorderRadius.circular(14),
-                            color: AgileUiColors.text,
-                          ),
-                          alignment: Alignment.center,
-                          child: Text(
-                            l10n.isEn ? 'Play Now' : '立即播放',
-                            style: const TextStyle(
-                              fontSize: 15,
-                              fontWeight: FontWeight.w600,
-                              color: Color(0xFF000000),
+                      AgileSpringPress(
+                        pressedScale: 0.95,
+                        child: GestureDetector(
+                          onTap: () {
+                            Navigator.of(context).pop();
+                            widget.onPlayNow();
+                          },
+                          child: Container(
+                            height: 48,
+                            decoration: BoxDecoration(
+                              borderRadius: BorderRadius.circular(14),
+                              color: AgileUiColors.text,
+                            ),
+                            alignment: Alignment.center,
+                            child: Text(
+                              l10n.isEn ? 'Play Now' : '立即播放',
+                              style: const TextStyle(
+                                fontSize: 15,
+                                fontWeight: FontWeight.w600,
+                                color: Color(0xFF000000),
+                              ),
                             ),
                           ),
                         ),
@@ -2212,26 +2488,29 @@ class _AgileSongInfoSheetState extends ConsumerState<_AgileSongInfoSheet> {
     VoidCallback onTap, {
     bool danger = false,
   }) {
-    return GestureDetector(
-      onTap: () {
-        WindChimeHaptics.tap();
-        onTap();
-      },
-      child: Container(
-        height: 42,
-        decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(12),
-          color: danger ? AgileUiColors.dangerBg : AgileUiColors.surface,
-        ),
-        alignment: Alignment.center,
-        child: Text(
-          label,
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          style: TextStyle(
-            fontSize: 13,
-            fontWeight: FontWeight.w500,
-            color: danger ? AgileUiColors.dangerText : AgileUiColors.text,
+    return AgileSpringPress(
+      pressedScale: 0.95,
+      child: GestureDetector(
+        onTap: () {
+          WindChimeHaptics.tap();
+          onTap();
+        },
+        child: Container(
+          height: 42,
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(12),
+            color: danger ? AgileUiColors.dangerBg : AgileUiColors.surface,
+          ),
+          alignment: Alignment.center,
+          child: Text(
+            label,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              fontSize: 13,
+              fontWeight: FontWeight.w500,
+              color: danger ? AgileUiColors.dangerText : AgileUiColors.text,
+            ),
           ),
         ),
       ),

@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'dart:math' as math;
+import 'dart:ui' show lerpDouble;
 
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:windchime/core/l10n/windchime_l10n.dart';
@@ -22,24 +24,36 @@ class AgileMiniDiscCapsule extends ConsumerStatefulWidget {
   const AgileMiniDiscCapsule({
     super.key,
     this.coverKey,
+    this.capsuleKey,
+    this.vinylAngle,
     this.keyPrefix = 'agile_mini_disc',
     required this.expanded,
+    this.showPlayPauseIcon,
     required this.discOnRight,
     required this.hideHeroCoverAndIcon,
+    this.ringRevealAnimation,
+    this.ringRevealOverride,
     required this.slideDirectionHint,
     required this.onTitleScrubActiveChanged,
     required this.onTapCircle,
+    this.onLongPressCircle,
     required this.onTapInfoArea,
   });
 
   final GlobalKey? coverKey;
+  final GlobalKey? capsuleKey;
+  final ValueListenable<double>? vinylAngle;
   final String keyPrefix;
   final bool expanded;
+  final bool? showPlayPauseIcon;
   final bool discOnRight;
   final bool hideHeroCoverAndIcon;
+  final Animation<double>? ringRevealAnimation;
+  final double? ringRevealOverride;
   final int slideDirectionHint;
   final ValueChanged<bool> onTitleScrubActiveChanged;
   final VoidCallback onTapCircle;
+  final VoidCallback? onLongPressCircle;
   final VoidCallback onTapInfoArea;
 
   @override
@@ -112,257 +126,329 @@ class _AgileMiniDiscCapsuleState extends ConsumerState<AgileMiniDiscCapsule> {
     final artist = track != null
         ? l10n.localizeArtist(track.artistDisplay)
         : l10n.unknownArtist;
+    final bool showIcon = widget.showPlayPauseIcon ?? widget.expanded;
+
+    Widget discArt = AgileCoverBox(
+      key: ValueKey<String>('${widget.keyPrefix}_cover_$trackId'),
+      coverPath: thumbPath,
+      size: 50,
+      borderRadius: 25,
+      cacheWidth: 128,
+      placeholderIconSize: 20,
+      darkenOverlay: 0.0,
+    );
+    if (widget.vinylAngle != null) {
+      discArt = RepaintBoundary(
+        child: ValueListenableBuilder<double>(
+          valueListenable: widget.vinylAngle!,
+          builder: (context, angle, child) =>
+              Transform.rotate(angle: angle, child: child),
+          child: discArt,
+        ),
+      );
+    }
 
     Widget coverWidget = ClipOval(
-      child: _AgileVerticalTrackReel(
-        trackId: trackId,
-        direction: widget.slideDirectionHint,
-        child: AgileCoverBox(
-          key: ValueKey<String>('${widget.keyPrefix}_cover_$trackId'),
-          coverPath: thumbPath,
-          size: 50,
-          borderRadius: 25,
-          cacheWidth: 128,
-          placeholderIconSize: 20,
-          darkenOverlay: 0.28,
-        ),
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          _AgileVerticalTrackReel(
+            trackId: trackId,
+            direction: widget.slideDirectionHint,
+            child: discArt,
+          ),
+          IgnorePointer(
+            child: AnimatedContainer(
+              duration: const Duration(milliseconds: 180),
+              curve: Curves.easeOut,
+              color: Colors.black.withValues(alpha: showIcon ? 0.28 : 0.0),
+            ),
+          ),
+        ],
       ),
     );
     if (widget.coverKey != null) {
       coverWidget = KeyedSubtree(key: widget.coverKey, child: coverWidget);
     }
 
-    // Inner diameter is 56×56 (inside the 1px outer border of the 58×58 capsule):
-    // 3.0px progress ring directly hugs the 50×50 circular cover with strictly 0px air gap!
-    final Widget discCircle = GestureDetector(
-      key: ValueKey<String>(widget.keyPrefix),
-      behavior: HitTestBehavior.opaque,
-      onTap: widget.onTapCircle,
-      child: SizedBox(
-        width: 56,
-        height: 56,
-        child: Stack(
-          fit: StackFit.expand,
-          children: [
-            _AgileMiniDiscRing(accentColor: accent, isPlaying: isPlaying),
-            Padding(
-              padding: const EdgeInsets.all(3.0),
-              child: Opacity(
-                opacity: widget.hideHeroCoverAndIcon ? 0.0 : 1.0,
-                child: coverWidget,
-              ),
-            ),
-            if (!widget.hideHeroCoverAndIcon)
-              Center(
-                child: Icon(
-                  isPlaying ? Icons.pause_rounded : Icons.play_arrow_rounded,
-                  size: 22,
-                  color: Colors.white,
-                  shadows: const [
-                    Shadow(
-                      color: Color.fromRGBO(0, 0, 0, 0.55),
-                      offset: Offset(0, 1),
-                      blurRadius: 3,
-                    ),
-                  ],
+    Widget buildCapsule(double rawReveal) {
+      final double ringReveal = rawReveal.clamp(0.0, 1.0);
+      final double curvedReveal = AgileUiMotion.ringRevealCurve.transform(
+        ringReveal,
+      );
+      final double ringScale = (lerpDouble(0.84, 1.0, curvedReveal) ?? 1.0)
+          .clamp(0.80, 1.06);
+      final double ringOpacity = (ringReveal / 0.30).clamp(0.0, 1.0);
+      final double rimFade = (!widget.expanded && ringReveal < 0.999)
+          ? Curves.easeOut.transform(ringReveal)
+          : 1.0;
+
+      // Inner diameter is 56×56 (inside the 1px outer border of the 58×58 capsule):
+      // 3.0px progress ring directly hugs the 50×50 circular cover with strictly 0px air gap!
+      final Widget discCircle = GestureDetector(
+        key: ValueKey<String>(widget.keyPrefix),
+        behavior: HitTestBehavior.opaque,
+        onTap: widget.onTapCircle,
+        onLongPress: widget.onLongPressCircle,
+        child: SizedBox(
+          width: 56,
+          height: 56,
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              Opacity(
+                opacity: ringOpacity,
+                child: Transform.scale(
+                  scale: ringScale,
+                  child: AgileMiniDiscRing(
+                    accentColor: accent,
+                    isPlaying: isPlaying,
+                  ),
                 ),
               ),
-          ],
-        ),
-      ),
-    );
-
-    final Widget infoSection = Expanded(
-      child: GestureDetector(
-        key: ValueKey<String>('${widget.keyPrefix}_info'),
-        behavior: HitTestBehavior.opaque,
-        onTap: _scrubbingTitle ? null : widget.onTapInfoArea,
-        onLongPressStart: _startTitleScrub,
-        onLongPressMoveUpdate: _updateTitleScrub,
-        onLongPressEnd: (_) => _finishTitleScrub(commit: true),
-        onLongPressCancel: () => _finishTitleScrub(commit: false),
-        child: Padding(
-          // Right mode: [ Title | ●Album ] -> outer left pad 12, inner right pad 4.
-          // Left mode:  [ ●Album | Title ] -> inner left pad 4, outer right pad 12.
-          padding: EdgeInsets.only(
-            left: widget.discOnRight ? 12 : 4,
-            right: widget.discOnRight ? 4 : 12,
-          ),
-          child: AnimatedSwitcher(
-            duration: const Duration(milliseconds: 180),
-            switchInCurve: Curves.easeOutCubic,
-            switchOutCurve: Curves.easeInCubic,
-            child: _scrubbingTitle
-                ? Center(
-                    key: ValueKey<String>('${widget.keyPrefix}_scrub_hud'),
-                    child: Row(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Icon(
-                          Icons.chevron_left_rounded,
-                          size: 14,
-                          color: accent,
-                        ),
-                        Flexible(
-                          child: Text(
-                            formatDurationMs(_scrubPreviewMs),
-                            maxLines: 1,
-                            overflow: TextOverflow.fade,
-                            softWrap: false,
-                            style: const TextStyle(
-                              fontSize: 12,
-                              fontWeight: FontWeight.w700,
-                              color: AgileUiColors.text,
-                              fontFeatures: [FontFeature.tabularFigures()],
-                            ),
-                          ),
-                        ),
-                        Icon(
-                          Icons.chevron_right_rounded,
-                          size: 14,
-                          color: accent,
-                        ),
-                      ],
-                    ),
-                  )
-                : ClipRect(
-                    key: ValueKey<String>('${widget.keyPrefix}_meta_slot'),
-                    child: _AgileVerticalTrackReel(
-                      trackId: trackId,
-                      direction: widget.slideDirectionHint,
-                      child: Column(
-                        key: ValueKey<String>(
-                          '${widget.keyPrefix}_meta_$trackId',
-                        ),
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          WindChimeMarqueeText(
-                            text: title,
-                            alwaysScroll: true,
-                            featherPreset: WindChimeFeatherPreset.horizontal8,
-                            pixelsPerSecond: 26.0,
-                            style: const TextStyle(
-                              fontSize: 12,
-                              fontWeight: FontWeight.w600,
-                              color: AgileUiColors.text,
-                            ),
-                          ),
-                          const SizedBox(height: 1.5),
-                          WindChimeMarqueeText(
-                            text: artist,
-                            alwaysScroll: true,
-                            featherPreset: WindChimeFeatherPreset.horizontal8,
-                            pixelsPerSecond: 22.0,
-                            style: const TextStyle(
-                              fontSize: 10,
-                              color: AgileUiColors.textSub,
-                            ),
+              Padding(
+                padding: const EdgeInsets.all(3.0),
+                child: Opacity(
+                  opacity: widget.hideHeroCoverAndIcon ? 0.0 : 1.0,
+                  child: coverWidget,
+                ),
+              ),
+              if (!widget.hideHeroCoverAndIcon)
+                Center(
+                  child: IgnorePointer(
+                    child: AnimatedOpacity(
+                      opacity: showIcon ? 1.0 : 0.0,
+                      duration: const Duration(milliseconds: 180),
+                      curve: Curves.easeOut,
+                      child: Icon(
+                        isPlaying
+                            ? Icons.pause_rounded
+                            : Icons.play_arrow_rounded,
+                        size: 22,
+                        color: Colors.white,
+                        shadows: const [
+                          Shadow(
+                            color: Color.fromRGBO(0, 0, 0, 0.55),
+                            offset: Offset(0, 1),
+                            blurRadius: 3,
                           ),
                         ],
                       ),
                     ),
                   ),
+                ),
+            ],
           ),
         ),
-      ),
-    );
+      );
 
-    return AnimatedContainer(
-      duration: const Duration(milliseconds: 220),
-      decoration: BoxDecoration(
-        color: AgileUiColors.dockBg,
-        borderRadius: BorderRadius.circular(999),
-        border: Border.all(
-          color: _scrubbingTitle
-              ? accent.withValues(alpha: 0.65)
-              : AgileUiColors.line,
-          width: 1.0,
-        ),
-        boxShadow: [
-          const BoxShadow(
-            color: Color.fromRGBO(0, 0, 0, 0.60),
-            offset: Offset(0, 10),
-            blurRadius: 30,
-          ),
-          if (isPlaying)
-            BoxShadow(
-              color: accent.withValues(alpha: 0.26),
-              blurRadius: 16,
-              spreadRadius: 0,
+      final Widget infoSection = Expanded(
+        child: GestureDetector(
+          key: ValueKey<String>('${widget.keyPrefix}_info'),
+          behavior: HitTestBehavior.opaque,
+          onTap: _scrubbingTitle ? null : widget.onTapInfoArea,
+          onLongPressStart: _startTitleScrub,
+          onLongPressMoveUpdate: _updateTitleScrub,
+          onLongPressEnd: (_) => _finishTitleScrub(commit: true),
+          onLongPressCancel: () => _finishTitleScrub(commit: false),
+          child: Padding(
+            // Right mode: [ Title | ●Album ] -> outer left pad 12, inner right pad 4.
+            // Left mode:  [ ●Album | Title ] -> inner left pad 4, outer right pad 12.
+            padding: EdgeInsets.only(
+              left: widget.discOnRight ? 12 : 4,
+              right: widget.discOnRight ? 4 : 12,
             ),
-        ],
-      ),
-      child: ClipRRect(
-        borderRadius: BorderRadius.circular(999),
-        child: LayoutBuilder(
-          builder: (context, box) {
-            // Right Mode (`discOnRight == true`):  [ Title | ● ] (circle pinned RIGHT)
-            // Left Mode  (`discOnRight == false`): [ ● | Title ] (circle pinned LEFT)
-            final double infoOpacity = ((box.maxWidth - 68.0) / 24.0).clamp(
-              0.0,
-              1.0,
-            );
-            final bool showInfoKey = widget.expanded && box.maxWidth >= 90.0;
-            final double innerInfoW = math.max(0.0, box.maxWidth - 56.0);
-            const Curve flipCurve = Cubic(0.22, 1.0, 0.36, 1.0);
-            const Duration flipDur = Duration(milliseconds: 220);
-
-            return Stack(
-              fit: StackFit.expand,
-              children: [
-                if (innerInfoW > 1.0 && infoOpacity > 0.01)
-                  Positioned.fill(
-                    child: AnimatedPadding(
-                      duration: flipDur,
-                      curve: flipCurve,
-                      padding: EdgeInsets.only(
-                        left: widget.discOnRight ? 0.0 : 56.0,
-                        right: widget.discOnRight ? 56.0 : 0.0,
+            child: AnimatedSwitcher(
+              duration: const Duration(milliseconds: 180),
+              switchInCurve: Curves.easeOutCubic,
+              switchOutCurve: Curves.easeInCubic,
+              child: _scrubbingTitle
+                  ? Center(
+                      key: ValueKey<String>('${widget.keyPrefix}_scrub_hud'),
+                      child: Row(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(
+                            Icons.chevron_left_rounded,
+                            size: 14,
+                            color: accent,
+                          ),
+                          Flexible(
+                            child: Text(
+                              formatDurationMs(_scrubPreviewMs),
+                              maxLines: 1,
+                              overflow: TextOverflow.fade,
+                              softWrap: false,
+                              style: const TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w700,
+                                color: AgileUiColors.text,
+                                fontFeatures: [FontFeature.tabularFigures()],
+                              ),
+                            ),
+                          ),
+                          Icon(
+                            Icons.chevron_right_rounded,
+                            size: 14,
+                            color: accent,
+                          ),
+                        ],
                       ),
-                      child: IgnorePointer(
-                        ignoring: !showInfoKey,
-                        child: Opacity(
-                          opacity: infoOpacity,
-                          child: ClipRect(
-                            child: OverflowBox(
-                              alignment: widget.discOnRight
-                                  ? Alignment.centerRight
-                                  : Alignment.centerLeft,
-                              minWidth: math.max(60.0, innerInfoW),
-                              maxWidth: math.max(60.0, innerInfoW),
-                              child: Row(
-                                key: showInfoKey
-                                    ? ValueKey<String>(
-                                        '${widget.keyPrefix}_info_slot',
-                                      )
-                                    : null,
-                                children: [infoSection],
+                    )
+                  : ClipRect(
+                      key: ValueKey<String>('${widget.keyPrefix}_meta_slot'),
+                      child: _AgileVerticalTrackReel(
+                        trackId: trackId,
+                        direction: widget.slideDirectionHint,
+                        child: Column(
+                          key: ValueKey<String>(
+                            '${widget.keyPrefix}_meta_$trackId',
+                          ),
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            WindChimeMarqueeText(
+                              text: title,
+                              alwaysScroll: true,
+                              featherPreset: WindChimeFeatherPreset.horizontal8,
+                              pixelsPerSecond: 26.0,
+                              style: const TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w600,
+                                color: AgileUiColors.text,
+                              ),
+                            ),
+                            const SizedBox(height: 1.5),
+                            WindChimeMarqueeText(
+                              text: artist,
+                              alwaysScroll: true,
+                              featherPreset: WindChimeFeatherPreset.horizontal8,
+                              pixelsPerSecond: 22.0,
+                              style: const TextStyle(
+                                fontSize: 10,
+                                color: AgileUiColors.textSub,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+            ),
+          ),
+        ),
+      );
+
+      // Direct Container (NOT AnimatedContainer) so rimFade tracks ringReveal
+      // 1:1 on every frame with zero 220ms trailing lag!
+      return Container(
+        key: widget.capsuleKey,
+        decoration: BoxDecoration(
+          color: AgileUiColors.dockBg.withValues(alpha: rimFade),
+          borderRadius: BorderRadius.circular(999),
+          border: Border.all(
+            color: (_scrubbingTitle
+                    ? accent.withValues(alpha: 0.65)
+                    : AgileUiColors.line)
+                .withValues(
+                  alpha:
+                      (_scrubbingTitle ? 0.65 : AgileUiColors.line.a) * rimFade,
+                ),
+            width: 1.0,
+          ),
+          boxShadow: [
+            BoxShadow(
+              color: Color.fromRGBO(0, 0, 0, 0.60 * rimFade),
+              offset: const Offset(0, 10),
+              blurRadius: 30,
+            ),
+            if (isPlaying)
+              BoxShadow(
+                color: accent.withValues(alpha: 0.26 * rimFade),
+                blurRadius: 16,
+                spreadRadius: 0,
+              ),
+          ],
+        ),
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(999),
+          child: LayoutBuilder(
+            builder: (context, box) {
+              // Right Mode (`discOnRight == true`):  [ Title | ● ] (circle pinned RIGHT)
+              // Left Mode  (`discOnRight == false`): [ ● | Title ] (circle pinned LEFT)
+              final double infoOpacity = ((box.maxWidth - 68.0) / 24.0).clamp(
+                0.0,
+                1.0,
+              );
+              final bool showInfoKey = widget.expanded && box.maxWidth >= 90.0;
+              final double innerInfoW = math.max(0.0, box.maxWidth - 56.0);
+              const Curve flipCurve = Cubic(0.22, 1.0, 0.36, 1.0);
+              const Duration flipDur = Duration(milliseconds: 220);
+
+              return Stack(
+                fit: StackFit.expand,
+                children: [
+                  if (innerInfoW > 1.0 && infoOpacity > 0.01)
+                    Positioned.fill(
+                      child: AnimatedPadding(
+                        duration: flipDur,
+                        curve: flipCurve,
+                        padding: EdgeInsets.only(
+                          left: widget.discOnRight ? 0.0 : 56.0,
+                          right: widget.discOnRight ? 56.0 : 0.0,
+                        ),
+                        child: IgnorePointer(
+                          ignoring: !showInfoKey,
+                          child: Opacity(
+                            opacity: infoOpacity,
+                            child: ClipRect(
+                              child: OverflowBox(
+                                alignment: widget.discOnRight
+                                    ? Alignment.centerRight
+                                    : Alignment.centerLeft,
+                                minWidth: math.max(60.0, innerInfoW),
+                                maxWidth: math.max(60.0, innerInfoW),
+                                child: Row(
+                                  key: showInfoKey
+                                      ? ValueKey<String>(
+                                          '${widget.keyPrefix}_info_slot',
+                                        )
+                                      : null,
+                                  children: [infoSection],
+                                ),
                               ),
                             ),
                           ),
                         ),
                       ),
                     ),
+                  AnimatedAlign(
+                    duration: flipDur,
+                    curve: flipCurve,
+                    alignment: widget.discOnRight
+                        ? Alignment.centerRight
+                        : Alignment.centerLeft,
+                    child: SizedBox(
+                      width: 56.0,
+                      height: 56.0,
+                      child: Center(child: discCircle),
+                    ),
                   ),
-                AnimatedAlign(
-                  duration: flipDur,
-                  curve: flipCurve,
-                  alignment: widget.discOnRight
-                      ? Alignment.centerRight
-                      : Alignment.centerLeft,
-                  child: SizedBox(
-                    width: 56.0,
-                    height: 56.0,
-                    child: Center(child: discCircle),
-                  ),
-                ),
-              ],
-            );
-          },
+                ],
+              );
+            },
+          ),
         ),
-      ),
+      );
+    }
+
+    if (widget.ringRevealAnimation == null) {
+      return buildCapsule(widget.ringRevealOverride ?? 1.0);
+    }
+    return AnimatedBuilder(
+      animation: widget.ringRevealAnimation!,
+      builder: (context, _) =>
+          buildCapsule(widget.ringRevealOverride ?? widget.ringRevealAnimation!.value),
     );
   }
 }
@@ -456,8 +542,9 @@ class _AgileVerticalTrackReelState extends State<_AgileVerticalTrackReel>
   }
 }
 
-class _AgileMiniDiscRing extends ConsumerStatefulWidget {
-  const _AgileMiniDiscRing({
+class AgileMiniDiscRing extends ConsumerStatefulWidget {
+  const AgileMiniDiscRing({
+    super.key,
     required this.accentColor,
     required this.isPlaying,
   });
@@ -466,10 +553,10 @@ class _AgileMiniDiscRing extends ConsumerStatefulWidget {
   final bool isPlaying;
 
   @override
-  ConsumerState<_AgileMiniDiscRing> createState() => _AgileMiniDiscRingState();
+  ConsumerState<AgileMiniDiscRing> createState() => _AgileMiniDiscRingState();
 }
 
-class _AgileMiniDiscRingState extends ConsumerState<_AgileMiniDiscRing>
+class _AgileMiniDiscRingState extends ConsumerState<AgileMiniDiscRing>
     with SingleTickerProviderStateMixin {
   late final AnimationController _shimmerCtrl;
 
@@ -486,7 +573,7 @@ class _AgileMiniDiscRingState extends ConsumerState<_AgileMiniDiscRing>
   }
 
   @override
-  void didUpdateWidget(covariant _AgileMiniDiscRing oldWidget) {
+  void didUpdateWidget(covariant AgileMiniDiscRing oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (widget.isPlaying && !_shimmerCtrl.isAnimating) {
       _shimmerCtrl.repeat();

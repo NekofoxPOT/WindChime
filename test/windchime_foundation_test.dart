@@ -1,5 +1,6 @@
 import 'dart:typed_data';
 
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -10,6 +11,8 @@ import 'package:windchime/core/state/windchime_state.dart';
 import 'package:windchime/core/l10n/windchime_copywriting.dart';
 import 'package:windchime/core/ui_host/windchime_ui_mode.dart';
 import 'package:windchime/core/ui_host/windchime_ui_registry.dart';
+import 'package:windchime/ui/agile_ui/pages/agile_player_overlay.dart';
+import 'package:windchime/ui/agile_ui/widgets/agile_mini_disc_capsule.dart';
 import 'package:windchime/ui/agile_ui/widgets/agile_spring_scroll.dart';
 import 'package:windchime/ui/fluid_ui/theme/windchime_glass_theme.dart';
 import 'package:windchime/core/l10n/windchime_l10n.dart';
@@ -2117,7 +2120,9 @@ void main() {
         // Collapse back to dock
         await tester.tap(find.byKey(const ValueKey<String>('agile_player_close')));
         await tester.pump();
-        await tester.pump(const Duration(milliseconds: 500));
+        for (int i = 0; i < 28; i++) {
+          await tester.pump(const Duration(milliseconds: 25));
+        }
         expect(find.byKey(const ValueKey<String>('agile_player_close')), findsNothing);
 
         // Push Detail Mode slightly right -> collapses back to Circle Mode (text tabs return!)
@@ -2403,6 +2408,1351 @@ void main() {
         for (int k = 0; k <= AgileSpringScrollController.kChainDepth; k++) {
           expect(spring.offsetForIndex(k).abs(), lessThan(0.05));
         }
+      },
+    );
+
+    testWidgets(
+      'Agile UI v0.8.5 fixes: shared vinyl rotation, stationary mask expand, smooth cover pull-down cascade, equal-size capsules, right-edge volume drag & pinch zoom',
+      (tester) async {
+        tester.view.physicalSize = const Size(412, 915);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.reset);
+
+        final container = ProviderContainer();
+        addTearDown(container.dispose);
+        container.read(uiPrefsProvider.notifier).hydrateFromSettings(const [
+          SettingEntryDto(key: 'ui.theme_mode', value: 'agile_ui'),
+          SettingEntryDto(key: 'ui.language', value: 'zh'),
+          SettingEntryDto(key: 'app.onboarding_done', value: 'true'),
+          SettingEntryDto(key: 'ui.lyrics_font_size', value: '18'),
+        ]);
+
+        final mockTrack = TrackDetailDto(
+          id: 42,
+          path: '/music/windchime_test.flac',
+          fileName: 'windchime_test.flac',
+          fileSize: BigInt.from(2048),
+          contentFingerprint: 'fp_42',
+          title: '樱花风铃',
+          artistDisplay: '洛铃',
+          artists: const ['洛铃'],
+          albumName: '初夏',
+          albumArtist: '洛铃',
+          genre: 'Pop',
+          format: AudioFormatDto.flac,
+          codec: 'flac',
+          qualityBadge: QualityBadgeDto.hiRes,
+          channels: 2,
+          sampleRateHz: 96000,
+          bitDepth: 24,
+          bitrateBps: 2100000,
+          durationMs: BigInt.from(240000),
+          isFavorite: false,
+          playCount: BigInt.zero,
+        );
+
+        container.read(playbackProvider.notifier).applyNowPlaying(
+          NowPlayingEvent(
+            generationId: BigInt.from(1),
+            queueIndex: 0,
+            track: mockTrack,
+            coverPalette: CoverPaletteDto(
+              coverHash: 'hash_42',
+              thumbPath: '',
+              mediumPath: '',
+              avgLuma: 120,
+              isLight: false,
+              isHighContrast: false,
+              lumaStd: 20.0,
+              topLuma: 110,
+              bottomLuma: 130,
+              primaryColorArgb: 0xFFF4C6CE,
+              dominantColorsArgb: Uint32List.fromList(const [
+                0xFFE68CA5,
+                0xFF6B8CE6,
+                0xFF9F6BE6,
+              ]),
+            ),
+          ),
+        );
+        container.read(playbackProvider.notifier).applyPlaybackState(
+          PlaybackStateEvent(
+            status: PlaybackStatusDto.playing,
+            playMode: PlayModeDto.listLoop,
+            isFavorite: false,
+            volume: 1.0,
+            generationId: BigInt.from(1),
+          ),
+        );
+        container.read(playbackPositionProvider.notifier).applyPosition(
+          PositionEvent(
+            generationId: BigInt.from(1),
+            positionMs: BigInt.from(5000),
+            durationMs: BigInt.from(240000),
+          ),
+        );
+        container.read(trackLyricsProvider.notifier).setResolvedLyrics(
+          TrackLyricsDto(
+            trackId: 42,
+            activeSource: LyricsSourceKindDto.lrcFile,
+            hasEmbedded: false,
+            hasLrcFile: true,
+            isSynced: true,
+            lines: [
+              LyricLineDto(timeMs: BigInt.from(0), text: '第一行风吹过樱花'),
+              LyricLineDto(timeMs: BigInt.from(4000), text: '第二行铃音轻轻响'),
+              LyricLineDto(timeMs: BigInt.from(8000), text: '第三行夜空微亮起'),
+              LyricLineDto(timeMs: BigInt.from(12000), text: '第四行晚风慢慢停'),
+              LyricLineDto(timeMs: BigInt.from(16000), text: '第五行余音在回荡'),
+              LyricLineDto(timeMs: BigInt.from(20000), text: '第六行故事未完待续'),
+            ],
+          ),
+        );
+
+        await tester.pumpWidget(
+          WindChimeApp(container: container, autoStartEngine: false),
+        );
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 50));
+
+        double? readVinylAngleInside(Finder scope) {
+          final transforms = tester.widgetList<Transform>(
+            find.descendant(of: scope, matching: find.byType(Transform)),
+          );
+          for (final t in transforms) {
+            final s = t.transform;
+            final angle = s.entry(1, 0).abs() + (1.0 - s.entry(0, 0)).abs();
+            if (angle > 0.0001) {
+              return s.entry(1, 0); // sin(angle) monotonically increases near 0..1 rad
+            }
+          }
+          return 0.0;
+        }
+
+        // #1: Mini-disc album cover rotates smoothly while playing, freezes when paused
+        final miniCapsuleFinder = find.ancestor(
+          of: find.byKey(const ValueKey<String>('agile_mini_disc')),
+          matching: find.byType(AgileMiniDiscCapsule),
+        );
+        final a0 = readVinylAngleInside(miniCapsuleFinder) ?? 0.0;
+        for (int i = 0; i < 12; i++) {
+          await tester.pump(const Duration(milliseconds: 50));
+        }
+        final a1 = readVinylAngleInside(miniCapsuleFinder) ?? 0.0;
+        expect(a1, greaterThan(a0 + 0.05));
+
+        // Pause -> angle freezes
+        container.read(playbackProvider.notifier).applyPlaybackState(
+          PlaybackStateEvent(
+            status: PlaybackStatusDto.paused,
+            playMode: PlayModeDto.listLoop,
+            isFavorite: false,
+            volume: 1.0,
+            generationId: BigInt.from(2),
+          ),
+        );
+        await tester.pump();
+        final aPaused0 = readVinylAngleInside(miniCapsuleFinder) ?? 0.0;
+        await tester.pump(const Duration(milliseconds: 300));
+        final aPaused1 = readVinylAngleInside(miniCapsuleFinder) ?? 0.0;
+        expect((aPaused1 - aPaused0).abs(), lessThan(0.001));
+
+        // Resume playing for subsequent tests
+        container.read(playbackProvider.notifier).applyPlaybackState(
+          PlaybackStateEvent(
+            status: PlaybackStatusDto.playing,
+            playMode: PlayModeDto.listLoop,
+            isFavorite: false,
+            volume: 1.0,
+            generationId: BigInt.from(3),
+          ),
+        );
+        await tester.pump();
+
+        // Measure expanded dock Music Circle rect for #6 parity check
+        await tester.drag(
+          find.byKey(const ValueKey<String>('agile_mini_disc')),
+          const Offset(-56, 0),
+        );
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 350));
+        final dockExpandedRect = tester.getRect(miniCapsuleFinder);
+
+        // #3: Measure nav pill before opening Player; underlying shell recedes & blurs!
+        final navPillBefore = tester.getRect(
+          find.byKey(const ValueKey<String>('agile_nav_pill')),
+        );
+
+        // Open Player via tapping expanded info area
+        await tester.tap(
+          find.byKey(const ValueKey<String>('agile_mini_disc_info')),
+        );
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 110));
+
+        // Underlying shell nav pill smoothly recedes (scales down) behind Player overlay!
+        final navPillMid = tester.getRect(
+          find.byKey(const ValueKey<String>('agile_nav_pill')),
+        );
+        expect(navPillMid.width, lessThan(navPillBefore.width));
+        expect(
+          find.byType(ImageFiltered),
+          findsWidgets,
+        );
+
+        final closeCenterMid = tester.getCenter(
+          find.byKey(const ValueKey<String>('agile_player_close')),
+        );
+        final pipelineCenterMid = tester.getCenter(
+          find.byKey(const ValueKey<String>('agile_player_pipeline_bar')),
+        );
+
+        // Settle Player overlay cleanly past physical spring completion
+        for (int i = 0; i < 16; i++) {
+          await tester.pump(const Duration(milliseconds: 35));
+        }
+        final closeCenterSettled = tester.getCenter(
+          find.byKey(const ValueKey<String>('agile_player_close')),
+        );
+        final pipelineCenterSettled = tester.getCenter(
+          find.byKey(const ValueKey<String>('agile_player_pipeline_bar')),
+        );
+        // Non-hero components stay locked in exact same relative coordinates!
+        expect((closeCenterMid - closeCenterSettled).distance, lessThan(1.0));
+        expect(
+          (pipelineCenterMid - pipelineCenterSettled).distance,
+          lessThan(1.0),
+        );
+
+        // #4: Pull down on cover -> tracks finger 1:1 downward & continues monotonically on release (zero snap-back!)
+        final coverFinder = find.byKey(const ValueKey<String>('agile_cover_box'));
+        final coverStartCenter = tester.getCenter(coverFinder);
+        final pullGesture = await tester.startGesture(coverStartCenter);
+        await pullGesture.moveBy(const Offset(0, 60));
+        await tester.pump();
+        await pullGesture.moveBy(const Offset(0, 60));
+        await tester.pump();
+
+        // Find the flying morph cover rect mid-drag and confirm it moved downward 1:1!
+        double? findMorphCoverCenterY() {
+          final morphFinder = find.byKey(
+            const ValueKey<String>('agile_lyrics_morph_cover'),
+          );
+          if (morphFinder.evaluate().isEmpty) return null;
+          return tester.getCenter(morphFinder).dy;
+        }
+
+        final midDragY = findMorphCoverCenterY();
+        expect(midDragY, isNotNull);
+        expect(midDragY!, greaterThan(coverStartCenter.dy + 40.0));
+
+        // Release pull-down -> continues monotonically downward with ZERO snap-back!
+        await pullGesture.up();
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 32));
+        final postReleaseY = findMorphCoverCenterY();
+        expect(postReleaseY, isNotNull);
+        expect(postReleaseY!, greaterThanOrEqualTo(midDragY - 1.0));
+
+        await tester.pump(const Duration(milliseconds: 110));
+        expect(
+          find.byKey(const ValueKey<String>('agile_apple_lyrics_pane')),
+          findsOneWidget,
+        );
+
+        // Verify top lyric row appears ahead of lower lyric row (top-to-bottom cascade)
+        double opacityOfText(String label) {
+          final textWidget = tester.widget<Text>(find.text(label));
+          return textWidget.style?.color?.a ?? 1.0;
+        }
+        final topOpMid = opacityOfText('第一行风吹过樱花');
+        final botOpMid = opacityOfText('第五行余音在回荡');
+        expect(topOpMid, greaterThan(botOpMid));
+
+        // Wait for morph to settle cleanly into Lyrics Mode
+        await tester.pump(const Duration(milliseconds: 420));
+
+        // #6: Lyrics Mode expanded capsule width & position 100% match dock expanded capsule!
+        final lyricsCapsuleFinder = find.ancestor(
+          of: find.byKey(const ValueKey<String>('agile_lyrics_disc')),
+          matching: find.byType(AgileMiniDiscCapsule),
+        );
+        final lyricsCapRect = tester.getRect(lyricsCapsuleFinder);
+        expect((lyricsCapRect.width - dockExpandedRect.width).abs(), lessThan(0.5));
+        expect((lyricsCapRect.height - dockExpandedRect.height).abs(), lessThan(0.5));
+        expect((lyricsCapRect.left - dockExpandedRect.left).abs(), lessThan(0.5));
+        expect((lyricsCapRect.top - dockExpandedRect.top).abs(), lessThan(0.5));
+
+        // #7: Right edge direct vertical drag (no long-press!) shows vertical volume bar
+        final rightEdge = find.byKey(
+          const ValueKey<String>('agile_lyrics_right_edge'),
+        );
+        final volDrag = await tester.startGesture(tester.getCenter(rightEdge));
+        await volDrag.moveBy(const Offset(0, -90));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 200));
+        final volBarOpacity = tester.widget<AnimatedOpacity>(
+          find.ancestor(
+            of: find.byKey(const ValueKey<String>('agile_edge_volume_bar')),
+            matching: find.byType(AnimatedOpacity),
+          ),
+        ).opacity;
+        expect(volBarOpacity, equals(1.0));
+        await volDrag.up();
+        await tester.pump(const Duration(milliseconds: 650));
+
+        // #8: Two-finger pinch zoom increases & decreases persisted lyricsFontSize
+        final startFont = container.read(uiPrefsProvider).lyricsFontSize;
+        final p1 = await tester.startGesture(const Offset(160, 360));
+        final p2 = await tester.startGesture(const Offset(240, 360));
+        await p1.moveBy(const Offset(-60, 0));
+        await p2.moveBy(const Offset(60, 0));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 180));
+        final hudOpacity = tester.widget<AnimatedOpacity>(
+          find.ancestor(
+            of: find.byKey(const ValueKey<String>('agile_lyrics_pinch_hud')),
+            matching: find.byType(AnimatedOpacity),
+          ),
+        ).opacity;
+        expect(hudOpacity, equals(1.0));
+        await p1.up();
+        await p2.up();
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 100));
+        final enlargedFont = container.read(uiPrefsProvider).lyricsFontSize;
+        expect(enlargedFont, greaterThan(startFont));
+
+        final p3 = await tester.startGesture(const Offset(100, 360));
+        final p4 = await tester.startGesture(const Offset(300, 360));
+        await p3.moveBy(const Offset(70, 0));
+        await p4.moveBy(const Offset(-70, 0));
+        await tester.pump();
+        await p3.up();
+        await p4.up();
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 100));
+        expect(
+          container.read(uiPrefsProvider).lyricsFontSize,
+          lessThan(enlargedFont),
+        );
+      },
+    );
+
+    testWidgets(
+      'Agile UI v0.8.5 round 2: spring bounce open/close, no white ring, lyrics Back shrinks directly, and horizontal cover swipe continues without snap-back',
+      (tester) async {
+        tester.view.physicalSize = const Size(412, 915);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.reset);
+
+        final container = ProviderContainer();
+        addTearDown(container.dispose);
+        container.read(uiPrefsProvider.notifier).hydrateFromSettings(const [
+          SettingEntryDto(key: 'ui.theme_mode', value: 'agile_ui'),
+          SettingEntryDto(key: 'ui.language', value: 'zh'),
+          SettingEntryDto(key: 'app.onboarding_done', value: 'true'),
+          SettingEntryDto(key: 'ui.lyrics_font_size', value: '18'),
+        ]);
+
+        final mockTrack = TrackDetailDto(
+          id: 42,
+          path: '/music/windchime_test.flac',
+          fileName: 'windchime_test.flac',
+          fileSize: BigInt.from(2048),
+          contentFingerprint: 'fp_42',
+          title: '樱花风铃',
+          artistDisplay: '洛铃',
+          artists: const ['洛铃'],
+          albumName: '初夏',
+          albumArtist: '洛铃',
+          genre: 'Pop',
+          format: AudioFormatDto.flac,
+          codec: 'flac',
+          qualityBadge: QualityBadgeDto.hiRes,
+          channels: 2,
+          sampleRateHz: 96000,
+          bitDepth: 24,
+          bitrateBps: 2100000,
+          durationMs: BigInt.from(240000),
+          isFavorite: false,
+          playCount: BigInt.zero,
+        );
+
+        container.read(playbackProvider.notifier).applyNowPlaying(
+          NowPlayingEvent(
+            generationId: BigInt.from(1),
+            queueIndex: 0,
+            track: mockTrack,
+            coverPalette: CoverPaletteDto(
+              coverHash: 'hash_42',
+              thumbPath: '',
+              mediumPath: '',
+              avgLuma: 120,
+              isLight: false,
+              isHighContrast: false,
+              lumaStd: 20.0,
+              topLuma: 110,
+              bottomLuma: 130,
+              primaryColorArgb: 0xFFF4C6CE,
+              dominantColorsArgb: Uint32List.fromList(const [
+                0xFFE68CA5,
+                0xFF6B8CE6,
+                0xFF9F6BE6,
+              ]),
+            ),
+          ),
+        );
+        container.read(playbackProvider.notifier).applyPlaybackState(
+          PlaybackStateEvent(
+            status: PlaybackStatusDto.playing,
+            playMode: PlayModeDto.listLoop,
+            isFavorite: false,
+            volume: 1.0,
+            generationId: BigInt.from(1),
+          ),
+        );
+        container.read(trackLyricsProvider.notifier).setResolvedLyrics(
+          TrackLyricsDto(
+            trackId: 42,
+            activeSource: LyricsSourceKindDto.lrcFile,
+            hasEmbedded: false,
+            hasLrcFile: true,
+            isSynced: true,
+            lines: [
+              LyricLineDto(timeMs: BigInt.from(0), text: '第一行'),
+              LyricLineDto(timeMs: BigInt.from(4000), text: '第二行'),
+              LyricLineDto(timeMs: BigInt.from(8000), text: '第三行'),
+            ],
+          ),
+        );
+
+        await tester.pumpWidget(
+          WindChimeApp(container: container, autoStartEngine: false),
+        );
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 50));
+
+        // 1. Open Player -> verify physical spring overshoots past 1.0 around ~210ms
+        await tester.tap(find.byKey(const ValueKey<String>('agile_mini_disc')));
+        await tester.pump();
+        double maxSpringVal = 0.0;
+        for (int i = 0; i < 20; i++) {
+          await tester.pump(const Duration(milliseconds: 20));
+          final ovFinder = find.byType(AgilePlayerOverlay);
+          if (ovFinder.evaluate().isNotEmpty) {
+            final v = tester.widget<AgilePlayerOverlay>(ovFinder).animation.value;
+            if (v > maxSpringVal) maxSpringVal = v;
+          }
+        }
+        expect(maxSpringVal, greaterThan(1.015));
+
+        // Wait until spring fully settles
+        for (int i = 0; i < 20; i++) {
+          await tester.pump(const Duration(milliseconds: 25));
+        }
+
+        // 2. Horizontal swipe LEFT on circular cover -> outgoing disc continues LEFT (zero snap-back!)
+        final coverFinder = find.byKey(const ValueKey<String>('agile_cover_box'));
+        final swipeLeft = await tester.startGesture(tester.getCenter(coverFinder));
+        await swipeLeft.moveBy(const Offset(-40, 0));
+        await tester.pump();
+        await swipeLeft.moveBy(const Offset(-45, 0));
+        await tester.pump();
+        await swipeLeft.moveBy(const Offset(-45, 0));
+        await tester.pump();
+        await swipeLeft.up();
+        // Headless widget tests do not call RustLib.init(), so the fire-and-forget
+        // rust_pb.nextTrack() throws an expected StateError after starting the relay.
+        final frbErr = tester.takeException();
+        if (frbErr != null) {
+          expect(frbErr, isA<StateError>());
+        }
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 32));
+
+        final outgoingFinder = find.byKey(
+          const ValueKey<String>('agile_vinyl_outgoing_42'),
+        );
+        expect(outgoingFinder, findsOneWidget);
+        final outTransform = tester.widget<Transform>(outgoingFinder);
+        expect(outTransform.transform.entry(0, 3), lessThan(-85.0));
+
+        // Finish cover relay animation cleanly
+        await tester.pump(const Duration(milliseconds: 420));
+
+        // 3. Enter Lyrics Mode -> Back shrinks directly to dock (does NOT return to Default Mode!)
+        await tester.tap(
+          find.byKey(const ValueKey<String>('agile_player_lyrics_btn')),
+        );
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 520));
+        expect(container.read(shellNavigationProvider).playerLyricsVisible, isTrue);
+
+        // Trigger Android system Back route pop
+        final handled = await tester.binding.handlePopRoute();
+        expect(handled, isTrue);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 120));
+
+        // Player is shrinking straight down (still in lyrics layout, zero white border ring!)
+        final overlayFinder = find.byType(AgilePlayerOverlay);
+        expect(overlayFinder, findsOneWidget);
+        expect(container.read(shellNavigationProvider).playerLyricsVisible, isTrue);
+
+        // Confirm zero white circular ring DecoratedBox around flying cover
+        final decorated = tester.widgetList<DecoratedBox>(
+          find.descendant(
+            of: overlayFinder,
+            matching: find.byType(DecoratedBox),
+          ),
+        );
+        for (final box in decorated) {
+          final dec = box.decoration;
+          if (dec is BoxDecoration && dec.shape == BoxShape.circle) {
+            expect(dec.border, isNull);
+          }
+        }
+
+        // Wait for close spring to complete cleanly -> Lyrics Mode is PRESERVED!
+        for (int i = 0; i < 24; i++) {
+          await tester.pump(const Duration(milliseconds: 25));
+        }
+        expect(find.byKey(const ValueKey<String>('agile_player_close')), findsNothing);
+        expect(container.read(shellNavigationProvider).playerLyricsVisible, isTrue);
+
+        // Reopen Player -> lands directly back in Lyrics Mode!
+        await tester.tap(find.byKey(const ValueKey<String>('agile_mini_disc')));
+        await tester.pump();
+        for (int i = 0; i < 24; i++) {
+          await tester.pump(const Duration(milliseconds: 25));
+        }
+        expect(
+          find.byKey(const ValueKey<String>('agile_apple_lyrics_pane')),
+          findsOneWidget,
+        );
+      },
+    );
+
+    testWidgets(
+      'Agile UI v0.8.5 round 3: circle mode hides icon & supports long-press pause, dock drag rebounds, close from expanded lands circle-first then expands',
+      (tester) async {
+        tester.view.physicalSize = const Size(412, 915);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.reset);
+
+        final container = ProviderContainer();
+        addTearDown(container.dispose);
+        container.read(uiPrefsProvider.notifier).hydrateFromSettings(const [
+          SettingEntryDto(key: 'ui.theme_mode', value: 'agile_ui'),
+          SettingEntryDto(key: 'ui.language', value: 'zh'),
+          SettingEntryDto(key: 'app.onboarding_done', value: 'true'),
+        ]);
+
+        await tester.pumpWidget(
+          WindChimeApp(container: container, autoStartEngine: false),
+        );
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 80));
+
+        final miniCapsuleFinder = find.ancestor(
+          of: find.byKey(const ValueKey<String>('agile_mini_disc')),
+          matching: find.byType(AgileMiniDiscCapsule),
+        );
+
+        // 1. Circle Mode hides Play/Pause icon (opacity == 0.0)
+        final circleIconOpacity = tester.widget<AnimatedOpacity>(
+          find.descendant(
+            of: find.byKey(const ValueKey<String>('agile_mini_disc')),
+            matching: find.byType(AnimatedOpacity),
+          ),
+        );
+        expect(circleIconOpacity.opacity, equals(0.0));
+
+        // 2. Circle Mode long-press invokes togglePlayPause (expected StateError in headless test)
+        await tester.longPress(
+          find.byKey(const ValueKey<String>('agile_mini_disc')),
+        );
+        final longPressErr = tester.takeException();
+        if (longPressErr != null) {
+          expect(longPressErr, isA<StateError>());
+        }
+        await tester.pump();
+
+        // 3. Drag to expand overshoots past resting width (real spring rebound!)
+        await tester.drag(
+          find.byKey(const ValueKey<String>('agile_mini_disc')),
+          const Offset(-110, 0),
+        );
+        await tester.pump();
+        double peakExpandW = 0.0;
+        for (int i = 0; i < 20; i++) {
+          await tester.pump(const Duration(milliseconds: 20));
+          final w = tester.getSize(miniCapsuleFinder).width;
+          if (w > peakExpandW) peakExpandW = w;
+        }
+        await tester.pump(const Duration(milliseconds: 400));
+        final settledExpandW = tester.getSize(miniCapsuleFinder).width;
+        expect(settledExpandW, greaterThan(120.0));
+        expect(peakExpandW, greaterThan(settledExpandW + 2.0));
+
+        // Expanded Mode SHOWS Play/Pause icon (opacity == 1.0)
+        final expandedIconOpacity = tester.widget<AnimatedOpacity>(
+          find.descendant(
+            of: find.byKey(const ValueKey<String>('agile_mini_disc')),
+            matching: find.byType(AnimatedOpacity),
+          ),
+        );
+        expect(expandedIconOpacity.opacity, equals(1.0));
+
+        // 4. Open from Expanded Mode -> Close lands in Circle Mode FIRST, then expands!
+        await tester.tap(
+          find.byKey(const ValueKey<String>('agile_mini_disc_info')),
+        );
+        await tester.pump();
+        for (int i = 0; i < 24; i++) {
+          await tester.pump(const Duration(milliseconds: 25));
+        }
+        expect(
+          find.byKey(const ValueKey<String>('agile_player_close')),
+          findsOneWidget,
+        );
+
+        await tester.tap(
+          find.byKey(const ValueKey<String>('agile_player_close')),
+        );
+        await tester.pump();
+        for (int i = 0; i < 11; i++) {
+          await tester.pump(const Duration(milliseconds: 25));
+        }
+        // Right after touchdown (~275ms after close tap), dock holds at Circle Mode (58px)!
+        final landedW = tester.getSize(miniCapsuleFinder).width;
+        expect(landedW, lessThan(65.0));
+
+        // After post-touchdown beat + spring expansion, dock automatically springs back to Expanded!
+        for (int i = 0; i < 24; i++) {
+          await tester.pump(const Duration(milliseconds: 30));
+        }
+        expect(tester.getSize(miniCapsuleFinder).width, greaterThan(120.0));
+
+        // 5. Drag to collapse rebounds (samples full spring curve across 400ms)
+        final collapseGesture = await tester.startGesture(
+          tester.getCenter(find.byKey(const ValueKey<String>('agile_mini_disc'))),
+        );
+        await collapseGesture.moveBy(const Offset(25, 0));
+        await tester.pump();
+        await collapseGesture.moveBy(const Offset(85, 0));
+        await tester.pump();
+        double minLeft = tester.getTopLeft(miniCapsuleFinder).dx;
+        double maxLeft = minLeft;
+        await collapseGesture.up();
+        for (int i = 0; i < 20; i++) {
+          await tester.pump(const Duration(milliseconds: 20));
+          final dx = tester.getTopLeft(miniCapsuleFinder).dx;
+          if (dx < minLeft) minLeft = dx;
+          if (dx > maxLeft) maxLeft = dx;
+        }
+        // Spring rebounds cleanly past edge and back!
+        expect(maxLeft - minLeft, greaterThan(1.5));
+        await tester.pump(const Duration(milliseconds: 400));
+        expect(tester.getSize(miniCapsuleFinder).width, closeTo(58.0, 1.0));
+      },
+    );
+
+    testWidgets(
+      'Agile UI v0.8.5 round 4: shell rebounds past 1.0x on close, nav active pill slides smoothly, Library more menu springs, and Settings spring slide overshoots',
+      (tester) async {
+        tester.view.physicalSize = const Size(412, 915);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.reset);
+
+        final container = ProviderContainer();
+        addTearDown(container.dispose);
+        container.read(uiPrefsProvider.notifier).hydrateFromSettings(const [
+          SettingEntryDto(key: 'ui.theme_mode', value: 'agile_ui'),
+          SettingEntryDto(key: 'ui.language', value: 'zh'),
+          SettingEntryDto(key: 'app.onboarding_done', value: 'true'),
+        ]);
+
+        await tester.pumpWidget(
+          WindChimeApp(container: container, autoStartEngine: false),
+        );
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 100));
+
+        // 1. Open Player: deep shell recede (<= 0.905x) + monotonic mask (ZERO left/top pull-back!)
+        final navPillFinder = find.byKey(const ValueKey<String>('agile_nav_pill'));
+        final navBefore = tester.getRect(navPillFinder);
+
+        await tester.tap(find.byKey(const ValueKey<String>('agile_mini_disc')));
+        await tester.pump();
+        double minOpenNavW = navBefore.width;
+        double peakOpenCoverW = 0.0;
+        bool reachedFullMask = false;
+        for (int i = 0; i < 28; i++) {
+          await tester.pump(const Duration(milliseconds: 20));
+          final w = tester.getRect(navPillFinder).width;
+          if (w < minOpenNavW) minOpenNavW = w;
+          final heroCoverFinder = find.byKey(
+            const ValueKey<String>('agile_open_hero_cover'),
+          );
+          if (heroCoverFinder.evaluate().isNotEmpty) {
+            final cw = tester.getSize(heroCoverFinder).width;
+            if (cw > peakOpenCoverW) peakOpenCoverW = cw;
+          }
+          final clipFinder = find.byKey(
+            const ValueKey<String>('agile_player_mask_clip'),
+          );
+          if (clipFinder.evaluate().isNotEmpty) {
+            final clipW = tester.widget<ClipRRect>(clipFinder);
+            final rrect = clipW.clipper!.getClip(const Size(412, 915));
+            if (rrect.left <= 0.1 && rrect.top <= 0.1) {
+              reachedFullMask = true;
+            } else if (reachedFullMask) {
+              fail(
+                'Open mask pulled back from left/top edge after reaching fullscreen: $rrect',
+              );
+            }
+          }
+        }
+        final settledCoverW = tester
+            .getSize(find.byKey(const ValueKey<String>('agile_cover_box')))
+            .width;
+        expect(reachedFullMask, isTrue);
+        expect(minOpenNavW, lessThanOrEqualTo(navBefore.width * 0.905));
+        // Album Mode open blooms visibly past resting cover width (> +6dp) before rebounding cleanly!
+        expect(peakOpenCoverW, greaterThan(settledCoverW + 6.0));
+
+        // Close Player: unified touchdown handoff + refined Resource Console rebound (1.003x..1.014x)!
+        await tester.tap(find.byKey(const ValueKey<String>('agile_player_close')));
+        await tester.pump();
+        double peakNavW = navBefore.width;
+        bool dockVisibleDuringRebound = false;
+        final dockCapsuleOpFinder = find.ancestor(
+          of: find.byKey(const ValueKey<String>('agile_mini_disc')),
+          matching: find.byType(Opacity),
+        );
+        for (int i = 0; i < 28; i++) {
+          await tester.pump(const Duration(milliseconds: 20));
+          final w = tester.getRect(navPillFinder).width;
+          if (w > peakNavW) peakNavW = w;
+          if (w > navBefore.width + 0.5 &&
+              dockCapsuleOpFinder.evaluate().isNotEmpty) {
+            final op = tester.widget<Opacity>(dockCapsuleOpFinder.first).opacity;
+            if (op >= 0.99) dockVisibleDuringRebound = true;
+          }
+        }
+        expect(peakNavW, greaterThan(navBefore.width + 1.0));
+        expect(peakNavW, lessThanOrEqualTo(navBefore.width * 1.014));
+        expect(dockVisibleDuringRebound, isTrue);
+        await tester.pump(const Duration(milliseconds: 350));
+        expect(tester.getRect(navPillFinder).width, closeTo(navBefore.width, 0.8));
+
+        // 2. Single sliding active pill smoothly glides across tabs inside nav pill
+        final activePillFinder = find.byKey(
+          const ValueKey<String>('agile_nav_active_pill'),
+        );
+        expect(activePillFinder, findsOneWidget);
+        final pillAtQueueX = tester.getCenter(activePillFinder).dx;
+        await tester.tap(
+          find.descendant(
+            of: navPillFinder,
+            matching: find.text('文件浏览'),
+          ),
+        );
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 120));
+        final pillMidX = tester.getCenter(activePillFinder).dx;
+        expect(pillMidX, greaterThan(pillAtQueueX + 8.0));
+        for (int i = 0; i < 24; i++) {
+          await tester.pump(const Duration(milliseconds: 25));
+        }
+        final pillAtLibX = tester.getCenter(activePillFinder).dx;
+        expect(pillAtLibX, greaterThan(pillMidX));
+
+        // 3. Library ⋮ more menu scales cleanly from 0.72 -> 1.0
+        final menuScaleFinder = find.ancestor(
+          of: find.byKey(const ValueKey<String>('agile_library_more_menu')),
+          matching: find.byType(AnimatedScale),
+        );
+        expect(tester.widget<AnimatedScale>(menuScaleFinder.first).scale, equals(0.72));
+        await tester.tap(
+          find.byKey(const ValueKey<String>('agile_library_more_btn')),
+        );
+        await tester.pump();
+        expect(tester.widget<AnimatedScale>(menuScaleFinder.first).scale, equals(1.0));
+        await tester.tap(
+          find.byKey(const ValueKey<String>('agile_library_more_btn')),
+        );
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 250));
+
+        // 4. Settings 3-column spring slide overshoots slightly past target column
+        await tester.tap(
+          find.descendant(
+            of: navPillFinder,
+            matching: find.text('设置'),
+          ),
+        );
+        await tester.pump();
+        for (int i = 0; i < 24; i++) {
+          await tester.pump(const Duration(milliseconds: 25));
+        }
+        await tester.tap(
+          find.byKey(const ValueKey<String>('agile_settings_ui_btn')),
+        );
+        await tester.pump();
+        final themeRowFinder = find.byKey(
+          const ValueKey<String>('agile_open_theme_picker'),
+        );
+        double minLeft = double.infinity;
+        for (int i = 0; i < 24; i++) {
+          await tester.pump(const Duration(milliseconds: 20));
+          if (themeRowFinder.evaluate().isNotEmpty) {
+            final l = tester.getTopLeft(themeRowFinder).dx;
+            if (l < minLeft) minLeft = l;
+          }
+        }
+        // Overshoots left past resting padding (18px) before rebounding back to 18px!
+        expect(minLeft, lessThan(17.0));
+      },
+    );
+
+    testWidgets(
+      'Agile UI v0.8.5 round 7: vertical skip-drag springs back, long horizontal drag glides without teleport, and Music Circle & volume controls emit haptics',
+      (tester) async {
+        tester.view.physicalSize = const Size(412, 915);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.reset);
+
+        final List<String> haptics = <String>[];
+        tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          SystemChannels.platform,
+          (MethodCall call) async {
+            if (call.method == 'HapticFeedback.vibrate') {
+              haptics.add(call.arguments?.toString() ?? 'vibrate');
+            }
+            return null;
+          },
+        );
+        addTearDown(
+          () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+            SystemChannels.platform,
+            null,
+          ),
+        );
+
+        final container = ProviderContainer();
+        addTearDown(container.dispose);
+        container.read(uiPrefsProvider.notifier).hydrateFromSettings(const [
+          SettingEntryDto(key: 'ui.theme_mode', value: 'agile_ui'),
+          SettingEntryDto(key: 'ui.language', value: 'zh'),
+          SettingEntryDto(key: 'app.onboarding_done', value: 'true'),
+        ]);
+
+        await tester.pumpWidget(
+          WindChimeApp(container: container, autoStartEngine: false),
+        );
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 80));
+
+        final discFinder = find.byKey(const ValueKey<String>('agile_mini_disc'));
+        final capsuleFinder = find.ancestor(
+          of: discFinder,
+          matching: find.byType(AgileMiniDiscCapsule),
+        );
+        final double restY = tester.getTopLeft(capsuleFinder).dy;
+
+        // 1. Circle Mode vertical drag-to-skip: springs smoothly back (ZERO 0ms snap!)
+        final vertGesture = await tester.startGesture(
+          tester.getCenter(discFinder),
+        );
+        await vertGesture.moveBy(const Offset(0, -24));
+        await tester.pump();
+        await vertGesture.moveBy(const Offset(0, -44));
+        await tester.pump();
+        final double draggedY = tester.getTopLeft(capsuleFinder).dy;
+        expect(draggedY, lessThan(restY - 8.0));
+
+        await vertGesture.up();
+        final skipErr = tester.takeException();
+        if (skipErr != null) {
+          expect(skipErr, isA<StateError>());
+        }
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 16));
+        // Still displaced right after release (NO instant 0ms teleport back to restY!)
+        final double afterRelease16msY = tester.getTopLeft(capsuleFinder).dy;
+        expect(afterRelease16msY, lessThan(restY - 4.0));
+
+        double maxReturnY = restY;
+        for (int i = 0; i < 24; i++) {
+          await tester.pump(const Duration(milliseconds: 20));
+          final y = tester.getTopLeft(capsuleFinder).dy;
+          if (y > maxReturnY) maxReturnY = y;
+        }
+        // Overshoots slightly past restY on elastic return, then settles cleanly at restY!
+        expect(maxReturnY, greaterThan(restY + 0.5));
+        expect(tester.getTopLeft(capsuleFinder).dy, closeTo(restY, 0.5));
+
+        // 2. Circle Mode long horizontal drag (past expand width, without crossing center):
+        // glides smoothly back to origin side + emits impact haptic on expand!
+        haptics.clear();
+        final longCircleGesture = await tester.startGesture(
+          tester.getCenter(discFinder),
+        );
+        await longCircleGesture.moveBy(const Offset(-24, 0));
+        await tester.pump();
+        await longCircleGesture.moveBy(const Offset(-140, 0));
+        await tester.pump();
+        final double longDragLeft = tester.getTopLeft(capsuleFinder).dx;
+        await longCircleGesture.up();
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 16));
+        final double circleRelease16msLeft = tester
+            .getTopLeft(capsuleFinder)
+            .dx;
+        // Wait for spring glide to finish and capture resting expanded X
+        for (int i = 0; i < 30; i++) {
+          await tester.pump(const Duration(milliseconds: 20));
+        }
+        final double expandedRestLeft = tester.getTopLeft(capsuleFinder).dx;
+        expect(longDragLeft, lessThan(expandedRestLeft - 30.0));
+        // On frame +16ms after release, still smoothly gliding (NO instant jump to resting X!)
+        expect(circleRelease16msLeft, lessThan(expandedRestLeft - 20.0));
+        expect(
+          haptics,
+          contains('HapticFeedbackType.mediumImpact'),
+        );
+
+        // 3. Expanded Mode long horizontal drag (without crossing center):
+        // glides smoothly back to origin side with ZERO teleport!
+        final longExpGesture = await tester.startGesture(
+          tester.getCenter(discFinder),
+        );
+        await longExpGesture.moveBy(const Offset(-24, 0));
+        await tester.pump();
+        await longExpGesture.moveBy(const Offset(-80, 0));
+        await tester.pump();
+        final double expDraggedLeft = tester.getTopLeft(capsuleFinder).dx;
+        expect(expDraggedLeft, lessThan(expandedRestLeft - 60.0));
+
+        await longExpGesture.up();
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 16));
+        final double expRelease16msLeft = tester.getTopLeft(capsuleFinder).dx;
+        // Still smoothly returning (NO 0ms jump!)
+        expect(expRelease16msLeft, lessThan(expandedRestLeft - 40.0));
+        for (int i = 0; i < 30; i++) {
+          await tester.pump(const Duration(milliseconds: 20));
+        }
+        expect(tester.getTopLeft(capsuleFinder).dx, closeTo(expandedRestLeft, 0.8));
+
+        // 4. Collapse Expanded -> Circle emits impact haptic
+        haptics.clear();
+        await tester.drag(discFinder, const Offset(80, 0));
+        await tester.pump();
+        for (int i = 0; i < 24; i++) {
+          await tester.pump(const Duration(milliseconds: 20));
+        }
+        expect(tester.getSize(capsuleFinder).width, closeTo(58.0, 1.0));
+        expect(haptics, contains('HapticFeedbackType.mediumImpact'));
+
+        // 5. Open Player & inline Volume Slider drag & Back Close all emit haptics!
+        haptics.clear();
+        await tester.tap(discFinder);
+        await tester.pump();
+        expect(haptics, contains('HapticFeedbackType.mediumImpact'));
+        for (int i = 0; i < 28; i++) {
+          await tester.pump(const Duration(milliseconds: 20));
+        }
+
+        // Open inline volume bar and drag slider
+        await tester.tap(
+          find.byKey(const ValueKey<String>('agile_player_volume_btn')),
+        );
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 280));
+        haptics.clear();
+        final sliderFinder = find.byType(Slider);
+        expect(sliderFinder, findsOneWidget);
+        await tester.drag(sliderFinder, const Offset(60, 0));
+        await tester.pump();
+        expect(
+          haptics.any(
+            (h) =>
+                h == 'HapticFeedbackType.selectionClick' ||
+                h == 'HapticFeedbackType.mediumImpact',
+          ),
+          isTrue,
+        );
+
+        // Close Player via system Back -> emits impact haptic!
+        haptics.clear();
+        await tester.binding.handlePopRoute();
+        await tester.pump();
+        expect(haptics, contains('HapticFeedbackType.mediumImpact'));
+      },
+    );
+
+    testWidgets(
+      'Agile UI v0.8.5 round 8: Music Circle press-down shrinks cleanly across Circle/Expanded/Lyrics modes, hands off centered on Open, releases on drag, and never sticks shrunk',
+      (tester) async {
+        tester.view.physicalSize = const Size(412, 915);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.reset);
+
+        final container = ProviderContainer();
+        addTearDown(container.dispose);
+        container.read(uiPrefsProvider.notifier).hydrateFromSettings(const [
+          SettingEntryDto(key: 'ui.theme_mode', value: 'agile_ui'),
+          SettingEntryDto(key: 'ui.language', value: 'zh'),
+          SettingEntryDto(key: 'app.onboarding_done', value: 'true'),
+        ]);
+
+        await tester.pumpWidget(
+          WindChimeApp(container: container, autoStartEngine: false),
+        );
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 80));
+
+        final discFinder = find.byKey(const ValueKey<String>('agile_mini_disc'));
+        final capsuleFinder = find.ancestor(
+          of: discFinder,
+          matching: find.byType(AgileMiniDiscCapsule),
+        );
+        final Rect restCircleRect = tester.getRect(capsuleFinder);
+
+        // 1. Circle Mode press-down shrinks symmetrically around center (58 -> ~52.2dp)
+        final hold1 = await tester.startGesture(restCircleRect.center);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 100));
+        final Rect pressedCircleRect = tester.getRect(capsuleFinder);
+        expect(pressedCircleRect.width, lessThan(restCircleRect.width - 4.5));
+        expect(
+          (pressedCircleRect.center - restCircleRect.center).distance,
+          lessThan(0.5),
+        );
+
+        // 2. Lifting from held press opens Player from the EXACT centered pressed bounds (zero pop/shift!)
+        await hold1.up();
+        await tester.pump();
+        final heroFinder = find.byKey(
+          const ValueKey<String>('agile_open_hero_cover'),
+        );
+        expect(heroFinder, findsOneWidget);
+        final Rect frame0HeroRect = tester.getRect(heroFinder);
+        expect(
+          (frame0HeroRect.center - restCircleRect.center).distance,
+          lessThan(2.5),
+        );
+        expect(frame0HeroRect.width, lessThan(49.0));
+
+        // Settle Player open, enter Lyrics Mode, and verify Lyrics bottom capsule press-down + spring release!
+        for (int i = 0; i < 28; i++) {
+          await tester.pump(const Duration(milliseconds: 20));
+        }
+        await tester.tap(
+          find.byKey(const ValueKey<String>('agile_player_lyrics_btn')),
+        );
+        await tester.pump();
+        for (int i = 0; i < 28; i++) {
+          await tester.pump(const Duration(milliseconds: 20));
+        }
+
+        final lyricsDiscFinder = find.byKey(
+          const ValueKey<String>('agile_lyrics_disc'),
+        );
+        final lyricsCapFinder = find.ancestor(
+          of: lyricsDiscFinder,
+          matching: find.byType(AgileMiniDiscCapsule),
+        );
+        final Rect restLyricsRect = tester.getRect(lyricsCapFinder);
+        final lyricsHold = await tester.startGesture(
+          tester.getCenter(lyricsDiscFinder),
+        );
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 100));
+        final Rect pressedLyricsRect = tester.getRect(lyricsCapFinder);
+        expect(pressedLyricsRect.width, lessThan(restLyricsRect.width - 5.0));
+
+        // Release on Play/Pause circle -> springs cleanly back to exact 1.0x!
+        await lyricsHold.up();
+        final lyricsPlayErr = tester.takeException();
+        if (lyricsPlayErr != null) {
+          expect(lyricsPlayErr, isA<StateError>());
+        }
+        for (int i = 0; i < 20; i++) {
+          await tester.pump(const Duration(milliseconds: 20));
+        }
+        expect(
+          tester.getRect(lyricsCapFinder).width,
+          closeTo(restLyricsRect.width, 0.5),
+        );
+
+        // 3. Close Player -> Dock lands back at EXACT 1.0x (NEVER stuck shrunk from earlier open!)
+        await tester.binding.handlePopRoute();
+        await tester.pump();
+        for (int i = 0; i < 28; i++) {
+          await tester.pump(const Duration(milliseconds: 25));
+        }
+        expect(
+          tester.getRect(capsuleFinder).width,
+          closeTo(restCircleRect.width, 0.5),
+        );
+
+        // 4. Starting a drag after press-down releases press scale cleanly back to 1.0x during drag!
+        final dragExpand = await tester.startGesture(restCircleRect.center);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 100));
+        expect(
+          tester.getRect(capsuleFinder).width,
+          lessThan(restCircleRect.width - 4.5),
+        );
+        await dragExpand.moveBy(const Offset(-26, 0));
+        await tester.pump();
+        await dragExpand.moveBy(const Offset(-64, 0));
+        await tester.pump();
+        await dragExpand.up();
+        for (int i = 0; i < 28; i++) {
+          await tester.pump(const Duration(milliseconds: 20));
+        }
+        final Rect restExpRect = tester.getRect(capsuleFinder);
+        expect(restExpRect.width, greaterThan(120.0));
+        expect(restExpRect.height, closeTo(58.0, 0.5));
+
+        // 5. Expanded Mode press-down shrinks cleanly and springs back past 1.0x on Play/Pause tap release!
+        final expHold = await tester.startGesture(tester.getCenter(discFinder));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 100));
+        final Rect pressedExpRect = tester.getRect(capsuleFinder);
+        expect(pressedExpRect.width, lessThan(restExpRect.width - 5.0));
+        expect(
+          (pressedExpRect.center - restExpRect.center).distance,
+          lessThan(0.5),
+        );
+
+        await expHold.up();
+        final expPlayErr = tester.takeException();
+        if (expPlayErr != null) {
+          expect(expPlayErr, isA<StateError>());
+        }
+        double peakReleaseW = pressedExpRect.width;
+        for (int i = 0; i < 22; i++) {
+          await tester.pump(const Duration(milliseconds: 16));
+          final w = tester.getRect(capsuleFinder).width;
+          if (w > peakReleaseW) peakReleaseW = w;
+        }
+        expect(peakReleaseW, greaterThan(restExpRect.width + 0.5));
+        expect(
+          tester.getRect(capsuleFinder).width,
+          closeTo(restExpRect.width, 0.5),
+        );
+      },
+    );
+
+    testWidgets(
+      'Agile UI v0.8.5 round 9: Open progress ring stays concentric while shrinking inward and fading out, Album->Lyrics dips down cleanly, and Lyrics->Album rebounds dead-centered upward without flicker',
+      (tester) async {
+        tester.view.physicalSize = const Size(412, 915);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.reset);
+
+        final container = ProviderContainer();
+        addTearDown(container.dispose);
+        container.read(uiPrefsProvider.notifier).hydrateFromSettings(const [
+          SettingEntryDto(key: 'ui.theme_mode', value: 'agile_ui'),
+          SettingEntryDto(key: 'ui.language', value: 'zh'),
+          SettingEntryDto(key: 'app.onboarding_done', value: 'true'),
+        ]);
+        final mockTrack = TrackDetailDto(
+          id: 77,
+          path: '/music/test.flac',
+          fileName: 'test.flac',
+          fileSize: BigInt.from(1000000),
+          contentFingerprint: 'fp_77',
+          title: '春雪落心间',
+          artistDisplay: '白糖',
+          artists: const ['白糖'],
+          albumName: '测试专辑',
+          albumArtist: '白糖',
+          genre: '古风',
+          format: AudioFormatDto.flac,
+          codec: 'flac',
+          qualityBadge: QualityBadgeDto.hiRes,
+          channels: 2,
+          sampleRateHz: 44100,
+          bitDepth: 16,
+          bitrateBps: 900000,
+          durationMs: BigInt.from(217000),
+          isFavorite: false,
+          playCount: BigInt.zero,
+        );
+        container.read(playbackProvider.notifier).applyNowPlaying(
+          NowPlayingEvent(
+            generationId: BigInt.from(1),
+            queueIndex: 0,
+            track: mockTrack,
+            coverPalette: CoverPaletteDto(
+              coverHash: 'h77',
+              thumbPath: '',
+              mediumPath: '',
+              avgLuma: 120,
+              isLight: false,
+              isHighContrast: false,
+              lumaStd: 20.0,
+              topLuma: 110,
+              bottomLuma: 130,
+              primaryColorArgb: 0xFF336699,
+              dominantColorsArgb: Uint32List.fromList(const [
+                0xFF336699,
+                0xFF4488AA,
+                0xFF224466,
+              ]),
+            ),
+          ),
+        );
+        container.read(trackLyricsProvider.notifier).setResolvedLyrics(
+          TrackLyricsDto(
+            trackId: 77,
+            activeSource: LyricsSourceKindDto.lrcFile,
+            hasEmbedded: false,
+            hasLrcFile: true,
+            isSynced: true,
+            lines: [
+              LyricLineDto(timeMs: BigInt.from(0), text: '第一行'),
+              LyricLineDto(timeMs: BigInt.from(4000), text: '第二行'),
+            ],
+          ),
+        );
+
+        await tester.pumpWidget(
+          WindChimeApp(container: container, autoStartEngine: false),
+        );
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 80));
+
+        // 1. Open Album Mode: dock hides immediately on Frame 0; concentric retract ring
+        // starts hugging openHeroCover (+6dp diameter), shrinks inward, then fades out!
+        await tester.tap(find.byKey(const ValueKey<String>('agile_mini_disc')));
+        await tester.pump();
+
+        final dockOpFinder = find.ancestor(
+          of: find.byKey(const ValueKey<String>('agile_mini_disc')),
+          matching: find.byType(Opacity),
+        );
+        expect(tester.widget<Opacity>(dockOpFinder.first).opacity, equals(0.0));
+
+        final heroFinder = find.byKey(
+          const ValueKey<String>('agile_open_hero_cover'),
+        );
+        final ringFinder = find.byKey(
+          const ValueKey<String>('agile_open_retract_ring'),
+        );
+        expect(heroFinder, findsOneWidget);
+        expect(ringFinder, findsOneWidget);
+
+        final Rect heroF0 = tester.getRect(heroFinder);
+        final Rect ringF0 = tester.getRect(ringFinder);
+        expect((ringF0.center - heroF0.center).distance, lessThan(0.5));
+        final double padF0 = (ringF0.width - heroF0.width) * 0.5;
+        expect(padF0, greaterThan(2.0));
+
+        // Mid-retract (~80ms): still strictly concentric while pad has visibly shrunk inward!
+        await tester.pump(const Duration(milliseconds: 80));
+        expect(ringFinder, findsOneWidget);
+        final Rect heroMid = tester.getRect(heroFinder);
+        final Rect ringMid = tester.getRect(ringFinder);
+        expect((ringMid.center - heroMid.center).distance, lessThan(0.5));
+        final double padMid = (ringMid.width - heroMid.width) * 0.5;
+        expect(padMid, lessThan(padF0 - 1.5));
+
+        // After retract completes -> ring cleanly gone and Album Mode settled
+        for (int i = 0; i < 28; i++) {
+          await tester.pump(const Duration(milliseconds: 20));
+        }
+        expect(ringFinder, findsNothing);
+
+        final Rect settledAlbumCover = tester.getRect(
+          find.byKey(const ValueKey<String>('agile_cover_box')),
+        );
+
+        // 2. Album Mode -> Lyrics Mode: cover & bottom capsule dip downward together past resting Y!
+        await tester.tap(
+          find.byKey(const ValueKey<String>('agile_player_lyrics_btn')),
+        );
+        await tester.pump();
+
+        final morphFinder = find.byKey(
+          const ValueKey<String>('agile_lyrics_morph_cover'),
+        );
+        final lyricsDiscFinder = find.byKey(
+          const ValueKey<String>('agile_lyrics_disc'),
+        );
+        double maxMorphCenterY = 0.0;
+        double maxCapCenterY = 0.0;
+        for (int i = 0; i < 32; i++) {
+          await tester.pump(const Duration(milliseconds: 16));
+          if (morphFinder.evaluate().isNotEmpty) {
+            final cy = tester.getRect(morphFinder).center.dy;
+            if (cy > maxMorphCenterY) maxMorphCenterY = cy;
+          }
+          if (lyricsDiscFinder.evaluate().isNotEmpty) {
+            final cy = tester.getRect(lyricsDiscFinder).center.dy;
+            if (cy > maxCapCenterY) maxCapCenterY = cy;
+          }
+        }
+        for (int i = 0; i < 20; i++) {
+          await tester.pump(const Duration(milliseconds: 20));
+        }
+        final double restLyricsCenterY = tester
+            .getRect(lyricsDiscFinder)
+            .center
+            .dy;
+        expect(maxMorphCenterY, greaterThan(restLyricsCenterY + 5.0));
+        expect(maxCapCenterY, greaterThan(restLyricsCenterY + 5.0));
+
+        // 3. Lyrics Mode -> Album Mode: rebounds dead-centered upward with bloom, ZERO lyrics flicker!
+        await tester.tap(
+          find.byKey(const ValueKey<String>('agile_lyrics_left_edge')),
+        );
+        await tester.pump();
+
+        double minExitCenterY = double.infinity;
+        double peakExitW = 0.0;
+        bool reachedTopCenter = false;
+        bool lyricsUnmounted = false;
+        for (int i = 0; i < 36; i++) {
+          await tester.pump(const Duration(milliseconds: 16));
+          final lyricsPanePresent = find
+              .byKey(const ValueKey<String>('agile_apple_lyrics_pane'))
+              .evaluate()
+              .isNotEmpty;
+          if (!lyricsPanePresent) {
+            lyricsUnmounted = true;
+          } else if (lyricsUnmounted) {
+            fail('Lyrics pane flickered back on half-cycle 2 during exit!');
+          }
+          if (morphFinder.evaluate().isNotEmpty) {
+            final r = tester.getRect(morphFinder);
+            if ((r.center.dx - settledAlbumCover.center.dx).abs() < 0.8 &&
+                r.center.dy <= settledAlbumCover.center.dy + 1.0) {
+              reachedTopCenter = true;
+            }
+            if (reachedTopCenter) {
+              // Once top reached, stays dead-centered horizontally (zero diagonal backtrack!)
+              expect(
+                (r.center.dx - settledAlbumCover.center.dx).abs(),
+                lessThan(0.8),
+              );
+            }
+            if (r.center.dy < minExitCenterY) minExitCenterY = r.center.dy;
+            if (r.width > peakExitW) peakExitW = r.width;
+          }
+        }
+        expect(reachedTopCenter, isTrue);
+        expect(minExitCenterY, lessThan(settledAlbumCover.center.dy - 5.0));
+        expect(peakExitW, greaterThan(settledAlbumCover.width + 6.0));
       },
     );
   });

@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:math' as math;
 
+import 'package:flutter/physics.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
@@ -54,6 +55,8 @@ class _AgileSettingsPageState extends ConsumerState<AgileSettingsPage>
 
   final ScrollController _rootScrollCtrl = ScrollController();
   late final AgileSpringScrollController _rootSpringScroll;
+  late final AnimationController _colCtrl;
+  int _targetColIdx = 0;
   List<LibraryRootStatsDto> _folderStats = const [];
   bool _loadingFolders = false;
   bool _backupBusy = false;
@@ -66,14 +69,43 @@ class _AgileSettingsPageState extends ConsumerState<AgileSettingsPage>
   @override
   void initState() {
     super.initState();
+    final initSub = ref.read(shellNavigationProvider).settingsSubPage;
+    _targetColIdx = switch (initSub) {
+      SettingsSubPage.root => 0,
+      SettingsSubPage.themePicker => 2,
+      _ => 1,
+    };
+    _colCtrl = AnimationController.unbounded(
+      vsync: this,
+      value: _targetColIdx.toDouble(),
+    );
     _rootSpringScroll = AgileSpringScrollController(
       vsync: this,
       scrollController: _rootScrollCtrl,
     );
   }
 
+  void _animateToCol(int colIdx) {
+    _targetColIdx = colIdx;
+    final sim = SpringSimulation(
+      AgileUiMotion.subPageSpring,
+      _colCtrl.value,
+      colIdx.toDouble(),
+      _colCtrl.velocity,
+      tolerance: const Tolerance(distance: 0.002, velocity: 0.02),
+    );
+    unawaited(
+      _colCtrl.animateWith(sim).whenComplete(() {
+        if (mounted && _targetColIdx == colIdx) {
+          _colCtrl.value = colIdx.toDouble();
+        }
+      }),
+    );
+  }
+
   @override
   void dispose() {
+    _colCtrl.dispose();
     _rootSpringScroll.dispose();
     _rootScrollCtrl.dispose();
     super.dispose();
@@ -273,6 +305,9 @@ class _AgileSettingsPageState extends ConsumerState<AgileSettingsPage>
       SettingsSubPage.themePicker => 2,
       _ => 1,
     };
+    if (colIdx != _targetColIdx) {
+      _animateToCol(colIdx);
+    }
 
     return ColoredBox(
       color: AgileUiColors.bg,
@@ -281,14 +316,37 @@ class _AgileSettingsPageState extends ConsumerState<AgileSettingsPage>
           final fullW = constraints.maxWidth;
           final fullH = constraints.maxHeight;
           return ClipRect(
-            child: TweenAnimationBuilder<double>(
-              tween: Tween<double>(end: colIdx.toDouble()),
-              duration: const Duration(milliseconds: 280),
-              curve: const Cubic(0.22, 1.0, 0.36, 1.0),
-              builder: (context, pos, _) {
+            child: AnimatedBuilder(
+              animation: _colCtrl,
+              builder: (context, _) {
+                final double pos = _colCtrl.value;
                 final showRoot = colIdx == 0 || pos < 0.995;
                 final showSub = colIdx == 1 || (pos > 0.005 && pos < 1.995);
                 final showThemePicker = colIdx == 2 || pos > 1.005;
+
+                Widget colFrame(int c, bool active, Widget child) {
+                  final double dist = (pos - c).abs().clamp(0.0, 1.0);
+                  final double scale = 1.0 - 0.04 * dist;
+                  final double op = (1.0 - 0.30 * dist).clamp(0.0, 1.0);
+                  return SizedBox(
+                    width: fullW,
+                    height: fullH,
+                    child: active
+                        ? IgnorePointer(
+                            ignoring: colIdx != c,
+                            child: Opacity(
+                              opacity: op,
+                              child: Transform.scale(
+                                scale: scale,
+                                alignment: Alignment.center,
+                                child: child,
+                              ),
+                            ),
+                          )
+                        : const SizedBox.shrink(),
+                  );
+                }
+
                 return OverflowBox(
                   alignment: Alignment.topLeft,
                   minWidth: fullW * 3,
@@ -299,51 +357,26 @@ class _AgileSettingsPageState extends ConsumerState<AgileSettingsPage>
                     offset: Offset(-pos * fullW, 0),
                     child: Row(
                       children: [
-                        SizedBox(
-                          width: fullW,
-                          height: fullH,
-                          child: showRoot
-                              ? IgnorePointer(
-                                  ignoring: colIdx != 0,
-                                  child: _buildRoot(
-                                    prefs,
-                                    l10n,
-                                    topPad,
-                                    bottomPad,
-                                  ),
-                                )
-                              : const SizedBox.shrink(),
+                        colFrame(
+                          0,
+                          showRoot,
+                          _buildRoot(prefs, l10n, topPad, bottomPad),
                         ),
-                        SizedBox(
-                          width: fullW,
-                          height: fullH,
-                          child: showSub
-                              ? IgnorePointer(
-                                  ignoring: colIdx != 1,
-                                  child: _buildSubPage(
-                                    _activeSubPage,
-                                    prefs,
-                                    l10n,
-                                    topPad,
-                                    bottomPad,
-                                  ),
-                                )
-                              : const SizedBox.shrink(),
+                        colFrame(
+                          1,
+                          showSub,
+                          _buildSubPage(
+                            _activeSubPage,
+                            prefs,
+                            l10n,
+                            topPad,
+                            bottomPad,
+                          ),
                         ),
-                        SizedBox(
-                          width: fullW,
-                          height: fullH,
-                          child: showThemePicker
-                              ? IgnorePointer(
-                                  ignoring: colIdx != 2,
-                                  child: _buildThemePickerSub(
-                                    prefs,
-                                    l10n,
-                                    topPad,
-                                    bottomPad,
-                                  ),
-                                )
-                              : const SizedBox.shrink(),
+                        colFrame(
+                          2,
+                          showThemePicker,
+                          _buildThemePickerSub(prefs, l10n, topPad, bottomPad),
                         ),
                       ],
                     ),
@@ -452,6 +485,9 @@ class _AgileSettingsPageState extends ConsumerState<AgileSettingsPage>
         ),
         Expanded(
           child: ListView(
+            physics: const BouncingScrollPhysics(
+              parent: AlwaysScrollableScrollPhysics(),
+            ),
             padding: EdgeInsets.fromLTRB(18, 6, 18, bottomPad),
             children: [
               WindChimeThemePickerGrid(
@@ -573,69 +609,77 @@ class _AgileSettingsPageState extends ConsumerState<AgileSettingsPage>
           child: Row(
             children: [
               Expanded(
-                child: InkWell(
-                  key: const ValueKey<String>('agile_settings_ui_btn'),
-                  borderRadius: const BorderRadius.horizontal(
-                    left: Radius.circular(20),
-                  ),
-                  onTap: () {
-                    WindChimeHaptics.tap();
-                    ref
-                        .read(shellNavigationProvider.notifier)
-                        .openSettingsSubPage(SettingsSubPage.uiAppearance);
-                  },
-                  child: Column(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      WindChimeIcon(
-                        WindChimeIconData.monitorUi,
-                        size: 26,
-                        color: accent,
-                      ),
-                      const SizedBox(height: 6),
-                      Text(
-                        l10n.uiAppearanceTitle,
-                        style: const TextStyle(
-                          fontSize: 13.5,
-                          fontWeight: FontWeight.w600,
-                          color: AgileUiColors.text,
+                child: AgileSpringPress(
+                  pressedScale: 0.94,
+                  child: InkWell(
+                    key: const ValueKey<String>('agile_settings_ui_btn'),
+                    borderRadius: const BorderRadius.horizontal(
+                      left: Radius.circular(20),
+                    ),
+                    onTap: () {
+                      WindChimeHaptics.tap();
+                      ref
+                          .read(shellNavigationProvider.notifier)
+                          .openSettingsSubPage(SettingsSubPage.uiAppearance);
+                    },
+                    child: Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        WindChimeIcon(
+                          WindChimeIconData.monitorUi,
+                          size: 26,
+                          color: accent,
                         ),
-                      ),
-                    ],
+                        const SizedBox(height: 6),
+                        Text(
+                          l10n.uiAppearanceTitle,
+                          style: const TextStyle(
+                            fontSize: 13.5,
+                            fontWeight: FontWeight.w600,
+                            color: AgileUiColors.text,
+                          ),
+                        ),
+                      ],
+                    ),
                   ),
                 ),
               ),
               Container(width: 1, height: 42, color: AgileUiColors.line),
               Expanded(
-                child: InkWell(
-                  key: const ValueKey<String>('agile_settings_audio_btn'),
-                  borderRadius: const BorderRadius.horizontal(
-                    right: Radius.circular(20),
-                  ),
-                  onTap: () {
-                    WindChimeHaptics.tap();
-                    ref
-                        .read(shellNavigationProvider.notifier)
-                        .openSettingsSubPage(SettingsSubPage.audioDiagnostics);
-                  },
-                  child: Column(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      WindChimeIcon(
-                        WindChimeIconData.audioWave,
-                        size: 26,
-                        color: accent,
-                      ),
-                      const SizedBox(height: 6),
-                      Text(
-                        l10n.audioDiagnosticsTitle,
-                        style: const TextStyle(
-                          fontSize: 13.5,
-                          fontWeight: FontWeight.w600,
-                          color: AgileUiColors.text,
+                child: AgileSpringPress(
+                  pressedScale: 0.94,
+                  child: InkWell(
+                    key: const ValueKey<String>('agile_settings_audio_btn'),
+                    borderRadius: const BorderRadius.horizontal(
+                      right: Radius.circular(20),
+                    ),
+                    onTap: () {
+                      WindChimeHaptics.tap();
+                      ref
+                          .read(shellNavigationProvider.notifier)
+                          .openSettingsSubPage(
+                            SettingsSubPage.audioDiagnostics,
+                          );
+                    },
+                    child: Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        WindChimeIcon(
+                          WindChimeIconData.audioWave,
+                          size: 26,
+                          color: accent,
                         ),
-                      ),
-                    ],
+                        const SizedBox(height: 6),
+                        Text(
+                          l10n.audioDiagnosticsTitle,
+                          style: const TextStyle(
+                            fontSize: 13.5,
+                            fontWeight: FontWeight.w600,
+                            color: AgileUiColors.text,
+                          ),
+                        ),
+                      ],
+                    ),
                   ),
                 ),
               ),
@@ -733,10 +777,15 @@ class _AgileSettingsPageState extends ConsumerState<AgileSettingsPage>
         _subHeader(l10n.languageTitle, topPad),
         Expanded(
           child: ListView(
+            physics: const BouncingScrollPhysics(
+              parent: AlwaysScrollableScrollPhysics(),
+            ),
             padding: EdgeInsets.fromLTRB(18, 6, 18, bottomPad),
             children: [
               for (final lang in WindChimeLanguage.values) ...[
-                GestureDetector(
+                AgileSpringPress(
+                  pressedScale: 0.96,
+                  child: GestureDetector(
                   key: ValueKey<String>('agile_lang_opt_${lang.code}'),
                   onTap: () {
                     WindChimeHaptics.tap();
@@ -781,6 +830,7 @@ class _AgileSettingsPageState extends ConsumerState<AgileSettingsPage>
                     ),
                   ),
                 ),
+                ),
                 const SizedBox(height: 10),
               ],
             ],
@@ -808,6 +858,9 @@ class _AgileSettingsPageState extends ConsumerState<AgileSettingsPage>
         _subHeader(l10n.uiAppearanceTitle, topPad),
         Expanded(
           child: ListView(
+            physics: const BouncingScrollPhysics(
+              parent: AlwaysScrollableScrollPhysics(),
+            ),
             padding: EdgeInsets.fromLTRB(18, 6, 18, bottomPad),
             children: [
               // Dedicated 2×2 Switch Theme submenu (`W49` / Theme Switcher #1)
@@ -1134,6 +1187,9 @@ class _AgileSettingsPageState extends ConsumerState<AgileSettingsPage>
         _subHeader(l10n.audioDiagnosticsTitle, topPad),
         Expanded(
           child: ListView(
+            physics: const BouncingScrollPhysics(
+              parent: AlwaysScrollableScrollPhysics(),
+            ),
             padding: EdgeInsets.fromLTRB(18, 6, 18, bottomPad),
             children: [
               // Audio Output Interface (`AAudio` / `OpenSL ES` with Android 7 Guard)
@@ -1459,6 +1515,9 @@ class _AgileSettingsPageState extends ConsumerState<AgileSettingsPage>
         _subHeader(l10n.folderManagerTitle, topPad),
         Expanded(
           child: ListView(
+            physics: const BouncingScrollPhysics(
+              parent: AlwaysScrollableScrollPhysics(),
+            ),
             padding: EdgeInsets.fromLTRB(18, 6, 18, bottomPad),
             children: [
               _agileCard(
@@ -1636,6 +1695,9 @@ class _AgileSettingsPageState extends ConsumerState<AgileSettingsPage>
         _subHeader(l10n.softwareSettingsTitle, topPad),
         Expanded(
           child: ListView(
+            physics: const BouncingScrollPhysics(
+              parent: AlwaysScrollableScrollPhysics(),
+            ),
             padding: EdgeInsets.fromLTRB(18, 6, 18, bottomPad),
             children: [
               _agileNavCard(
@@ -1676,6 +1738,9 @@ class _AgileSettingsPageState extends ConsumerState<AgileSettingsPage>
         _subHeader(l10n.aboutTitle, topPad),
         Expanded(
           child: ListView(
+            physics: const BouncingScrollPhysics(
+              parent: AlwaysScrollableScrollPhysics(),
+            ),
             padding: EdgeInsets.fromLTRB(18, 8, 18, bottomPad),
             children: [
               _agileCard(
@@ -1839,54 +1904,57 @@ class _AgileSettingsPageState extends ConsumerState<AgileSettingsPage>
     required VoidCallback onTap,
   }) {
     final fg = danger ? AgileUiColors.dangerText : AgileUiColors.text;
-    return GestureDetector(
-      onTap: onTap,
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-        decoration: BoxDecoration(
-          color: AgileUiColors.dockBg,
-          borderRadius: BorderRadius.circular(18),
-          border: Border.all(color: AgileUiColors.line, width: 1.0),
-        ),
-        child: Row(
-          children: [
-            Icon(icon, size: 21, color: danger ? fg : AgileUiColors.textSub),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    title,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontSize: 14.5,
-                      fontWeight: FontWeight.w600,
-                      color: fg,
-                    ),
-                  ),
-                  if (subtitle != null && subtitle.isNotEmpty) ...[
-                    const SizedBox(height: 2),
+    return AgileSpringPress(
+      pressedScale: 0.96,
+      child: GestureDetector(
+        onTap: onTap,
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+          decoration: BoxDecoration(
+            color: AgileUiColors.dockBg,
+            borderRadius: BorderRadius.circular(18),
+            border: Border.all(color: AgileUiColors.line, width: 1.0),
+          ),
+          child: Row(
+            children: [
+              Icon(icon, size: 21, color: danger ? fg : AgileUiColors.textSub),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
                     Text(
-                      subtitle,
+                      title,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        fontSize: 11.5,
-                        color: AgileUiColors.textSub,
+                      style: TextStyle(
+                        fontSize: 14.5,
+                        fontWeight: FontWeight.w600,
+                        color: fg,
                       ),
                     ),
+                    if (subtitle != null && subtitle.isNotEmpty) ...[
+                      const SizedBox(height: 2),
+                      Text(
+                        subtitle,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontSize: 11.5,
+                          color: AgileUiColors.textSub,
+                        ),
+                      ),
+                    ],
                   ],
-                ],
+                ),
               ),
-            ),
-            const Icon(
-              Icons.chevron_right_rounded,
-              size: 20,
-              color: AgileUiColors.textSub,
-            ),
-          ],
+              const Icon(
+                Icons.chevron_right_rounded,
+                size: 20,
+                color: AgileUiColors.textSub,
+              ),
+            ],
+          ),
         ),
       ),
     );
@@ -1936,7 +2004,8 @@ class _AgileSettingsPageState extends ConsumerState<AgileSettingsPage>
           ),
           const SizedBox(width: 10),
           AnimatedContainer(
-            duration: const Duration(milliseconds: 180),
+            duration: const Duration(milliseconds: 220),
+            curve: Curves.easeOutCubic,
             width: 46,
             height: 27,
             padding: const EdgeInsets.all(3),
@@ -1945,7 +2014,8 @@ class _AgileSettingsPageState extends ConsumerState<AgileSettingsPage>
               color: value ? accent : Colors.white.withValues(alpha: 0.18),
             ),
             child: AnimatedAlign(
-              duration: const Duration(milliseconds: 180),
+              duration: const Duration(milliseconds: 260),
+              curve: AgileUiMotion.springSnap,
               alignment: value ? Alignment.centerRight : Alignment.centerLeft,
               child: Container(
                 width: 21,
@@ -1970,26 +2040,30 @@ class _AgileSettingsPageState extends ConsumerState<AgileSettingsPage>
     bool expanded = false,
     VoidCallback? onTap,
   }) {
-    final child = GestureDetector(
-      key: key,
-      onTap: onTap,
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 150),
-        height: 34,
-        padding: const EdgeInsets.symmetric(horizontal: 13),
-        decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(999),
-          color: selected ? AgileUiColors.text : AgileUiColors.surface,
-        ),
-        alignment: Alignment.center,
-        child: Text(
-          label,
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          style: TextStyle(
-            fontSize: 12.5,
-            fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
-            color: selected ? Colors.black : AgileUiColors.textSub,
+    final child = AgileSpringPress(
+      pressedScale: 0.92,
+      child: GestureDetector(
+        key: key,
+        onTap: onTap,
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 220),
+          curve: AgileUiMotion.springOvershoot,
+          height: 34,
+          padding: const EdgeInsets.symmetric(horizontal: 13),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(999),
+            color: selected ? AgileUiColors.text : AgileUiColors.surface,
+          ),
+          alignment: Alignment.center,
+          child: Text(
+            label,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              fontSize: 12.5,
+              fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+              color: selected ? Colors.black : AgileUiColors.textSub,
+            ),
           ),
         ),
       ),
@@ -2003,40 +2077,43 @@ class _AgileSettingsPageState extends ConsumerState<AgileSettingsPage>
     bool primary = false,
     VoidCallback? onTap,
   }) {
-    return GestureDetector(
-      onTap: onTap,
-      child: Container(
-        height: 44,
-        padding: const EdgeInsets.symmetric(horizontal: 14),
-        decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(14),
-          color: primary ? AgileUiColors.text : AgileUiColors.dockBg,
-          border: primary
-              ? null
-              : Border.all(color: AgileUiColors.line, width: 1.0),
-        ),
-        child: Row(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Icon(
-              icon,
-              size: 18,
-              color: primary ? Colors.black : AgileUiColors.text,
-            ),
-            const SizedBox(width: 7),
-            Flexible(
-              child: Text(
-                label,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  fontSize: 13.5,
-                  fontWeight: FontWeight.w600,
-                  color: primary ? Colors.black : AgileUiColors.text,
+    return AgileSpringPress(
+      pressedScale: 0.94,
+      child: GestureDetector(
+        onTap: onTap,
+        child: Container(
+          height: 44,
+          padding: const EdgeInsets.symmetric(horizontal: 14),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(14),
+            color: primary ? AgileUiColors.text : AgileUiColors.dockBg,
+            border: primary
+                ? null
+                : Border.all(color: AgileUiColors.line, width: 1.0),
+          ),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Icon(
+                icon,
+                size: 18,
+                color: primary ? Colors.black : AgileUiColors.text,
+              ),
+              const SizedBox(width: 7),
+              Flexible(
+                child: Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 13.5,
+                    fontWeight: FontWeight.w600,
+                    color: primary ? Colors.black : AgileUiColors.text,
+                  ),
                 ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );

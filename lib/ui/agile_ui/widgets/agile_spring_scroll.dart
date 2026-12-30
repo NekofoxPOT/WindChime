@@ -74,14 +74,14 @@ class AgileSpringScrollController {
       _lastScrollPixels = px;
       _hasLastScroll = true;
       if (delta.abs() > 0.05) {
-        _injectLag((delta * 0.16).clamp(-4.5, 4.5));
+        _injectLag((delta * 0.21).clamp(-5.0, 5.0));
       }
       return false;
     }
 
     if (notification is OverscrollNotification) {
       if (notification.overscroll.abs() > 0.05) {
-        _injectLag((notification.overscroll * 0.24).clamp(-5.5, 5.5));
+        _injectLag((notification.overscroll * 0.30).clamp(-6.0, 6.0));
       }
       return false;
     }
@@ -135,7 +135,7 @@ class AgileSpringScrollController {
     const double maxSubStep = 0.006;
     const double stiffness = 680.0;
     const double anchorTether = 140.0;
-    const double damping = 48.0;
+    const double damping = 36.0;
     double remaining = rawDt;
     bool anyActive = false;
 

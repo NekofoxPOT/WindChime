@@ -67,8 +67,8 @@ class _AgileQueuePageState extends ConsumerState<AgileQueuePage>
     unawaited(
       _scrollController.animateTo(
         target,
-        duration: const Duration(milliseconds: 240),
-        curve: Curves.easeOutCubic,
+        duration: const Duration(milliseconds: 360),
+        curve: const Cubic(0.22, 1.06, 0.36, 1.0),
       ),
     );
   }
@@ -184,21 +184,24 @@ class _AgileQueuePageState extends ConsumerState<AgileQueuePage>
                   label: shuffleLocked
                       ? l10n.shuffleLockedSemantic
                       : l10n.shuffleQueueSemantic,
-                  child: GestureDetector(
-                    key: const ValueKey<String>('agile_queue_shuffle_btn'),
-                    behavior: HitTestBehavior.opaque,
-                    onTap: () => unawaited(_shuffleTap(l10n)),
-                    onLongPress: () => unawaited(_shuffleLongPress(l10n)),
-                    child: SizedBox(
-                      width: 42,
-                      height: 42,
-                      child: Center(
-                        child: Icon(
-                          shuffleLocked
-                              ? Icons.shuffle_on_rounded
-                              : Icons.shuffle_rounded,
-                          size: 21,
-                          color: shuffleLocked ? accent : AgileUiColors.text,
+                  child: AgileSpringPress(
+                    pressedScale: 0.88,
+                    child: GestureDetector(
+                      key: const ValueKey<String>('agile_queue_shuffle_btn'),
+                      behavior: HitTestBehavior.opaque,
+                      onTap: () => unawaited(_shuffleTap(l10n)),
+                      onLongPress: () => unawaited(_shuffleLongPress(l10n)),
+                      child: SizedBox(
+                        width: 42,
+                        height: 42,
+                        child: Center(
+                          child: Icon(
+                            shuffleLocked
+                                ? Icons.shuffle_on_rounded
+                                : Icons.shuffle_rounded,
+                            size: 21,
+                            color: shuffleLocked ? accent : AgileUiColors.text,
+                          ),
                         ),
                       ),
                     ),
@@ -677,68 +680,74 @@ class _AgileQueueRowState extends State<_AgileQueueRow>
                   child: Row(
                     children: [
                       Expanded(
-                        child: GestureDetector(
-                          behavior: HitTestBehavior.opaque,
-                          onTap: () {
-                            if (_axisLock != _AgileHandleAxis.none ||
-                                _deletingOut) {
-                              return;
-                            }
-                            widget.onTapPlay();
-                          },
-                          child: Padding(
-                            padding: const EdgeInsets.only(left: 8, right: 6),
-                            child: Row(
-                              children: [
-                                // Rounded-rectangle album art to the left of Title/Artist (Agile #7)
-                                AgileCoverBox(
-                                  coverPath: widget.item.thumbCoverPath,
-                                  size: 42,
-                                  borderRadius: 9,
-                                  cacheWidth: 96,
-                                  placeholderIconSize: 18,
-                                ),
-                                const SizedBox(width: 12),
-                                Expanded(
-                                  child: Column(
-                                    mainAxisAlignment: MainAxisAlignment.center,
-                                    crossAxisAlignment:
-                                        CrossAxisAlignment.start,
-                                    children: [
-                                      Text(
-                                        widget.item.title,
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                        style: TextStyle(
-                                          fontSize: 14,
-                                          fontWeight: FontWeight.w500,
-                                          color: deleteProgress > 0.35
-                                              ? Colors.white
-                                              : (widget.isCurrent
-                                                    ? widget.accent
-                                                    : AgileUiColors.text),
-                                        ),
-                                      ),
-                                      const SizedBox(height: 3),
-                                      Text(
-                                        widget.l10n.localizeArtist(
-                                          widget.item.artistDisplay,
-                                        ),
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                        style: TextStyle(
-                                          fontSize: 11.5,
-                                          color: deleteProgress > 0.35
-                                              ? Colors.white.withValues(
-                                                  alpha: 0.82,
-                                                )
-                                              : AgileUiColors.textSub,
-                                        ),
-                                      ),
-                                    ],
+                        child: AgileSpringPress(
+                          pressedScale: 0.97,
+                          enabled:
+                              !reorderingThis && !draggingHoriz && !_deletingOut,
+                          child: GestureDetector(
+                            behavior: HitTestBehavior.opaque,
+                            onTap: () {
+                              if (_axisLock != _AgileHandleAxis.none ||
+                                  _deletingOut) {
+                                return;
+                              }
+                              widget.onTapPlay();
+                            },
+                            child: Padding(
+                              padding: const EdgeInsets.only(left: 8, right: 6),
+                              child: Row(
+                                children: [
+                                  // Rounded-rectangle album art to the left of Title/Artist (Agile #7)
+                                  AgileCoverBox(
+                                    coverPath: widget.item.thumbCoverPath,
+                                    size: 42,
+                                    borderRadius: 9,
+                                    cacheWidth: 96,
+                                    placeholderIconSize: 18,
                                   ),
-                                ),
-                              ],
+                                  const SizedBox(width: 12),
+                                  Expanded(
+                                    child: Column(
+                                      mainAxisAlignment:
+                                          MainAxisAlignment.center,
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
+                                        Text(
+                                          widget.item.title,
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: TextStyle(
+                                            fontSize: 14,
+                                            fontWeight: FontWeight.w500,
+                                            color: deleteProgress > 0.35
+                                                ? Colors.white
+                                                : (widget.isCurrent
+                                                      ? widget.accent
+                                                      : AgileUiColors.text),
+                                          ),
+                                        ),
+                                        const SizedBox(height: 3),
+                                        Text(
+                                          widget.l10n.localizeArtist(
+                                            widget.item.artistDisplay,
+                                          ),
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: TextStyle(
+                                            fontSize: 11.5,
+                                            color: deleteProgress > 0.35
+                                                ? Colors.white.withValues(
+                                                    alpha: 0.82,
+                                                  )
+                                                : AgileUiColors.textSub,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                ],
+                              ),
                             ),
                           ),
                         ),
