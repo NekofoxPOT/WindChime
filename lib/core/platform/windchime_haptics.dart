@@ -4,7 +4,7 @@ import 'package:flutter/services.dart';
 import 'package:windchime/core/platform/platform_bridge.dart';
 
 /// Standardized tactile haptic pulse patterns exposed to every WindChime theme
-/// through [WindChimeHaptics] and the reusable [WindChimeHapticTuner] interface.
+/// through [WindChimeHaptics] and the reusable [WindChimeHapticTuner] switch interface.
 enum WindChimeHapticPattern {
   tick,
   tap,
@@ -14,66 +14,42 @@ enum WindChimeHapticPattern {
 
 /// Unified tactile haptic feedback engine for WindChime (铃音).
 ///
-/// Replaces Flutter's faint fixed-constant `HapticFeedback.selectionClick` (`CLOCK_TICK`)
-/// with crisp, tunable Android `Vibrator` / `VibrationEffect.createOneShot(durationMs, amplitude)`
-/// pulses (`amplitude` in `1..255` on API 26+ hardware supporting amplitude control, or
-/// duration-tuned `DEFAULT_AMPLITUDE` / legacy `vibrate(durationMs)` on API 24–25 & non-amplitude
-/// motors), while degrading cleanly to Flutter's `HapticFeedback` in widget tests / desktop.
+/// Delivers crisp maximum-intensity Android `Vibrator` / `VibrationEffect.createOneShot`
+/// pulses with a clean per-theme ON/OFF switch interface (`enabled` / `setEnabled`),
+/// degrading gracefully to Flutter's `HapticFeedback` in widget tests / desktop.
 abstract final class WindChimeHaptics {
-  static const double defaultStrength = 0.75;
-  static const double minStrength = 0.10;
-  static const double maxStrength = 1.00;
-
-  /// Baseline pulse values at `defaultStrength = 0.75`.
+  /// Maximum-intensity pulse definitions (no strength slider needed).
   /// Subtle rapid-tick pulse for scrolling index / 100-step volume sweeps / FLIP swaps.
-  static const int tickDurationMs = 12;
-  static const int tickAmplitude = 140;
+  static const int tickDurationMs = 15;
+  static const int tickAmplitude = 177;
 
   /// Crisp button/tab click for Taskbar taps, category tabs, toggles, and menu triggers.
-  static const int tapDurationMs = 16;
-  static const int tapAmplitude = 175;
+  static const int tapDurationMs = 19;
+  static const int tapAmplitude = 222;
 
   /// Satisfying primary transport / confirmation click for Play/Pause, Prev/Next, Mini-Bar swipe.
-  static const int impactDurationMs = 22;
-  static const int impactAmplitude = 215;
+  static const int impactDurationMs = 27;
+  static const int impactAmplitude = 255;
 
-  /// Decisive pulse for 500ms long-press scrub, queue swipe-delete, drag-handle grab, Reset App.
-  static const int heavyDurationMs = 30;
-  static const int heavyAmplitude = 245;
+  /// Decisive pulse for long-press scrub, queue swipe-delete, drag-handle grab, Reset App.
+  static const int heavyDurationMs = 37;
+  static const int heavyAmplitude = 255;
 
   static bool _enabled = true;
-  static double _strength = defaultStrength;
   static int _lastThrottledTickUs = 0;
 
   static bool get enabled => _enabled;
-  static double get strength => _strength;
 
-  /// Applies user preferences from Settings (`触感震动` toggle + `震动强度` slider).
-  static void configure({bool? enabled, double? strength}) {
+  /// Enables or disables haptic pulses for the active theme.
+  static void setEnabled(bool enabled) {
+    _enabled = enabled;
+  }
+
+  /// Convenience configuration entry point.
+  static void configure({bool? enabled}) {
     if (enabled != null) {
       _enabled = enabled;
     }
-    if (strength != null) {
-      _strength = strength.clamp(minStrength, maxStrength);
-    }
-  }
-
-  /// Scales pulse duration monotonically across `[minStrength..maxStrength]` so BOTH
-  /// amplitude-capable motors (e.g. K20 Pro) and duration-only motors (e.g. MIAD01, P50 Pro)
-  /// deliver clearly distinct light-to-strong tactile steps, matching exact baselines at `0.75`.
-  static int resolveDurationMs(int baseMs, double strength) {
-    final s = strength.clamp(minStrength, maxStrength);
-    // At s = 0.75 -> 0.35 + 0.8667 * 0.75 = 1.000 (exact baseline)
-    // At s = 0.10 -> 0.437× (crisp feather-light); at s = 1.00 -> 1.217× (solid punch)
-    return (baseMs * (0.35 + 0.8667 * s)).round().clamp(5, 60);
-  }
-
-  /// Scales `VibrationEffect` amplitude (`1..255`) monotonically across `[minStrength..maxStrength]`,
-  /// hitting exact baseline amplitudes at `defaultStrength = 0.75`.
-  static int resolveAmplitude(int baseAmplitude, double strength) {
-    final s = strength.clamp(minStrength, maxStrength);
-    // At s = 0.75 -> 0.20 + 1.0667 * 0.75 = 1.000 (exact baseline)
-    return (baseAmplitude * (0.20 + 1.0667 * s)).round().clamp(1, 255);
   }
 
   static void tick() => _fire(
@@ -82,21 +58,13 @@ abstract final class WindChimeHaptics {
     fallback: HapticFeedback.selectionClick,
   );
 
-  /// Throttled tick for high-granularity drags (e.g. 100-step Hi-Fi volume sweeps on MIAD01)
+  /// Throttled tick for high-granularity drags (e.g. 100-step Hi-Fi volume sweeps)
   /// so rapid sweeps stay velvety without saturating the vibration motor.
   static void tickThrottled({int minIntervalMs = 40}) {
     final nowUs = DateTime.now().microsecondsSinceEpoch;
     if (nowUs - _lastThrottledTickUs < minIntervalMs * 1000) return;
     _lastThrottledTickUs = nowUs;
     tick();
-  }
-
-  /// Throttled live preview click used while dragging the Settings haptic strength slider.
-  static void previewTapThrottled({int minIntervalMs = 60}) {
-    final nowUs = DateTime.now().microsecondsSinceEpoch;
-    if (nowUs - _lastThrottledTickUs < minIntervalMs * 1000) return;
-    _lastThrottledTickUs = nowUs;
-    tap();
   }
 
   static void tap() => _fire(
@@ -117,7 +85,7 @@ abstract final class WindChimeHaptics {
     fallback: HapticFeedback.heavyImpact,
   );
 
-  /// Fires a standardized [WindChimeHapticPattern] pulse.
+  /// Fires a standardized [WindChimeHapticPattern] pulse when enabled.
   static void trigger(WindChimeHapticPattern pattern) {
     switch (pattern) {
       case WindChimeHapticPattern.tick:
@@ -141,8 +109,8 @@ abstract final class WindChimeHaptics {
     if (bridge.isAndroidHost) {
       unawaited(
         bridge.triggerHaptic(
-          durationMs: resolveDurationMs(durationMs, _strength),
-          amplitude: resolveAmplitude(amplitude, _strength),
+          durationMs: durationMs,
+          amplitude: amplitude,
         ),
       );
     } else {

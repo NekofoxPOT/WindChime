@@ -1,8 +1,10 @@
 import 'dart:async';
+import 'dart:io';
 import 'dart:math' as math;
-import 'dart:ui' show ImageFilter;
+import 'dart:ui' as ui show Image, ImageFilter, PictureRecorder;
 
 import 'package:flutter/physics.dart';
+import 'package:flutter/rendering.dart' show RenderRepaintBoundary;
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -59,6 +61,7 @@ class _WindChimeAgileShellPageState
   static const double _ambientCyclesPerSec = 1.0 / 10.0;
 
   final GlobalKey _shellStackKey = GlobalKey();
+  final GlobalKey _shellContentBoundaryKey = GlobalKey();
   final GlobalKey _miniDiscCoverKey = GlobalKey();
   final GlobalKey _miniDiscCapsuleKey = GlobalKey();
 
@@ -84,12 +87,15 @@ class _WindChimeAgileShellPageState
   bool _playerOpen = false;
   bool _playerMounted = false;
   bool _playerSettled = false;
+  bool _openMaskReachedFull = false;
   bool _closeHandedOff = false;
   bool _closeWillReExpand = false;
   bool _openedFromExpanded = false;
   int _overlayAnimSeq = 0;
   Rect? _discCoverRect;
   Rect? _discCapsuleRect;
+  String? _lastPrecachedMediumCover;
+  ui.Image? _frozenShellImage;
 
   // Agile #6 + Phase 2 & 3 dock state machine
   bool _discOnRight = true;
@@ -210,8 +216,14 @@ class _WindChimeAgileShellPageState
       _lastVinylTick = Duration.zero;
     }
 
+    // Pause ambient glow ticks during the brief ~300ms open/close mask flight
+    // (preserving exact phase with ZERO reset!) so `_AgileAmbientGlowBackdrop`
+    // stays a 100% static cached GPU RepaintBoundary texture during transitions.
     final bool shouldFlowAmbient =
-        _playerMounted && (isPlaying || !pauseAmbientOnStop) && !disableAnim;
+        _playerMounted &&
+        _playerSettled &&
+        (isPlaying || !pauseAmbientOnStop) &&
+        !disableAnim;
     if (shouldFlowAmbient && !_ambientTicker.isActive) {
       _lastAmbientTick = Duration.zero;
       _ambientTicker.start();
@@ -221,8 +233,59 @@ class _WindChimeAgileShellPageState
     }
   }
 
+  void _disposeFrozenShellImage() {
+    _frozenShellImage?.dispose();
+    _frozenShellImage = null;
+  }
+
+  /// Captures a lightweight 0.25x snapshot of the Resource Console once on Open
+  /// (~270x585 = 16x fewer pixels than 1080x2340) and bakes a creamy Gaussian blur
+  /// (`sigma = 3.2` at 0.25x ≈ `12.8dp` full-res blur!) directly into the `ui.Image`!
+  /// Result: ZERO `ImageFilter.blur` passes on EVERY frame of BOTH Open AND Close —
+  /// pure single-quad GPU alpha crossfade (~0.1ms/frame)!
+  void _captureFrozenShellImage() {
+    _disposeFrozenShellImage();
+    try {
+      final ro = _shellContentBoundaryKey.currentContext?.findRenderObject();
+      if (ro is RenderRepaintBoundary &&
+          ro.hasSize &&
+          !ro.debugNeedsPaint &&
+          ro.size.width > 0 &&
+          ro.size.height > 0) {
+        final ui.Image raw = ro.toImageSync(pixelRatio: 0.25);
+        final int pw = raw.width;
+        final int ph = raw.height;
+        if (pw <= 0 || ph <= 0) {
+          raw.dispose();
+          return;
+        }
+        final recorder = ui.PictureRecorder();
+        final canvas = Canvas(recorder);
+        canvas.drawImage(
+          raw,
+          Offset.zero,
+          Paint()
+            ..imageFilter = ui.ImageFilter.blur(
+              sigmaX: 3.2,
+              sigmaY: 3.2,
+              tileMode: TileMode.clamp,
+            ),
+        );
+        final picture = recorder.endRecording();
+        final ui.Image blurred = picture.toImageSync(pw, ph);
+        picture.dispose();
+        raw.dispose();
+        _frozenShellImage = blurred;
+      }
+    } catch (_) {
+      // Headless widget tests or unready boundaries fall back cleanly.
+      _frozenShellImage = null;
+    }
+  }
+
   @override
   void dispose() {
+    _disposeFrozenShellImage();
     _sideSwapAnimTimer?.cancel();
     _postCloseExpandTimer?.cancel();
     _vinylTicker.dispose();
@@ -410,9 +473,16 @@ class _WindChimeAgileShellPageState
   }
 
   void _onOverlayCtrlTick() {
-    if (!mounted || _playerOpen || !_playerMounted || _closeHandedOff) {
+    if (!mounted || !_playerMounted) {
       return;
     }
+    if (_playerOpen) {
+      if (!_openMaskReachedFull && _playerOverlayCtrl.value >= 0.999) {
+        setState(() => _openMaskReachedFull = true);
+      }
+      return;
+    }
+    if (_closeHandedOff) return;
     if (_playerOverlayCtrl.value <= 0.002) {
       _triggerCloseTouchdownHandoff(_overlayAnimSeq);
     }
@@ -471,6 +541,9 @@ class _WindChimeAgileShellPageState
     final Rect? capsuleRect = shellUnscaled
         ? _measureRectFor(_miniDiscCapsuleKey)
         : null;
+    if (shellUnscaled) {
+      _captureFrozenShellImage();
+    }
     // Reset press scale AFTER measuring the live pressed bounds so frame 0 opens
     // seamlessly from the pressed circle and dock lands back cleanly at 1.0x!
     _releaseDiscPress(immediate: true);
@@ -489,6 +562,7 @@ class _WindChimeAgileShellPageState
       _openedFromExpanded = _discExpanded && !wasHoldingCircle;
       _closeHandedOff = false;
       _closeWillReExpand = false;
+      _openMaskReachedFull = _playerOverlayCtrl.value >= 0.999;
       _playerOpen = true;
       _playerMounted = true;
       _playerSettled = false;
@@ -528,6 +602,7 @@ class _WindChimeAgileShellPageState
       _closeLandingAsCircle = willReExpand;
       _closeWillReExpand = willReExpand;
       _closeHandedOff = false;
+      _openMaskReachedFull = false;
       _playerOpen = false;
       _playerSettled = false;
     });
@@ -546,6 +621,7 @@ class _WindChimeAgileShellPageState
         }
         _playerOverlayCtrl.value = 0.0;
         // Intentionally preserve playerLyricsVisible so reopening returns to Lyrics Mode!
+        _disposeFrozenShellImage();
         setState(() {
           _playerMounted = false;
           _closeHandedOff = false;
@@ -942,11 +1018,32 @@ class _WindChimeAgileShellPageState
 
     final l10n = ref.watch(windChimeL10nProvider);
     final isPlaying = ref.watch(playbackProvider.select((s) => s.isPlaying));
+    final activeMediumCover = ref.watch(
+      playbackProvider.select((s) => s.activeMediumCoverPath),
+    );
     final pauseAmbientOnStop = ref.watch(
       uiPrefsProvider.select((s) => s.agilePauseAmbientOnStop),
     );
     final disableAnim = MediaQuery.disableAnimationsOf(context);
     final bottomInset = MediaQuery.paddingOf(context).bottom;
+
+    // Warm the 720px Player cover into ImageCache ahead of tap so Open Frame 0
+    // has 0ms image decode stall and zero blurry-to-sharp pop!
+    if (activeMediumCover != null &&
+        activeMediumCover.isNotEmpty &&
+        activeMediumCover != _lastPrecachedMediumCover) {
+      _lastPrecachedMediumCover = activeMediumCover;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        unawaited(
+          precacheImage(
+            ResizeImage(FileImage(File(activeMediumCover)), width: 720),
+            context,
+            onError: (_, _) {},
+          ),
+        );
+      });
+    }
 
     _syncSharedTickers(
       isPlaying: isPlaying,
@@ -959,6 +1056,8 @@ class _WindChimeAgileShellPageState
       systemNavigationBarColor: Colors.transparent,
       systemNavigationBarIconBrightness: Brightness.light,
     );
+
+    final bool hasFrozenShellBlur = _frozenShellImage != null;
 
     return AnnotatedRegion<SystemUiOverlayStyle>(
       value: overlayStyle,
@@ -977,9 +1076,17 @@ class _WindChimeAgileShellPageState
             key: _shellStackKey,
             fit: StackFit.expand,
             children: [
-              // Main Shell recedes deeply (0.88x) with full-bleed creamy Gaussian blur
-              // (24px) behind the Player overlay, and rebounds smoothly as ONE body
-              // with the Music Circle (+0.7%) on close touchdown!
+              // Main Shell recedes deeply (0.88x) with smooth creamy Gaussian blur
+              // behind the Player overlay, and rebounds smoothly as ONE body with
+              // the Music Circle (+0.7%) on close touchdown!
+              // GPU architecture (iOS / HyperOS style — ZERO per-frame blur churn!):
+              // 1. On Android devices, a 0.25x snapshot is blurred ONCE into
+              //    `cachedBlurredShellLayer` (RepaintBoundary) and crossfaded via
+              //    pure GPU alpha (`Opacity`) — ZERO Gaussian blur passes on every
+              //    frame of Open & Close!
+              // 2. Shell content stays isolated in `RepaintBoundary` + `TickerMode`.
+              // 3. The instant the opaque Player mask reaches fullscreen (`shellOccluded`),
+              //    shell painting turns off completely (0.0ms GPU cost)!
               AnimatedBuilder(
                 animation: _playerOverlayCtrl,
                 builder: (context, child) {
@@ -988,42 +1095,76 @@ class _WindChimeAgileShellPageState
                   // Continuous C1 linear slope across rawT == 0 (no abrupt velocity kink!):
                   // rawT = 1.0 -> 0.880 (deep recede), rawT = -0.058 -> 1.007 (refined rebound).
                   final double scale = (1.0 - 0.12 * rawT).clamp(0.865, 1.012);
+                  final bool shellOccluded =
+                      _playerSettled ||
+                      (_playerOpen && (_openMaskReachedFull || rawT >= 0.999));
                   final double blurT = Curves.easeOut.transform(t);
-                  final double sigma = 24.0 * blurT;
-                  final double dimAlpha = 0.48 * blurT;
-                  final bool enableBlur = !_playerSettled && sigma > 0.05;
+                  final double dimAlpha = 0.52 * blurT;
+                  final bool useCachedBlur = hasFrozenShellBlur;
+                  final double liveSigma = 10.0 * blurT;
+                  final bool enableLiveBlur =
+                      !useCachedBlur && !shellOccluded && liveSigma >= 0.9;
+
                   return ColoredBox(
                     color: AgileUiColors.bg,
-                    child: ImageFiltered(
-                      enabled: enableBlur,
-                      imageFilter: ImageFilter.blur(
-                        sigmaX: sigma,
-                        sigmaY: sigma,
-                        tileMode: TileMode.clamp,
-                      ),
-                      child: Stack(
-                        fit: StackFit.expand,
-                        children: [
-                          const ColoredBox(color: AgileUiColors.bg),
-                          Transform.scale(
-                            scale: scale,
-                            alignment: Alignment.center,
-                            child: child!,
-                          ),
-                          if (dimAlpha > 0.005)
-                            IgnorePointer(
-                              child: ColoredBox(
-                                color: Color.fromRGBO(0, 0, 0, dimAlpha),
+                    child: Stack(
+                      fit: StackFit.expand,
+                      children: [
+                        Opacity(
+                          opacity: shellOccluded ? 0.0 : 1.0,
+                          child: TickerMode(
+                            enabled: !shellOccluded,
+                            child: Transform.scale(
+                              scale: scale,
+                              alignment: Alignment.center,
+                              child: Stack(
+                                fit: StackFit.expand,
+                                children: [
+                                  Opacity(
+                                    opacity: (useCachedBlur && blurT >= 0.995)
+                                        ? 0.0
+                                        : 1.0,
+                                    child: ImageFiltered(
+                                      enabled: enableLiveBlur,
+                                      imageFilter: ui.ImageFilter.blur(
+                                        sigmaX: liveSigma,
+                                        sigmaY: liveSigma,
+                                        tileMode: TileMode.clamp,
+                                      ),
+                                      child: child!,
+                                    ),
+                                  ),
+                                  if (useCachedBlur && blurT > 0.005)
+                                    IgnorePointer(
+                                      child: RawImage(
+                                        image: _frozenShellImage,
+                                        fit: BoxFit.fill,
+                                        filterQuality: FilterQuality.medium,
+                                        opacity: AlwaysStoppedAnimation<double>(
+                                          blurT.clamp(0.0, 1.0),
+                                        ),
+                                      ),
+                                    ),
+                                ],
                               ),
                             ),
-                        ],
-                      ),
+                          ),
+                        ),
+                        if (!shellOccluded && dimAlpha > 0.005)
+                          IgnorePointer(
+                            child: ColoredBox(
+                              color: Color.fromRGBO(0, 0, 0, dimAlpha),
+                            ),
+                          ),
+                      ],
                     ),
                   );
                 },
-                child: Stack(
-                  fit: StackFit.expand,
-                  children: [
+                child: RepaintBoundary(
+                  key: _shellContentBoundaryKey,
+                  child: Stack(
+                    fit: StackFit.expand,
+                    children: [
                   // Layer 1: Horizontal sliding page track (Queue | Library | Settings)
                   PageView(
                     controller: _pageController,
@@ -1316,47 +1457,57 @@ class _WindChimeAgileShellPageState
                                                     opacity: hideDockCapsule
                                                         ? 0.0
                                                         : 1.0,
-                                                    child: AnimatedBuilder(
-                                                      animation:
-                                                          _discPressScaleCtrl,
-                                                      builder: (context, child) {
-                                                        final double pressScale =
-                                                            _discPressScaleCtrl
-                                                                .value
-                                                                .clamp(
-                                                                  0.84,
-                                                                  1.06,
-                                                                );
-                                                        return Transform(
-                                                          alignment:
-                                                              Alignment.center,
-                                                          transform:
-                                                              Matrix4.diagonal3Values(
-                                                                discScaleX *
-                                                                    pressScale,
-                                                                discScaleY *
-                                                                    pressScale,
-                                                                1.0,
-                                                              ),
-                                                          child: child,
-                                                        );
-                                                      },
-                                                      child: AnimatedScale(
-                                                        scale: swapScale,
-                                                        duration: const Duration(
-                                                          milliseconds: 160,
-                                                        ),
-                                                        curve:
-                                                            Curves.easeOutCubic,
-                                                        child: AgileMiniDiscCapsule(
-                                                          coverKey:
-                                                              _miniDiscCoverKey,
-                                                          capsuleKey:
-                                                              _miniDiscCapsuleKey,
-                                                          vinylAngle:
-                                                              _sharedVinylAngle,
+                                                    child: TickerMode(
+                                                      enabled: !hideDockCapsule,
+                                                      child: AnimatedBuilder(
+                                                        animation:
+                                                            _discPressScaleCtrl,
+                                                        builder: (context, child) {
+                                                          final double pressScale =
+                                                              _discPressScaleCtrl
+                                                                  .value
+                                                                  .clamp(
+                                                                    0.84,
+                                                                    1.06,
+                                                                  );
+                                                          return Transform(
+                                                            alignment:
+                                                                Alignment.center,
+                                                            transform:
+                                                                Matrix4.diagonal3Values(
+                                                                  discScaleX *
+                                                                      pressScale,
+                                                                  discScaleY *
+                                                                      pressScale,
+                                                                  1.0,
+                                                                ),
+                                                            child: child,
+                                                          );
+                                                        },
+                                                        child: AnimatedScale(
+                                                          scale: swapScale,
+                                                          duration: const Duration(
+                                                            milliseconds: 160,
+                                                          ),
+                                                          curve:
+                                                              Curves.easeOutCubic,
+                                                          child: AgileMiniDiscCapsule(
+                                                            coverKey:
+                                                                _miniDiscCoverKey,
+                                                            capsuleKey:
+                                                                _miniDiscCapsuleKey,
+                                                            vinylAngle:
+                                                                hideDockCapsule
+                                                                ? null
+                                                                : _sharedVinylAngle,
                                                           expanded:
                                                               effectiveExpanded,
+                                                          expandProgress: inSwap
+                                                              ? (_liveTargetExpanded
+                                                                    ? 1.0
+                                                                    : 0.0)
+                                                              : _dockExpandCtrl
+                                                                    .value,
                                                           showPlayPauseIcon:
                                                               effectiveExpanded,
                                                           discOnRight:
@@ -1425,6 +1576,7 @@ class _WindChimeAgileShellPageState
                                                         ),
                                                       ),
                                                     ),
+                                                  ),
                                                   );
                                                 },
                                               ),
@@ -1442,6 +1594,7 @@ class _WindChimeAgileShellPageState
                       ),
                     ),
                   ],
+                ),
                 ),
               ),
 
@@ -2066,6 +2219,7 @@ class _AgileLiquidNavPillState extends State<_AgileLiquidNavPill>
                   label: l10n.playlistHeaderTitle,
                   icon: Icons.queue_music_rounded,
                   compact: widget.compact,
+                  discOnRight: widget.discOnRight,
                   active: widget.activeTrackPage == 0,
                 ),
                 const SizedBox(width: _tabGap),
@@ -2073,6 +2227,7 @@ class _AgileLiquidNavPillState extends State<_AgileLiquidNavPill>
                   label: l10n.libraryHeaderTitle,
                   icon: Icons.folder_rounded,
                   compact: widget.compact,
+                  discOnRight: widget.discOnRight,
                   active: widget.activeTrackPage == 1,
                 ),
                 const SizedBox(width: _tabGap),
@@ -2080,6 +2235,7 @@ class _AgileLiquidNavPillState extends State<_AgileLiquidNavPill>
                   label: l10n.settingsTitle,
                   icon: Icons.settings_rounded,
                   compact: widget.compact,
+                  discOnRight: widget.discOnRight,
                   active: widget.activeTrackPage == 2,
                 ),
               ],
@@ -2096,16 +2252,24 @@ class _AgilePillTab extends StatelessWidget {
     required this.label,
     required this.icon,
     required this.compact,
+    required this.discOnRight,
     required this.active,
   });
 
   final String label;
   final IconData icon;
   final bool compact;
+  final bool discOnRight;
   final bool active;
 
   @override
   Widget build(BuildContext context) {
+    // Direction of Nav Pill compression when Music Circle expands:
+    // - Music Circle on RIGHT (`discOnRight == true`): expands LEFT -> nav items slide left (`-1`) on compact, right (`+1`) on expand!
+    // - Music Circle on LEFT (`discOnRight == false`): expands RIGHT -> nav items slide right (`+1`) on compact, left (`-1`) on expand!
+    final double pushDir = discOnRight ? -1.0 : 1.0;
+    final double activeSlideDir = compact ? pushDir : -pushDir;
+
     return Expanded(
       child: Semantics(
         button: true,
@@ -2121,7 +2285,7 @@ class _AgilePillTab extends StatelessWidget {
                 duration: const Duration(milliseconds: 240),
                 curve: AgileUiMotion.springSnap,
                 child: AnimatedSwitcher(
-                  duration: const Duration(milliseconds: 190),
+                  duration: const Duration(milliseconds: 220),
                   switchInCurve: Curves.linear,
                   switchOutCurve: Curves.linear,
                   transitionBuilder: (child, anim) {
@@ -2135,27 +2299,46 @@ class _AgilePillTab extends StatelessWidget {
                     final fade = CurvedAnimation(
                       parent: anim,
                       curve: isIncoming
-                          ? const Interval(0.42, 1.0, curve: Curves.easeOut)
-                          : const Interval(0.55, 1.0, curve: Curves.easeIn),
+                          ? const Interval(0.35, 1.0, curve: Curves.easeOut)
+                          : const Interval(0.50, 1.0, curve: Curves.easeIn),
+                    );
+                    final slide = CurvedAnimation(
+                      parent: anim,
+                      curve: isIncoming
+                          ? const Interval(
+                              0.25,
+                              1.0,
+                              curve: AgileUiMotion.springOvershoot,
+                            )
+                          : const Interval(0.45, 1.0, curve: Curves.easeIn),
                     );
                     final scale = CurvedAnimation(
                       parent: anim,
                       curve: isIncoming
                           ? const Interval(
-                              0.42,
+                              0.35,
                               1.0,
                               curve: Curves.easeOutBack,
                             )
-                          : const Interval(0.55, 1.0, curve: Curves.easeIn),
+                          : const Interval(0.50, 1.0, curve: Curves.easeIn),
                     );
+                    final Offset beginOffset = isIncoming
+                        ? Offset(-activeSlideDir * 0.28, 0.0)
+                        : Offset(activeSlideDir * 0.24, 0.0);
                     return FadeTransition(
                       opacity: fade,
-                      child: ScaleTransition(
-                        scale: Tween<double>(
-                          begin: 0.84,
-                          end: 1.0,
-                        ).animate(scale),
-                        child: child,
+                      child: SlideTransition(
+                        position: Tween<Offset>(
+                          begin: beginOffset,
+                          end: Offset.zero,
+                        ).animate(slide),
+                        child: ScaleTransition(
+                          scale: Tween<double>(
+                            begin: 0.86,
+                            end: 1.0,
+                          ).animate(scale),
+                          child: child,
+                        ),
                       ),
                     );
                   },

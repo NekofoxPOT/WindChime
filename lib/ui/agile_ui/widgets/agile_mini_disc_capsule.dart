@@ -28,6 +28,7 @@ class AgileMiniDiscCapsule extends ConsumerStatefulWidget {
     this.vinylAngle,
     this.keyPrefix = 'agile_mini_disc',
     required this.expanded,
+    this.expandProgress,
     this.showPlayPauseIcon,
     required this.discOnRight,
     required this.hideHeroCoverAndIcon,
@@ -45,6 +46,7 @@ class AgileMiniDiscCapsule extends ConsumerStatefulWidget {
   final ValueListenable<double>? vinylAngle;
   final String keyPrefix;
   final bool expanded;
+  final double? expandProgress;
   final bool? showPlayPauseIcon;
   final bool discOnRight;
   final bool hideHeroCoverAndIcon;
@@ -137,7 +139,7 @@ class _AgileMiniDiscCapsuleState extends ConsumerState<AgileMiniDiscCapsule> {
       placeholderIconSize: 20,
       darkenOverlay: 0.0,
     );
-    if (widget.vinylAngle != null) {
+    if (widget.vinylAngle != null && !widget.hideHeroCoverAndIcon) {
       discArt = RepaintBoundary(
         child: ValueListenableBuilder<double>(
           valueListenable: widget.vinylAngle!,
@@ -183,6 +185,32 @@ class _AgileMiniDiscCapsuleState extends ConsumerState<AgileMiniDiscCapsule> {
           ? Curves.easeOut.transform(ringReveal)
           : 1.0;
 
+      // Directional internal slide-bounce driven continuously by the physical expand/shrink spring:
+      // - Right-docked (`discOnRight == true`): expands LEFT (`-1`), shrinks RIGHT (`+1`).
+      // - Left-docked (`discOnRight == false`): expands RIGHT (`+1`), shrinks LEFT (`-1`).
+      final double expandDir = widget.discOnRight ? -1.0 : 1.0;
+      final double rawP = widget.expandProgress ?? (widget.expanded ? 1.0 : 0.0);
+      final double clampedP = rawP.clamp(0.0, 1.0);
+      final double overExpand = math.max(0.0, rawP - 1.0);
+      final double overShrink = math.max(0.0, -rawP);
+
+      // Title/Artist glides outward along `expandDir` with slight spring overshoot on expand,
+      // and retreats smoothly along `-expandDir` into the circle on shrink.
+      final double infoSlideDx =
+          -expandDir * (1.0 - clampedP) * 16.0 +
+          expandDir * (overExpand * 26.0).clamp(0.0, 9.0);
+      // Inner cover & Play/Pause icon subtly inherit directional momentum & rebound.
+      final double discInnerDx =
+          expandDir * (overExpand * 8.5).clamp(0.0, 3.2) -
+          expandDir * (overShrink * 16.0).clamp(0.0, 4.5);
+      final double iconSlideDx =
+          -expandDir * (1.0 - clampedP) * 5.0 +
+          expandDir * (overExpand * 14.0).clamp(0.0, 5.0) -
+          expandDir * (overShrink * 12.0).clamp(0.0, 4.0);
+      final double iconBounceScale =
+          (0.86 + 0.14 * clampedP + overExpand * 0.18 - overShrink * 0.12)
+              .clamp(0.82, 1.12);
+
       // Inner diameter is 56×56 (inside the 1px outer border of the 58×58 capsule):
       // 3.0px progress ring directly hugs the 50×50 circular cover with strictly 0px air gap!
       final Widget discCircle = GestureDetector(
@@ -193,51 +221,66 @@ class _AgileMiniDiscCapsuleState extends ConsumerState<AgileMiniDiscCapsule> {
         child: SizedBox(
           width: 56,
           height: 56,
-          child: Stack(
-            fit: StackFit.expand,
-            children: [
-              Opacity(
-                opacity: ringOpacity,
-                child: Transform.scale(
-                  scale: ringScale,
-                  child: AgileMiniDiscRing(
-                    accentColor: accent,
-                    isPlaying: isPlaying,
-                  ),
-                ),
-              ),
-              Padding(
-                padding: const EdgeInsets.all(3.0),
-                child: Opacity(
-                  opacity: widget.hideHeroCoverAndIcon ? 0.0 : 1.0,
-                  child: coverWidget,
-                ),
-              ),
-              if (!widget.hideHeroCoverAndIcon)
-                Center(
-                  child: IgnorePointer(
-                    child: AnimatedOpacity(
-                      opacity: showIcon ? 1.0 : 0.0,
-                      duration: const Duration(milliseconds: 180),
-                      curve: Curves.easeOut,
-                      child: Icon(
-                        isPlaying
-                            ? Icons.pause_rounded
-                            : Icons.play_arrow_rounded,
-                        size: 22,
-                        color: Colors.white,
-                        shadows: const [
-                          Shadow(
-                            color: Color.fromRGBO(0, 0, 0, 0.55),
-                            offset: Offset(0, 1),
-                            blurRadius: 3,
-                          ),
-                        ],
+          child: Transform.translate(
+            offset: Offset(discInnerDx, 0.0),
+            child: Stack(
+              fit: StackFit.expand,
+              children: [
+                Opacity(
+                  opacity: ringOpacity,
+                  child: Transform.scale(
+                    scale: ringScale,
+                    child: RepaintBoundary(
+                      child: TickerMode(
+                        enabled:
+                            ringOpacity > 0.005 && !widget.hideHeroCoverAndIcon,
+                        child: AgileMiniDiscRing(
+                          accentColor: accent,
+                          isPlaying: isPlaying,
+                        ),
                       ),
                     ),
                   ),
                 ),
-            ],
+                Padding(
+                  padding: const EdgeInsets.all(3.0),
+                  child: Opacity(
+                    opacity: widget.hideHeroCoverAndIcon ? 0.0 : 1.0,
+                    child: coverWidget,
+                  ),
+                ),
+                if (!widget.hideHeroCoverAndIcon)
+                  Center(
+                    child: IgnorePointer(
+                      child: Transform.translate(
+                        offset: Offset(iconSlideDx, 0.0),
+                        child: Transform.scale(
+                          scale: iconBounceScale,
+                          child: AnimatedOpacity(
+                            opacity: showIcon ? 1.0 : 0.0,
+                            duration: const Duration(milliseconds: 180),
+                            curve: Curves.easeOut,
+                            child: Icon(
+                              isPlaying
+                                  ? Icons.pause_rounded
+                                  : Icons.play_arrow_rounded,
+                              size: 22,
+                              color: Colors.white,
+                              shadows: const [
+                                Shadow(
+                                  color: Color.fromRGBO(0, 0, 0, 0.55),
+                                  offset: Offset(0, 1),
+                                  blurRadius: 3,
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
           ),
         ),
       );
@@ -311,6 +354,7 @@ class _AgileMiniDiscCapsuleState extends ConsumerState<AgileMiniDiscCapsule> {
                             WindChimeMarqueeText(
                               text: title,
                               alwaysScroll: true,
+                              startDelay: const Duration(milliseconds: 340),
                               featherPreset: WindChimeFeatherPreset.horizontal8,
                               pixelsPerSecond: 26.0,
                               style: const TextStyle(
@@ -323,6 +367,7 @@ class _AgileMiniDiscCapsuleState extends ConsumerState<AgileMiniDiscCapsule> {
                             WindChimeMarqueeText(
                               text: artist,
                               alwaysScroll: true,
+                              startDelay: const Duration(milliseconds: 340),
                               featherPreset: WindChimeFeatherPreset.horizontal8,
                               pixelsPerSecond: 22.0,
                               style: const TextStyle(
@@ -358,14 +403,14 @@ class _AgileMiniDiscCapsuleState extends ConsumerState<AgileMiniDiscCapsule> {
           ),
           boxShadow: [
             BoxShadow(
-              color: Color.fromRGBO(0, 0, 0, 0.60 * rimFade),
-              offset: const Offset(0, 10),
-              blurRadius: 30,
+              color: Color.fromRGBO(0, 0, 0, 0.42 * rimFade),
+              offset: const Offset(0, 6),
+              blurRadius: 14,
             ),
             if (isPlaying)
               BoxShadow(
-                color: accent.withValues(alpha: 0.26 * rimFade),
-                blurRadius: 16,
+                color: accent.withValues(alpha: 0.24 * rimFade),
+                blurRadius: 12,
                 spreadRadius: 0,
               ),
           ],
@@ -402,19 +447,22 @@ class _AgileMiniDiscCapsuleState extends ConsumerState<AgileMiniDiscCapsule> {
                           child: Opacity(
                             opacity: infoOpacity,
                             child: ClipRect(
-                              child: OverflowBox(
-                                alignment: widget.discOnRight
-                                    ? Alignment.centerRight
-                                    : Alignment.centerLeft,
-                                minWidth: math.max(60.0, innerInfoW),
-                                maxWidth: math.max(60.0, innerInfoW),
-                                child: Row(
-                                  key: showInfoKey
-                                      ? ValueKey<String>(
-                                          '${widget.keyPrefix}_info_slot',
-                                        )
-                                      : null,
-                                  children: [infoSection],
+                              child: Transform.translate(
+                                offset: Offset(infoSlideDx, 0.0),
+                                child: OverflowBox(
+                                  alignment: widget.discOnRight
+                                      ? Alignment.centerRight
+                                      : Alignment.centerLeft,
+                                  minWidth: math.max(60.0, innerInfoW),
+                                  maxWidth: math.max(60.0, innerInfoW),
+                                  child: Row(
+                                    key: showInfoKey
+                                        ? ValueKey<String>(
+                                            '${widget.keyPrefix}_info_slot',
+                                          )
+                                        : null,
+                                    children: [infoSection],
+                                  ),
                                 ),
                               ),
                             ),
@@ -475,6 +523,8 @@ class _AgileVerticalTrackReelState extends State<_AgileVerticalTrackReel>
   late final AnimationController _ctrl;
   Widget? _outgoing;
   int _activeDir = 1;
+  int _curSlotId = 1;
+  int _outSlotId = 0;
 
   @override
   void initState() {
@@ -495,6 +545,8 @@ class _AgileVerticalTrackReelState extends State<_AgileVerticalTrackReel>
     super.didUpdateWidget(oldWidget);
     if (oldWidget.trackId != widget.trackId) {
       _outgoing = oldWidget.child;
+      _outSlotId = _curSlotId;
+      _curSlotId++;
       _activeDir = widget.direction >= 0 ? 1 : -1;
       _ctrl.forward(from: 0.0);
     }
@@ -508,31 +560,45 @@ class _AgileVerticalTrackReelState extends State<_AgileVerticalTrackReel>
 
   @override
   Widget build(BuildContext context) {
-    if (_outgoing == null || _ctrl.isCompleted) {
-      return widget.child;
-    }
-
+    // Stable per-track slot keys (`reel_item_$_outSlotId` & `reel_item_$_curSlotId`):
+    // 1. Outgoing track keeps its EXACT Element/State (including live marquee `dx`)
+    //    while sliding out — zero 1-frame snap-back to `dx = 0`!
+    // 2. Incoming track keeps its EXACT Element/State across `t = 260ms` completion
+    //    — zero unmount/remount twitch before marquee starts!
     return AnimatedBuilder(
       animation: _ctrl,
-      builder: (context, _) {
-        final t = Curves.easeOutCubic.transform(_ctrl.value.clamp(0.0, 1.0));
-        final dir = _activeDir.toDouble();
+      child: widget.child,
+      builder: (context, activeChild) {
+        final bool animating = _outgoing != null && !_ctrl.isCompleted;
+        final double t = animating
+            ? Curves.easeOutCubic.transform(_ctrl.value.clamp(0.0, 1.0))
+            : 1.0;
+        final double dir = _activeDir.toDouble();
         return Stack(
           fit: StackFit.passthrough,
           alignment: Alignment.centerLeft,
           children: [
-            FractionalTranslation(
-              translation: Offset(0, -dir * t),
-              child: Opacity(
-                opacity: (1.0 - t).clamp(0.0, 1.0),
-                child: IgnorePointer(child: _outgoing!),
+            if (animating)
+              KeyedSubtree(
+                key: ValueKey<String>('reel_item_$_outSlotId'),
+                child: FractionalTranslation(
+                  translation: Offset(0, -dir * t),
+                  child: Opacity(
+                    opacity: (1.0 - t).clamp(0.0, 1.0),
+                    child: IgnorePointer(child: _outgoing!),
+                  ),
+                ),
               ),
-            ),
-            FractionalTranslation(
-              translation: Offset(0, dir * (1.0 - t)),
-              child: Opacity(
-                opacity: t.clamp(0.0, 1.0),
-                child: widget.child,
+            KeyedSubtree(
+              key: ValueKey<String>('reel_item_$_curSlotId'),
+              child: FractionalTranslation(
+                translation: animating
+                    ? Offset(0, dir * (1.0 - t))
+                    : Offset.zero,
+                child: Opacity(
+                  opacity: animating ? t.clamp(0.0, 1.0) : 1.0,
+                  child: IgnorePointer(ignoring: false, child: activeChild!),
+                ),
               ),
             ),
           ],

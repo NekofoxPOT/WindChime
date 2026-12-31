@@ -950,14 +950,38 @@ class _AgileSettingsPageState extends ConsumerState<AgileSettingsPage>
                             .setAgilePauseAmbientOnStop(v),
                       ),
                     ),
+                    const SizedBox(height: 10),
+                    const Divider(color: AgileUiColors.line, height: 1),
+                    const SizedBox(height: 10),
+                    KeyedSubtree(
+                      key: const ValueKey<String>(
+                        'agile_auto_open_player_toggle',
+                      ),
+                      child: _agileSwitchRow(
+                        title: l10n.isEn
+                            ? 'Auto-Expand Player on Song Tap'
+                            : '点击歌曲自动展开播放页',
+                        subtitle: l10n.isEn
+                            ? 'Automatically expand the Music Circle when tapping a song in Files'
+                            : '在文件管理点击歌曲播放时自动展开音乐圈',
+                        value: prefs.agileAutoOpenPlayerOnTap,
+                        accent: accent,
+                        onChanged: (v) => unawaited(
+                          ref
+                              .read(uiPrefsProvider.notifier)
+                              .setAgileAutoOpenPlayerOnTap(v),
+                        ),
+                      ),
+                    ),
                   ],
                 ),
               ),
               const SizedBox(height: 12),
 
-              // Reusable Global Haptic Tuning Component (D20 / D21)
+              // Per-Theme Haptic Switch Component (always max intensity, isolated to agile_ui — D20 / D21)
               WindChimeHapticTuner(
                 key: const ValueKey<String>('agile_haptic_tuner'),
+                targetMode: WindChimeUiMode.agile,
                 accentColor: accent,
                 textPrimary: AgileUiColors.text,
                 textSecondary: AgileUiColors.textSub,
@@ -1000,31 +1024,17 @@ class _AgileSettingsPageState extends ConsumerState<AgileSettingsPage>
               ),
               const SizedBox(height: 12),
 
-              // Playback Cover & Lyrics Motion
+              // Lyrics Motion Speed (per-theme isolated, wired into Agile lyrics scroll/focus)
               _agileCard(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    _agileSwitchRow(
-                      title: l10n.tapCoverToggleLyricsTitle,
-                      subtitle: l10n.tapCoverToggleLyricsSubtitle,
-                      value: prefs.tapCoverToggleLyrics,
-                      accent: accent,
-                      onChanged: (v) => unawaited(
-                        ref
-                            .read(uiPrefsProvider.notifier)
-                            .setTapCoverToggleLyrics(v),
-                      ),
-                    ),
-                    const SizedBox(height: 12),
-                    const Divider(color: AgileUiColors.line, height: 1),
-                    const SizedBox(height: 10),
                     Row(
                       children: [
                         Text(
-                          l10n.lyricsAnimSpeedTitle,
+                          l10n.isEn ? 'Lyrics Motion Speed' : '歌词动效速度',
                           style: const TextStyle(
-                            fontSize: 13.5,
+                            fontSize: 14.5,
                             fontWeight: FontWeight.w600,
                             color: AgileUiColors.text,
                           ),
@@ -1039,6 +1049,14 @@ class _AgileSettingsPageState extends ConsumerState<AgileSettingsPage>
                           ),
                         ),
                       ],
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      l10n.lyricsAnimSpeedSubtitle,
+                      style: const TextStyle(
+                        fontSize: 11.5,
+                        color: AgileUiColors.textSub,
+                      ),
                     ),
                     Slider(
                       value: prefs.lyricsAnimSpeed.clamp(

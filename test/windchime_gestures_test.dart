@@ -3,6 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:windchime/core/platform/platform_bridge.dart';
 import 'package:windchime/core/platform/windchime_haptics.dart';
+import 'package:windchime/core/ui_host/windchime_ui_mode.dart';
 import 'package:windchime/ui/fluid_ui/shell/main_shell_page.dart';
 import 'package:windchime/core/state/navigation_state.dart';
 import 'package:windchime/core/state/windchime_state.dart';
@@ -639,60 +640,41 @@ void main() {
       expect(container.read(uiPrefsProvider).settingsAvatarPath, isNull);
     });
 
-    test('WindChimeHaptics scales duration & amplitude monotonically and UiPrefsNotifier syncs toggle/strength', () {
-      // Exact baseline values at defaultStrength (0.75)
-      expect(
-        WindChimeHaptics.resolveDurationMs(
-          WindChimeHaptics.tapDurationMs,
-          WindChimeHaptics.defaultStrength,
-        ),
-        WindChimeHaptics.tapDurationMs,
-      );
-      expect(
-        WindChimeHaptics.resolveAmplitude(
-          WindChimeHaptics.tapAmplitude,
-          WindChimeHaptics.defaultStrength,
-        ),
-        WindChimeHaptics.tapAmplitude,
-      );
-
-      // Monotonic increase from 10% -> 75% -> 100%
-      final lowMs = WindChimeHaptics.resolveDurationMs(22, 0.10);
-      final midMs = WindChimeHaptics.resolveDurationMs(22, 0.75);
-      final highMs = WindChimeHaptics.resolveDurationMs(22, 1.00);
-      expect(lowMs, lessThan(midMs));
-      expect(midMs, lessThan(highMs));
-
-      final lowAmp = WindChimeHaptics.resolveAmplitude(175, 0.10);
-      final midAmp = WindChimeHaptics.resolveAmplitude(175, 0.75);
-      final highAmp = WindChimeHaptics.resolveAmplitude(175, 1.00);
-      expect(lowAmp, lessThan(midAmp));
-      expect(midAmp, lessThan(highAmp));
+    test('WindChimeHaptics uses max tactile defaults and UiPrefsNotifier isolates haptic toggle per theme', () async {
+      // Maximum tactile pulse baselines without strength slider
+      expect(WindChimeHaptics.tickAmplitude, greaterThanOrEqualTo(170));
+      expect(WindChimeHaptics.impactAmplitude, 255);
+      expect(WindChimeHaptics.heavyAmplitude, 255);
 
       final container = ProviderContainer();
       addTearDown(container.dispose);
       final notifier = container.read(uiPrefsProvider.notifier);
 
+      // Legacy flat `ui.haptic_enabled` migrates cleanly to the active hydrated theme only
       notifier.hydrateFromSettings([
+        const SettingEntryDto(key: 'ui.theme_mode', value: 'fluid_ui'),
         const SettingEntryDto(key: 'ui.haptic_enabled', value: 'false'),
-        const SettingEntryDto(key: 'ui.haptic_strength', value: '90'),
       ]);
       expect(container.read(uiPrefsProvider).hapticEnabled, isFalse);
-      expect(container.read(uiPrefsProvider).hapticStrength, closeTo(0.90, 0.001));
       expect(WindChimeHaptics.enabled, isFalse);
-      expect(WindChimeHaptics.strength, closeTo(0.90, 0.001));
+
+      // Switching to Agile MUST stay enabled (strict per-theme isolation!)
+      await notifier.setUiMode(WindChimeUiMode.agile);
+      expect(container.read(uiPrefsProvider).hapticEnabled, isTrue);
+      expect(WindChimeHaptics.enabled, isTrue);
+
+      // Switching back to Fluid restores Fluid's OFF state immediately
+      await notifier.setUiMode(WindChimeUiMode.fluid);
+      expect(container.read(uiPrefsProvider).hapticEnabled, isFalse);
+      expect(WindChimeHaptics.enabled, isFalse);
 
       notifier.resetToDefaults();
       expect(container.read(uiPrefsProvider).hapticEnabled, isTrue);
-      expect(
-        container.read(uiPrefsProvider).hapticStrength,
-        closeTo(WindChimeHaptics.defaultStrength, 0.001),
-      );
       expect(WindChimeHaptics.enabled, isTrue);
     });
 
     testWidgets(
-      'Settings UI Appearance displays Haptic toggle and collapsible strength slider',
+      'Settings UI Appearance displays switch-only Haptic toggle (max default, no strength slider)',
       (tester) async {
         tester.view.physicalSize = const Size(412, 915);
         tester.view.devicePixelRatio = 1.0;
@@ -716,20 +698,20 @@ void main() {
         await tester.pumpAndSettle();
 
         expect(find.text('触感震动'), findsOneWidget);
-        expect(find.text('75%'), findsOneWidget);
-        expect(find.text('轻'), findsOneWidget);
-        expect(find.text('强'), findsOneWidget);
+        expect(find.text('已开启点击与滑动触感反馈'), findsOneWidget);
+        expect(find.text('75%'), findsNothing);
+        expect(find.text('轻'), findsNothing);
+        expect(find.text('强'), findsNothing);
 
-        // Turning haptic toggle OFF hides inline strength slider cleanly
+        // Turning haptic toggle OFF updates subtitle cleanly
         await container.read(uiPrefsProvider.notifier).setHapticEnabled(false);
         await tester.pumpAndSettle();
-        expect(find.text('75%'), findsNothing);
         expect(find.text('已关闭点击与滑动震动反馈'), findsOneWidget);
 
-        // Turning back ON restores slider
+        // Turning back ON restores enabled subtitle
         await container.read(uiPrefsProvider.notifier).setHapticEnabled(true);
         await tester.pumpAndSettle();
-        expect(find.text('75%'), findsOneWidget);
+        expect(find.text('已开启点击与滑动触感反馈'), findsOneWidget);
       },
     );
 

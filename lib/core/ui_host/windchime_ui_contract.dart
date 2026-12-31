@@ -48,51 +48,24 @@ abstract interface class WindChimeThemeEntry {
   Widget buildRoot(BuildContext context, {required bool autoStartEngine});
 }
 
-/// Immutable snapshot of global hardware haptic motor tuning state shared across
-/// all WindChime themes through [WindChimeHapticTuner] and [WindChimeUiBridgeContract].
+/// Immutable snapshot of per-theme haptic switch state exposed through
+/// [WindChimeHapticTuner] and [WindChimeUiBridgeContract] (always max intensity).
 @immutable
 class WindChimeHapticTuningSnapshot {
-  const WindChimeHapticTuningSnapshot({
-    required this.enabled,
-    required this.strength,
-    required this.hasAmplitudeControl,
-  });
+  const WindChimeHapticTuningSnapshot({required this.enabled});
 
   final bool enabled;
-  final double strength;
-  final bool hasAmplitudeControl;
-
-  double get minStrength => WindChimeHaptics.minStrength;
-  double get maxStrength => WindChimeHaptics.maxStrength;
-
-  /// Clamped display percentage in `[10..100]`.
-  int get strengthPercent => (strength * 100).round().clamp(10, 100);
-
-  /// Normalized fill ratio in `[0.0..1.0]` across `[minStrength..maxStrength]`.
-  double get normalizedFill =>
-      ((strength - WindChimeHaptics.minStrength) /
-              (WindChimeHaptics.maxStrength - WindChimeHaptics.minStrength))
-          .clamp(0.0, 1.0);
 }
 
-/// Theme-agnostic tuning interface for adjusting WindChime's global haptic engine (D20).
+/// Theme-scoped switch interface for WindChime's max-intensity haptic engine (D20).
 ///
 /// Any theme (Fluid, Agile, Native, or future pluggable themes) invokes this unified
-/// interface instead of duplicating snapping, throttling, or persistence logic.
+/// interface to toggle its own isolated `ui.theme.<theme_id>.haptic_enabled` switch
+/// without interfering with any other theme.
 abstract interface class WindChimeHapticTuningInterface {
-  Future<void> setHapticEnabled(bool enabled);
+  Future<void> setHapticEnabled(bool enabled, {WindChimeUiMode? targetMode});
 
-  /// Updates live haptic strength (snapped to 1% increments) and triggers a
-  /// throttled tactile preview whenever crossing a 5% bucket boundary.
-  void previewHapticStrength(double strength);
-
-  /// Persists the final haptic strength to SQLite `app_kv`.
-  Future<void> commitHapticStrength(
-    double strength, {
-    bool playConfirmTap = false,
-  });
-
-  /// Fires a standardized preview pulse using current motor settings.
+  /// Fires a standardized pulse using WindChime's max-intensity haptic engine.
   void previewHapticPulse([
     WindChimeHapticPattern pattern = WindChimeHapticPattern.tap,
   ]);
@@ -102,7 +75,7 @@ abstract interface class WindChimeHapticTuningInterface {
 /// `ark` 44-method stringly-typed WebView JS proxy (D14 / D21).
 ///
 /// All UI themes (including future pluggable native themes or sandboxed `web_ui` packs)
-/// interact with Rust core playback, queue, per-theme UI prefs, and global haptic tuning
+/// interact with Rust core playback, queue, and per-theme isolated UI prefs
 /// exclusively through this contract.
 abstract interface class WindChimeUiBridgeContract
     implements WindChimeHapticTuningInterface {
@@ -143,8 +116,8 @@ abstract interface class WindChimeUiBridgeContract
 
   Future<void> setLyricsFontSize(double size, {WindChimeUiMode? targetMode});
 
-  // ---- Global Haptic Tuning Snapshot ----
-  WindChimeHapticTuningSnapshot readHapticTuning();
+  // ---- Per-Theme Haptic Switch Snapshot ----
+  WindChimeHapticTuningSnapshot readHapticTuning([WindChimeUiMode? mode]);
 }
 
 /// Default Riverpod-backed implementation of [WindChimeUiBridgeContract].
@@ -152,7 +125,6 @@ class RiverpodWindChimeUiBridge implements WindChimeUiBridgeContract {
   RiverpodWindChimeUiBridge(this._ref);
 
   final WidgetRef _ref;
-  int _lastHapticBucket = -1;
 
   @override
   Future<void> play() => rust_pb.play();
@@ -234,56 +206,17 @@ class RiverpodWindChimeUiBridge implements WindChimeUiBridgeContract {
           .setLyricsFontSize(size, targetMode: targetMode);
 
   @override
-  WindChimeHapticTuningSnapshot readHapticTuning() {
+  WindChimeHapticTuningSnapshot readHapticTuning([WindChimeUiMode? mode]) {
     final prefs = _ref.read(uiPrefsProvider);
-    return WindChimeHapticTuningSnapshot(
-      enabled: prefs.hapticEnabled,
-      strength: prefs.hapticStrength,
-      hasAmplitudeControl: prefs.hasAmplitudeControl,
-    );
+    final slice = mode == null ? prefs.activeThemePrefs : prefs.prefsFor(mode);
+    return WindChimeHapticTuningSnapshot(enabled: slice.hapticEnabled);
   }
 
   @override
-  Future<void> setHapticEnabled(bool enabled) =>
-      _ref.read(uiPrefsProvider.notifier).setHapticEnabled(enabled);
-
-  @override
-  void previewHapticStrength(double strength) {
-    final snapped =
-        ((strength.clamp(
-                  WindChimeHaptics.minStrength,
-                  WindChimeHaptics.maxStrength,
-                ) *
-                100)
-            .round()) /
-        100.0;
-    final bucket = (snapped * 100).round() ~/ 5;
-    _ref.read(uiPrefsProvider.notifier).setHapticStrengthPreview(snapped);
-    if (bucket != _lastHapticBucket) {
-      _lastHapticBucket = bucket;
-      WindChimeHaptics.previewTapThrottled();
-    }
-  }
-
-  @override
-  Future<void> commitHapticStrength(
-    double strength, {
-    bool playConfirmTap = false,
-  }) async {
-    final snapped =
-        ((strength.clamp(
-                  WindChimeHaptics.minStrength,
-                  WindChimeHaptics.maxStrength,
-                ) *
-                100)
-            .round()) /
-        100.0;
-    _lastHapticBucket = (snapped * 100).round() ~/ 5;
-    await _ref.read(uiPrefsProvider.notifier).commitHapticStrength(snapped);
-    if (playConfirmTap) {
-      WindChimeHaptics.tap();
-    }
-  }
+  Future<void> setHapticEnabled(bool enabled, {WindChimeUiMode? targetMode}) =>
+      _ref
+          .read(uiPrefsProvider.notifier)
+          .setHapticEnabled(enabled, targetMode: targetMode);
 
   @override
   void previewHapticPulse([

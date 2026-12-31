@@ -4,7 +4,7 @@ description: WindChime（铃音）Rust + 纯原生 Flutter 重构项目持久记
 
 # AGENTS.md — WindChime（铃音）项目记忆点与工作台
 
-> **最后更新**：2026-12-30（**已落地 D20「主题级 UI 设置物理隔离 + 流体独有头像 + 全局可复用震动调参组件 `WindChimeHapticTuner`」与 D21「播放内核与多主题 UI 严格脱节 + 自动化跨层守卫」，并完成灵动 UI 文件管理弹簧列表、播放列表拖拽排序/左滑删除及底部管理栏液态跟手外拉精修；Flutter **80/80** 全绿、架构守卫与 Redmi K20 Pro 60 FPS 真机验证全通过**）
+> **最后更新**：2026-12-31（**已落地灵动 UI 独立物理弹簧列表引擎 `AgileSpringPhysicsList`（队列与文件管理全覆盖、流体双点手柄排序/掀盖垃圾桶左滑删除、当前曲主题边框）、全主题按 `theme_id` 隔离的满载触感开关 `WindChimeHapticTuner`、灵动播放页进度拖动与点击自动展开开关、零抽搐切歌跑马灯、歌词模式展开封面/进度环/底栏统一弹性起落，以及 0.25× 预烘焙虚化底图 + 叶子 `RepaintBoundary` 零 `saveLayer` 60 FPS 渲染优化；Flutter **83/83** 全绿、架构守卫与 Redmi K20 Pro SurfaceFlinger 60.3 FPS 真机验证全通过**）
 > **冲突裁决规则**：一切设计规格冲突以 [`doc/08_Rust与Flutter重构实施规划书.md`](doc/08_Rust与Flutter重构实施规划书.md) §9 决策日志（D1–D10、D20–D21）及下方新增拍板决策（D9 修订、D11–D21）为准；视觉、布局与动效细节以 `[Archive] LinMusic/Build_with_Android/app/build/intermediates/assets/debug/mergeDebugAssets/ui/web_ui/glass_ui/` 实码为 1:1 基准。
 
 ---
@@ -80,7 +80,7 @@ description: WindChime（铃音）Rust + 纯原生 Flutter 重构项目持久记
   - **D18（四级音频链路诚实上报）**：进度条中部简报与长按 PowerAmp 风格展开面板诚实上报 `音频 → 音轨 → 输出接口 → 硬件输出`（含蓝牙协议与 USB 系统路由；为未来 USB 独占驱动预留枚举槽，不虚假宣称独占）。
   - **D19（`.nwce` 备份格式）**：导出/导入后缀 `.nwce`，包含 `app_kv`、指纹收藏、内部播放列表与可选头像，带版本与 SHA-256 校验，不含音频本体与封面缓存。
 - **D20–D21（2026-12-30 · 多主题隔离与内核脱节架构铁律，同步写入 [`doc/08`](doc/08_Rust与Flutter重构实施规划书.md) & [`doc/10`](doc/10_v0.8.3功能演进与多主题底座工程规划书.md)）**：
-  - **D20（UI 设置按主题物理隔离，禁止全局串味）**：**主题色（`active_color`）及所有 UI 外观/交互设置均属于各个主题各自独立的配置域**（`app_kv` 持久化采用 `ui.theme.<theme_id>.*` 命名空间，如 `ui.theme.fluid.active_color`、`ui.theme.agile.active_color`、`ui.theme.native.active_color`，并对旧版无前缀 `ui.*` 键做一次性平滑回退迁移）；修改任意主题的主题色、封面取色、模糊强度、字体明暗、动效、封面手势、进度条风格、歌词排版或曲库标签等 UI 设置，**严禁影响其他主题**；**设置页头像（`ui.theme.fluid.settings_avatar_path`）为流体主题 `fluid_ui` 独有**（灵动/简约主题不展示头像设置，`.nwce` 备份兼容保留流体头像）；全局配置仅保留跨主题共享的当前主题标识、语言、**触感震动调参（`ui.haptic_*`，以可复用调参组件/接口暴露给各主题统一调用）**、音频/DSP 内核设置、曲库目录与扫描策略、睡眠定时/队列打乱锁定、歌词源优先级与数据备份项。
+  - **D20（UI 设置按主题物理隔离，禁止全局串味 · 2026-12-31 修订）**：**主题色（`active_color`）、触感开关（`haptic_enabled`）及所有 UI 外观/交互设置均属于各个主题各自独立的配置域**（`app_kv` 持久化采用 `ui.theme.<theme_id>.*` 命名空间，如 `ui.theme.fluid.active_color`、`ui.theme.agile.haptic_enabled`、`ui.theme.agile.auto_open_player_on_tap`、`ui.theme.native.active_color`，并对旧版无前缀 `ui.*` 键做一次性平滑回退迁移）；修改任意主题的主题色、封面取色、模糊强度、字体明暗、动效、触感开关、封面手势、进度条风格、歌词排版、点击自动展开或曲库标签等 UI 设置，**严禁影响其他主题**；**设置页头像（`ui.theme.fluid.settings_avatar_path`）为流体主题 `fluid_ui` 独有**（灵动/简约主题不展示头像设置，`.nwce` 备份兼容保留流体头像）；**触感震动永久锁定默认最大强度**（移除全主题强度滑条，通过共享组件 `WindChimeHapticTuner` 仅暴露按主题隔离的开关接口）；全局配置仅保留跨主题共享的当前主题标识、语言、音频/DSP 内核设置、曲库目录与扫描策略、睡眠定时/队列打乱锁定、歌词源优先级与数据备份项。
   - **D21（播放内核与 UI 交互严格脱节，面向未来可插拔主题）**：
     - Rust 核心（6 领域 Crate + FRB v2 命令/7 条响应式事件流）与 Android 后台服务（`WindChimePlaybackService` / `MediaSession`）保持 100% 主题无关，切主题不断流、不重启音频管线；
     - Flutter 侧 `lib/core/` **严禁反向依赖** `lib/ui/*`（主题注册表收口至 `lib/ui/windchime_ui_registry.dart`），各主题目录（`fluid_ui / native_ui / agile_ui / web_ui / 未来新主题`）**严禁跨主题横向 import**，跨主题复用的纯格式化/无样式基础组件与可复用震动调参组件一律收敛至 `lib/ui/shared/` 或 `lib/core/`；
@@ -273,6 +273,10 @@ description: WindChime（铃音）Rust + 纯原生 Flutter 重构项目持久记
 - [x] **W51（简约 `native_ui` 6 项升级）**：音乐栏顶部进度条相对拖动调进度；去「下一首」键改为「封面+标题+播放键」整体左右滑切歌；设置页 Android M3 规范分类卡片重构 + 子页纯页内切换不隐藏音乐栏/底栏；文件浏览 `_NativeLibViewSnapshot` 零闪烁原子快照缓存。
 - [x] **W52（灵动 `agile_ui` 12 项升级）**：默认根页改为播放列表；进度圈精确重绘（修复 >100s 歌曲停滞）+ 播放白光影前进流光；打开/收回一镜到底果冻回弹；详情模式标题宽度减半+超长跑马灯滚动+右模式圈右标左（左模式镜像）；上下切歌同步触发专辑+标题上下位移动画；详情模式长按标题渐变时间+左右箭头相对拖进度；播放页链路去胶囊外框；修复垃圾桶掀盖角度（`+42°` 向上掀开）；播放页基于封面三分主色实现暗调流动发光背景（零 `BackdropFilter`）。
 - [x] **W53（Phase 3 · 18 项全主题精修 + 全量回归通关）**：全局语言独立子菜单（`SettingsSubPage.language`）；切换主题自动落入目标主题主页（流体/简约 → 播放页，灵动 → 播放列表）；简约补齐三横杠排序/左滑删除、修复长按打乱锁定、播放页内联向左展开音量条+数字气泡、设置去图标左上角大标题+UI/音频上下同框、修复 `Switch` 主题色与比例字体左对齐猫颜文字、自定义 HSV 主题色弹窗、去点按封面开关且歌词页点空白回封面/返回不回封面；灵动修复短拉居中闪跳、展开详情底栏自动切图标、一镜到底仿计时器绽放并联动底层微缩+高斯模糊、拖过中线跟手实时换边、重构 `RawGestureDetector` 队列排序/删除、实现华为 EMUI 11 式触控锚点链式弹簧滚动、三色背景切歌渐变与暂停定格开关（`ui.agile_pause_ambient_on_stop`）。通过架构守卫、`flutter analyze` 0 issues 与 Flutter 66/66 全绿。
+- [x] **W54（2026-12-31 · 灵动物理弹簧列表、全主题触感开关隔离、歌词起落联动与 60 FPS 渲染优化专项）**：
+  - **独立弹性物理列表引擎（`lib/ui/agile_ui/widgets/agile_spring_physics_list.dart`）**：按定稿 HTML 规格实现逐项滞后阻力（`lagPerItem=0.08`、`maxResistance=0.45`、`maxOffset=24dp`）、弹簧耦合（`k=210, c=21, m=0.6`, 2 子步, 惯性 `exp(-4.4*dt)`）与零重排全视口 `Transform.translate` 命中渲染；覆盖灵动播放列表（去默认底板、仅当前播放曲显示主题色微光边框、流体风格右侧竖排双点 `:` 手柄实现上下拖排 + 左滑渐红掀盖垃圾桶删除）与文件管理全视图（通过 `AgileSpringRowActionTarget` 保障 `ⓘ` 详情与 `⋯` 菜单精准响应且不阻断列表拖动）。
+  - **全主题设置严格隔离与灵动精修**：触感统一默认满载强度并去除全主题强度滑条，`hapticEnabled` 迁入 `ThemeUiPrefs`（`ui.theme.<mode>.haptic_enabled` + `ui.theme_haptic_v2_migrated` 一次性迁移）；灵动 UI 设置移除无效点按封面切歌词开关、接入 `歌词动效速度` 并新增主题专属开关 `点击歌曲自动展开播放页`（`ui.theme.agile.auto_open_player_on_tap`）；用原始 `Listener` 重写播放页进度条完整支持相对/绝对/混合三种拖动模式；音乐圈展开/缩小按左右侧方向带动内部文字/图标错峰弹动，并通过稳定槽位 Key + 跑马灯 `340ms` 起步延时彻底根治上下切歌标题抽搐。
+  - **歌词模式展开封面联动 + 60 FPS 全链路渲染优化**：歌词模式展开/收起将底栏胶囊、封面、播放图标与外圈进度环统一为一体弹性起落单元（展开 `-22dp` 轻跃 + `1.18×/1.10×` 呼吸 + `+8.5dp` 缓落缓冲、简洁态胶囊平滑从封面后方展开、修复飞行封面暗色遮罩 `Positioned.fill` 跳变）；资源控制台底层改用一次性 `0.25×` 截图预烘焙 `sigma=3.2` 高斯虚化 `ui.Image` + `RawImage.opacity` 单四边形淡入淡出（彻底消灭每帧全屏高斯模糊与 `49.8ms` 掉帧）、播放页提升背景/歌词舞台/控制条/飞行封面至独立 `RepaintBoundary` 消除全屏 `Opacity` 大 `saveLayer` 与每帧 60px 阴影重建、新增歌词行高跨挂载静态 LRU 缓存并预缓存 `720px` 封面。架构守卫、`flutter analyze` 0 issues、Flutter **83/83** 全绿、Redmi K20 Pro SurfaceFlinger 实测简洁态 7/8 场景锁定 `60.3 fps / 0 丢帧（max 16.6ms）`。
 
 ### 5.5 新机器首次拉取验活清单
 - **工具链要求**：Flutter `stable`（≥3.47，本项目实测 `3.50.2`）、Rust `stable`（含 `aarch64-linux-android` + `clippy` + `rustfmt`，**不装 `armv7`**）、Android NDK（`android/app/build.gradle.kts` 当前固定 `ndkVersion = "30.0.16248370"`，若新机 NDK 版本不同可按需同步）、Android SDK `android-36`（`minSdk = 24`、`targetSdk = 34`）、`flutter_rust_bridge_codegen@2.13.0`。
@@ -280,7 +284,7 @@ description: WindChime（铃音）Rust + 纯原生 Flutter 重构项目持久记
   1. `flutter pub get`
   2. `powershell -ExecutionPolicy Bypass -File scripts/check-architecture.ps1`（Linux/macOS 用 `bash scripts/check-architecture.sh`）
   3. `cargo test --manifest-path rust/Cargo.toml --workspace`（预期 50/50 passed）
-  4. `flutter test --no-pub`（预期 60/60 passed）
+  4. `flutter test --no-pub`（预期 83/83 passed）
   5. `flutter analyze --no-pub`（预期 0 issues）
 - **关键坑点备忘**：
   - `rust/Cargo.toml` 同时承担 Cargo Workspace 根与 `rust_lib_windchime` 包角色（`cargokit` 硬要求），切勿拆分。

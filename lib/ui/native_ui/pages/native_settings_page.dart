@@ -705,6 +705,7 @@ class _NativeSettingsPageState extends ConsumerState<NativeSettingsPage>
           Card(
             child: WindChimeHapticTuner(
               key: const ValueKey<String>('native_haptic_tuner'),
+              targetMode: WindChimeUiMode.native,
               accentColor: accent,
               textPrimary: NativeUiColors.textPrimary,
               textSecondary: NativeUiColors.textSecondary,

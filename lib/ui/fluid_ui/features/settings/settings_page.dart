@@ -1031,8 +1031,8 @@ class _WindChimeSettingsPageState extends ConsumerState<WindChimeSettingsPage> {
               ),
               const SizedBox(height: 12),
 
-              // 3. Haptic Feedback Toggle + Inline Liquid-Glass Strength Slider (`10% ~ 100%`)
-              _buildHapticSettingsCard(glass, l10n, prefs),
+              // 3. Per-Theme Haptic Feedback Switch (always max tactile intensity, D20)
+              _buildHapticSettingsCard(glass, l10n),
               const SizedBox(height: 12),
 
               // 4. Playback Cover Interaction (`点按封面切换歌词`; swipe UP always opens lyrics, horizontal switches tracks)
@@ -1440,172 +1440,52 @@ class _WindChimeSettingsPageState extends ConsumerState<WindChimeSettingsPage> {
   Widget _buildHapticSettingsCard(
     WindChimeGlassTheme glass,
     WindChimeL10n l10n,
-    UiPrefsState prefs,
   ) {
     return WindChimeHapticTuner.builder(
       key: const ValueKey<String>('fluid_haptic_tuner'),
+      targetMode: WindChimeUiMode.fluid,
       builder: (context, snapshot, tuner) {
-        final strengthPercent = snapshot.strengthPercent;
-        final fillRatio = snapshot.normalizedFill;
-
         return WindChimeGlassContainer(
           borderRadius: BorderRadius.circular(22),
           padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
+          child: Row(
             children: [
-              Row(
-                children: [
-                  Icon(
-                    Icons.vibration_rounded,
-                    size: 22,
-                    color: glass.foregroundColor,
-                  ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: Column(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          l10n.hapticFeedbackTitle,
-                          style: TextStyle(
-                            fontSize: 14.5,
-                            fontWeight: FontWeight.w700,
-                            color: glass.foregroundStrongColor,
-                          ),
-                        ),
-                        Text(
-                          l10n.hapticFeedbackSubtitle(
-                            enabled: snapshot.enabled,
-                            percent: strengthPercent,
-                          ),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            fontSize: 11.5,
-                            color: glass.foregroundMutedColor,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  WindChimeGlassToggle(
-                    value: snapshot.enabled,
-                    onChanged: (v) => unawaited(tuner.setHapticEnabled(v)),
-                  ),
-                ],
+              Icon(
+                Icons.vibration_rounded,
+                size: 22,
+                color: glass.foregroundColor,
               ),
-              AnimatedSize(
-                duration: WindChimeMotion.medium,
-                curve: WindChimeMotion.jelly,
-                alignment: Alignment.topCenter,
-                child: snapshot.enabled
-                    ? Padding(
-                        padding: const EdgeInsets.only(top: 12),
-                        child: LayoutBuilder(
-                          builder: (context, constraints) {
-                            final w = constraints.maxWidth.clamp(1.0, 2000.0);
-                            double strengthForDx(double dx) {
-                              final frac = (dx / w).clamp(0.0, 1.0);
-                              return snapshot.minStrength +
-                                  frac *
-                                      (snapshot.maxStrength -
-                                          snapshot.minStrength);
-                            }
-
-                            return GestureDetector(
-                              behavior: HitTestBehavior.opaque,
-                              onTapDown: (d) => unawaited(
-                                tuner.commitHapticStrength(
-                                  strengthForDx(d.localPosition.dx),
-                                  playConfirmTap: true,
-                                ),
-                              ),
-                              onHorizontalDragStart: (d) =>
-                                  tuner.previewHapticStrength(
-                                    strengthForDx(d.localPosition.dx),
-                                  ),
-                              onHorizontalDragUpdate: (d) =>
-                                  tuner.previewHapticStrength(
-                                    strengthForDx(d.localPosition.dx),
-                                  ),
-                              onHorizontalDragEnd: (_) => unawaited(
-                                tuner.commitHapticStrength(
-                                  ref.read(uiPrefsProvider).hapticStrength,
-                                ),
-                              ),
-                              child: WindChimeGlassContainer(
-                                height: 38,
-                                borderRadius: BorderRadius.circular(19),
-                                child: Stack(
-                                  fit: StackFit.expand,
-                                  children: [
-                                    FractionallySizedBox(
-                                      alignment: Alignment.centerLeft,
-                                      widthFactor: (0.10 + fillRatio * 0.90)
-                                          .clamp(0.10, 1.0),
-                                      child: Container(
-                                        decoration: BoxDecoration(
-                                          color: glass.accentColor.withValues(
-                                            alpha: 0.65,
-                                          ),
-                                          borderRadius: BorderRadius.circular(
-                                            19,
-                                          ),
-                                        ),
-                                      ),
-                                    ),
-                                    Padding(
-                                      padding: const EdgeInsets.symmetric(
-                                        horizontal: 14,
-                                      ),
-                                      child: Row(
-                                        mainAxisAlignment:
-                                            MainAxisAlignment.spaceBetween,
-                                        children: [
-                                          Text(
-                                            l10n.hapticLightLabel,
-                                            style: TextStyle(
-                                              fontSize: 12,
-                                              fontWeight: FontWeight.w700,
-                                              color:
-                                                  glass.foregroundStrongColor,
-                                            ),
-                                          ),
-                                          Text(
-                                            '$strengthPercent%',
-                                            style: TextStyle(
-                                              fontSize: 12.5,
-                                              fontWeight: FontWeight.w700,
-                                              color:
-                                                  glass.foregroundStrongColor,
-                                              fontFeatures: const [
-                                                FontFeature.tabularFigures(),
-                                              ],
-                                            ),
-                                          ),
-                                          Text(
-                                            l10n.hapticStrongLabel,
-                                            style: TextStyle(
-                                              fontSize: 12,
-                                              fontWeight: FontWeight.w700,
-                                              color:
-                                                  glass.foregroundStrongColor,
-                                            ),
-                                          ),
-                                        ],
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                            );
-                          },
-                        ),
-                      )
-                    : const SizedBox.shrink(),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      l10n.hapticFeedbackTitle,
+                      style: TextStyle(
+                        fontSize: 14.5,
+                        fontWeight: FontWeight.w700,
+                        color: glass.foregroundStrongColor,
+                      ),
+                    ),
+                    Text(
+                      l10n.hapticFeedbackSubtitle(enabled: snapshot.enabled),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        color: glass.foregroundMutedColor,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 8),
+              WindChimeGlassToggle(
+                key: const ValueKey<String>('windchime_haptic_tuner_switch'),
+                value: snapshot.enabled,
+                onChanged: (v) => unawaited(tuner.setHapticEnabled(v)),
               ),
             ],
           ),

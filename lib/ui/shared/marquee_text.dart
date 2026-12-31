@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
@@ -12,6 +13,8 @@ import 'package:windchime/ui/shared/feather_mask.dart';
 /// - When overflowing, starts immediately visible at `dx = 0` (zero blank leading gap!) and
 ///   loops seamlessly `[text] + gap + [text]` at a comfortable constant reading speed (~36 px/s)
 ///   inside an isolated GPU `RepaintBoundary`.
+/// - Optional [startDelay] holds text steady at `dx = 0` after mount or text changes so
+///   vertical track-switch reels complete smoothly before horizontal scrolling begins.
 class WindChimeMarqueeText extends StatefulWidget {
   const WindChimeMarqueeText({
     super.key,
@@ -22,6 +25,7 @@ class WindChimeMarqueeText extends StatefulWidget {
     this.pixelsPerSecond = 36.0,
     this.enabled = true,
     this.alwaysScroll = false,
+    this.startDelay = Duration.zero,
   });
 
   final String text;
@@ -31,6 +35,7 @@ class WindChimeMarqueeText extends StatefulWidget {
   final double pixelsPerSecond;
   final bool enabled;
   final bool alwaysScroll;
+  final Duration startDelay;
 
   @override
   State<WindChimeMarqueeText> createState() => _WindChimeMarqueeTextState();
@@ -40,6 +45,9 @@ class _WindChimeMarqueeTextState extends State<WindChimeMarqueeText>
     with SingleTickerProviderStateMixin {
   late final AnimationController _controller;
   bool _isAnimating = false;
+  bool _waitingStartDelay = false;
+  Timer? _startDelayTimer;
+  Duration _pendingTargetDuration = const Duration(seconds: 8);
 
   @override
   void initState() {
@@ -48,30 +56,68 @@ class _WindChimeMarqueeTextState extends State<WindChimeMarqueeText>
       vsync: this,
       duration: const Duration(seconds: 8),
     );
+    if (widget.startDelay > Duration.zero) {
+      _armStartDelay();
+    }
+  }
+
+  void _armStartDelay() {
+    _startDelayTimer?.cancel();
+    _waitingStartDelay = true;
+    _isAnimating = false;
+    _controller
+      ..stop()
+      ..value = 0.0;
+    _startDelayTimer = Timer(widget.startDelay, () {
+      if (!mounted) return;
+      _waitingStartDelay = false;
+      if (_isAnimating) {
+        _controller.duration = _pendingTargetDuration;
+        _controller.repeat(
+          min: 0.0,
+          max: 1.0,
+          period: _pendingTargetDuration,
+        );
+      }
+    });
   }
 
   @override
   void didUpdateWidget(covariant WindChimeMarqueeText oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.text != widget.text) {
-      _controller.value = 0.0;
-      if (_isAnimating) {
-        _controller.repeat();
+      if (widget.startDelay > Duration.zero) {
+        _armStartDelay();
+      } else {
+        _controller.value = 0.0;
+        if (_isAnimating) {
+          _controller.repeat(
+            min: 0.0,
+            max: 1.0,
+            period: _controller.duration,
+          );
+        }
       }
     }
   }
 
   void _syncAnimation(bool shouldRun, Duration targetDuration) {
+    _pendingTargetDuration = targetDuration;
     if (shouldRun) {
+      if (_waitingStartDelay) {
+        _isAnimating = true;
+        return;
+      }
       final durationChanged = _controller.duration != targetDuration;
       if (!_isAnimating || durationChanged) {
+        final prevProgress = _isAnimating ? _controller.value : 0.0;
         _isAnimating = true;
-        final prevProgress = _controller.value;
         _controller.duration = targetDuration;
-        _controller.repeat(min: 0.0, max: 1.0, period: targetDuration);
         if (durationChanged && prevProgress > 0.0 && prevProgress < 1.0) {
+          // Preserve phase without stopping the repeat ticker!
           _controller.value = prevProgress;
         }
+        _controller.repeat(min: 0.0, max: 1.0, period: targetDuration);
       }
     } else if (_isAnimating) {
       _isAnimating = false;
@@ -83,6 +129,7 @@ class _WindChimeMarqueeTextState extends State<WindChimeMarqueeText>
 
   @override
   void dispose() {
+    _startDelayTimer?.cancel();
     _controller.dispose();
     super.dispose();
   }

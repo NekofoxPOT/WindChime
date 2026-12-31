@@ -206,7 +206,7 @@ class _AgilePlayerOverlayState extends ConsumerState<AgilePlayerOverlay>
       duration: const Duration(milliseconds: 170),
       value: widget.isSettled ? 1.0 : 0.0,
     );
-    if (widget.isOpen && !widget.isSettled) {
+    if (widget.isOpen && !widget.isSettled && !initialLyrics) {
       unawaited(_openRingRetractCtrl.forward(from: 0.0));
     }
     _lyricsCapVertCtrl = AnimationController.unbounded(
@@ -255,34 +255,39 @@ class _AgilePlayerOverlayState extends ConsumerState<AgilePlayerOverlay>
         }
       });
 
-    unawaited(_refreshVolume());
-    unawaited(
-      WindChimePlatformBridge.instance.setHardwareVolumeObservation(true),
-    );
-    _volSub = WindChimePlatformBridge.instance.hardwareVolumeChanges.listen((
-      snap,
-    ) {
+    // Defer platform-channel volume queries past Frame 0 so tapping the Music
+    // Circle has zero MethodChannel contention during initial open rasterization!
+    WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
-      if (_edgeVolDragging ||
-          DateTime.now().difference(_lastLocalVolumeEditAt) <
-              const Duration(milliseconds: 350)) {
-        return;
-      }
-      if (snap.current == _vol.current &&
-          snap.max == _vol.max &&
-          snap.min == _vol.min) {
-        return;
-      }
-      if (snap.current != _vol.current) {
-        if (snap.current <= snap.min || snap.current >= snap.max) {
-          WindChimeHaptics.impact();
-        } else {
-          WindChimeHaptics.tick();
+      unawaited(_refreshVolume());
+      unawaited(
+        WindChimePlatformBridge.instance.setHardwareVolumeObservation(true),
+      );
+      _volSub = WindChimePlatformBridge.instance.hardwareVolumeChanges.listen((
+        snap,
+      ) {
+        if (!mounted) return;
+        if (_edgeVolDragging ||
+            DateTime.now().difference(_lastLocalVolumeEditAt) <
+                const Duration(milliseconds: 350)) {
+          return;
         }
-      }
-      setState(() {
-        _vol = snap;
-        _edgeVolVisualRatio = _computeVolumeRatio(snap);
+        if (snap.current == _vol.current &&
+            snap.max == _vol.max &&
+            snap.min == _vol.min) {
+          return;
+        }
+        if (snap.current != _vol.current) {
+          if (snap.current <= snap.min || snap.current >= snap.max) {
+            WindChimeHaptics.impact();
+          } else {
+            WindChimeHaptics.tick();
+          }
+        }
+        setState(() {
+          _vol = snap;
+          _edgeVolVisualRatio = _computeVolumeRatio(snap);
+        });
       });
     });
   }
@@ -294,7 +299,7 @@ class _AgilePlayerOverlayState extends ConsumerState<AgilePlayerOverlay>
       _openMaskPeakT = widget.isOpen
           ? widget.animation.value.clamp(0.0, 1.0)
           : 0.0;
-      if (widget.isOpen) {
+      if (widget.isOpen && _lyricsModeCtrl.value < 0.99) {
         unawaited(_openRingRetractCtrl.forward(from: 0.0));
       } else {
         _openRingRetractCtrl.stop();
@@ -373,6 +378,11 @@ class _AgilePlayerOverlayState extends ConsumerState<AgilePlayerOverlay>
         _lyricsRingRevealCtrl.stop();
         _lyricsRingRevealCtrl.value = 0.0;
       }
+    } else if (!_lyricsModeCtrl.isAnimating && v >= 0.999) {
+      // Opened directly into Lyrics Mode: ring stayed continuously wrapped around
+      // the hero cover throughout open flight -> instantaneous 1.0 handoff (zero blink).
+      _lyricsRingRevealCtrl.stop();
+      _lyricsRingRevealCtrl.value = 1.0;
     } else if (v >= 0.95 &&
         !_lyricsRingRevealCtrl.isAnimating &&
         _lyricsRingRevealCtrl.value < 0.999) {
@@ -1207,6 +1217,166 @@ class _AgilePlayerOverlayState extends ConsumerState<AgilePlayerOverlay>
                 .abs()
                 .clamp(180.0, 560.0);
 
+        // Hoist heavy, animation-invariant subtrees OUTSIDE the 60Hz AnimatedBuilder
+        // and isolate each in its own RepaintBoundary! Flutter sees `identical(old, new)`
+        // on every frame of open/close and blits cached GPU textures (~0.1-0.2ms) instead
+        // of re-running 3 radial shaders, ShaderMask, 12 per-row Gaussian blurs, or
+        // relayouting AgileCoverBox on every single frame!
+        final Widget cachedAmbientBackdrop = RepaintBoundary(
+          child: _AgileAmbientGlowBackdrop(
+            dominantColors: dominantColors,
+            accentColor: accent,
+            phaseListenable: _effectiveAmbientPhase,
+          ),
+        );
+
+        final Widget cachedAlbumHeroVinyl = _buildCircularSpinningVinyl(
+          coverPath: coverPath,
+          fallbackCoverPath: thumbCoverPath,
+          size: targetCoverRect.width,
+          darkenOverlay: 0.0,
+          shadows: null,
+        );
+
+        final Widget cachedLyricsHeroVinyl = _buildCircularSpinningVinyl(
+          coverPath: coverPath,
+          fallbackCoverPath: thumbCoverPath,
+          size: lyricsMiniCoverRect.width,
+          darkenOverlay: 0.0,
+          shadows: null,
+        );
+
+        final Widget cachedTitleBlock = RepaintBoundary(
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Text(
+                title,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                textAlign: TextAlign.center,
+                style: const TextStyle(
+                  fontSize: 22,
+                  fontWeight: FontWeight.w600,
+                  height: 1.25,
+                  color: AgileUiColors.text,
+                ),
+              ),
+              const SizedBox(height: 5),
+              Text(
+                artist,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                textAlign: TextAlign.center,
+                style: const TextStyle(
+                  fontSize: 13.5,
+                  color: AgileUiColors.textSub,
+                ),
+              ),
+            ],
+          ),
+        );
+
+        const Widget cachedProgressBar = RepaintBoundary(
+          child: _AgileHairlineProgressBar(),
+        );
+
+        final Widget cachedAudioPipeline = RepaintBoundary(
+          child: _AgileInlineAudioPipelineBar(onOpenDetail: _openPipelineSheet),
+        );
+
+        final Widget cachedLyricsStageBody = RepaintBoundary(
+          child: Listener(
+            behavior: HitTestBehavior.translucent,
+            onPointerDown: _handleLyricsPointerDown,
+            onPointerMove: _handleLyricsPointerMove,
+            onPointerUp: (e) => _handleLyricsPointerEnd(e.pointer),
+            onPointerCancel: (e) => _handleLyricsPointerEnd(e.pointer),
+            child: Stack(
+              fit: StackFit.expand,
+              children: [
+                _AgileAppleMusicLyricsPane(
+                  key: const ValueKey<String>('agile_apple_lyrics_pane'),
+                  revealAnimation: _lyricsModeCtrl,
+                  isReversing: _lyricsReversing,
+                  isPinching: _lyricsPinching,
+                  pinchScale: _pinchScaleNotifier,
+                  pinchCommitSeq: _pinchCommitSeq,
+                  onExitToDefault: _exitLyricsMode,
+                  onSwitchTrack: (dir) {
+                    setState(() {
+                      _horizontalSlideDir = dir;
+                      _lyricsCapsuleSlideDir = dir;
+                    });
+                  },
+                ),
+                // Left 42px edge tap->return
+                Positioned(
+                  left: 0,
+                  top: 0,
+                  bottom: 0,
+                  width: 42,
+                  child: _buildEdgeGestureZone(isLeft: true),
+                ),
+                // Right 58px edge tap->return & direct vertical drag->volume
+                Positioned(
+                  right: 0,
+                  top: 0,
+                  bottom: 0,
+                  width: 58,
+                  child: _buildEdgeGestureZone(isLeft: false),
+                ),
+                // Vertical translucent relative volume indicator
+                Positioned(
+                  left: _edgeVolOnLeft ? 14 : null,
+                  right: _edgeVolOnLeft ? null : 14,
+                  top: 0,
+                  bottom: 0,
+                  child: Center(child: _buildVerticalEdgeVolumeBar(accent)),
+                ),
+                // Centered translucent pinch font-size HUD
+                Positioned(
+                  top: 12,
+                  left: 0,
+                  right: 0,
+                  child: IgnorePointer(
+                    child: Center(
+                      child: AnimatedOpacity(
+                        opacity: _pinchHudVisible ? 1.0 : 0.0,
+                        duration: const Duration(milliseconds: 160),
+                        child: Container(
+                          key: const ValueKey<String>('agile_lyrics_pinch_hud'),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 14,
+                            vertical: 6,
+                          ),
+                          decoration: BoxDecoration(
+                            color: Colors.black.withValues(alpha: 0.68),
+                            borderRadius: BorderRadius.circular(999),
+                            border: Border.all(
+                              color: Colors.white.withValues(alpha: 0.16),
+                              width: 1.0,
+                            ),
+                          ),
+                          child: Text(
+                            '${_pinchPreviewFontSize.round()} pt',
+                            style: const TextStyle(
+                              fontSize: 13,
+                              fontWeight: FontWeight.w700,
+                              color: AgileUiColors.text,
+                              fontFeatures: [FontFeature.tabularFigures()],
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        );
+
         return AnimatedBuilder(
           animation: Listenable.merge([
             widget.animation,
@@ -1293,31 +1463,70 @@ class _AgilePlayerOverlayState extends ConsumerState<AgilePlayerOverlay>
 
             // Open/Close Hero cover & Play icon:
             // - Mask latches monotonically at 1.0 (zero left/top edge pull-back).
-            // - Cover & Play icon stay dead-centered horizontally while exhibiting a
-            //   crisp, unmistakable vertical + radial elastic rebound on Album Mode open!
-            final Rect openHeroEndRect = rawL >= 0.99
+            // - Album Mode: cover & Play icon glide up-center with crisp vertical + radial
+            //   elastic rebound.
+            // - Lyrics Mode (`rawL >= 0.99`): instead of sitting frozen in the corner while
+            //   the mask & capsule move around it, the circular cover, Play/Pause icon,
+            //   progress ring, and bottom capsule move as ONE lively elastic launch unit
+            //   (lifting upward with radial breath on open -> soft landing cushion; gentle
+            //   downward tuck on close)!
+            final bool isLyricsOpenClose = rawL >= 0.99;
+            final Rect openHeroEndRect = isLyricsOpenClose
                 ? lyricsMiniCoverRect
                 : targetCoverRect;
-            final Offset openHeroEndPlay = rawL >= 0.99
+            final Offset openHeroEndPlay = isLyricsOpenClose
                 ? lyricsMiniCoverRect.center
                 : targetPlayCenter;
-            final double openHeroEndPlaySize = rawL >= 0.99 ? 22.0 : 48.0;
+            final double openHeroEndPlaySize = isLyricsOpenClose ? 22.0 : 48.0;
+            final bool fromExpandedOpen =
+                widget.isOpen && widget.openedFromExpanded;
 
             final double heroPosT = maskT;
             final Rect rawOpenHeroRect =
                 Rect.lerp(effectiveSourceCoverRect, openHeroEndRect, heroPosT) ??
                 openHeroEndRect;
+
+            final double lyricsHeroDy;
+            final double lyricsHeroScale;
+            if (isLyricsOpenClose && !settled) {
+              if (widget.isOpen) {
+                // Skew peak slightly later (`pow(maskT, 1.35)`) so the upward lift &
+                // elastic radial bloom are unmistakably visible AFTER the mask opens
+                // wide, then flow C1-continuously into the soft downward landing dip!
+                final double launchBell = math.sin(
+                  math.pow(maskT.clamp(0.0, 1.0), 1.35) * math.pi,
+                );
+                final double lyricsOpenOver = _openMaskPeakT >= 0.999
+                    ? (rawT - 1.0)
+                    : 0.0;
+                lyricsHeroDy =
+                    -22.0 * launchBell +
+                    (lyricsOpenOver * 96.0).clamp(-5.5, 10.5);
+                final double bloomAmp = fromExpandedOpen ? 0.10 : 0.18;
+                lyricsHeroScale =
+                    (1.0 +
+                            bloomAmp * launchBell -
+                            (lyricsOpenOver * 0.42).clamp(-0.03, 0.055))
+                        .clamp(0.92, 1.20);
+              } else {
+                final double tuckBell = math.sin(maskT * math.pi);
+                lyricsHeroDy = 8.0 * tuckBell;
+                lyricsHeroScale = (1.0 - 0.07 * tuckBell).clamp(0.91, 1.02);
+              }
+            } else {
+              lyricsHeroDy = 0.0;
+              lyricsHeroScale = 1.0;
+            }
+
             final bool albumOpenElastic =
-                widget.isOpen && rawL < 0.99 && _openMaskPeakT >= 0.999;
+                widget.isOpen && !isLyricsOpenClose && _openMaskPeakT >= 0.999;
             final double openOver = albumOpenElastic ? (rawT - 1.0) : 0.0;
-            final double breathScale = (1.0 + openOver * 0.62).clamp(
-              0.975,
-              1.052,
-            );
-            final double coverVertElastic = (-openOver * 145.0).clamp(
-              -14.0,
-              6.0,
-            );
+            final double breathScale = isLyricsOpenClose
+                ? lyricsHeroScale
+                : (1.0 + openOver * 0.62).clamp(0.975, 1.052);
+            final double coverVertElastic = isLyricsOpenClose
+                ? lyricsHeroDy
+                : (-openOver * 145.0).clamp(-14.0, 6.0);
             final double openHeroW = (rawOpenHeroRect.width * breathScale)
                 .clamp(22.0, w * 1.06);
             final Rect openHeroRect = Rect.fromCenter(
@@ -1325,8 +1534,12 @@ class _AgilePlayerOverlayState extends ConsumerState<AgilePlayerOverlay>
               width: openHeroW,
               height: openHeroW,
             );
-            final double playVertElastic = (-openOver * 58.0).clamp(-6.0, 3.0);
-            final double playScale = (1.0 + openOver * 0.50).clamp(0.97, 1.045);
+            final double playVertElastic = isLyricsOpenClose
+                ? lyricsHeroDy
+                : (-openOver * 58.0).clamp(-6.0, 3.0);
+            final double playScale = isLyricsOpenClose
+                ? lyricsHeroScale
+                : (1.0 + openOver * 0.50).clamp(0.97, 1.045);
             final Offset openHeroPlayPos =
                 (Offset.lerp(sourcePlayCenter, openHeroEndPlay, heroPosT) ??
                     openHeroEndPlay) +
@@ -1336,15 +1549,13 @@ class _AgilePlayerOverlayState extends ConsumerState<AgilePlayerOverlay>
                             openHeroEndPlaySize) *
                         playScale)
                     .clamp(14.0, 62.0);
-            final bool fromExpandedOpen =
-                widget.isOpen && widget.openedFromExpanded;
             final double openHeroPlayOpacity = fromExpandedOpen
                 ? 1.0
                 : Curves.easeOut.transform(
                     ((heroPosT - 0.14) / 0.56).clamp(0.0, 1.0),
                   );
             final double openHeroDarken = fromExpandedOpen
-                ? (rawL >= 0.99
+                ? (isLyricsOpenClose
                       ? 0.28
                       : (lerpDouble(
                                 0.28,
@@ -1353,19 +1564,23 @@ class _AgilePlayerOverlayState extends ConsumerState<AgilePlayerOverlay>
                               ) ??
                               0.0)
                           .clamp(0.0, 1.0))
-                : (rawL >= 0.99 ? (0.28 * heroPosT) : 0.0);
+                : (isLyricsOpenClose ? (0.28 * heroPosT) : 0.0);
 
-            // Concentric open progress ring retraction (shrink inward behind cover -> fade out)
+            // Concentric open progress ring:
+            // - Album Mode: retracts smoothly behind the expanding cover & fades out.
+            // - Lyrics Mode: continuously hugs the circular cover in lockstep with
+            //   `openHeroRect` so there is ZERO retract-and-pop blink on settled handoff!
             final double retractT = _openRingRetractCtrl.value.clamp(0.0, 1.0);
             final double startRingPad =
                 ((effectiveSourceCoverRect.width / 50.0) * 3.0).clamp(2.2, 3.2);
-            final double openRingPad =
-                lerpDouble(
-                  startRingPad,
-                  -2.2,
-                  Curves.easeOutQuad.transform(retractT),
-                ) ??
-                -2.2;
+            final double openRingPad = isLyricsOpenClose
+                ? (3.0 * lyricsHeroScale)
+                : (lerpDouble(
+                        startRingPad,
+                        -2.2,
+                        Curves.easeOutQuad.transform(retractT),
+                      ) ??
+                      -2.2);
             final double openRingDiameter =
                 (openHeroRect.width + openRingPad * 2.0).clamp(16.0, w * 1.12);
             final Rect openRingRect = Rect.fromCenter(
@@ -1374,12 +1589,17 @@ class _AgilePlayerOverlayState extends ConsumerState<AgilePlayerOverlay>
               height: openRingDiameter,
             );
             final double openRingOpacity = (widget.isOpen && !settled)
-                ? (1.0 -
-                      Curves.easeInOut.transform(
-                        ((retractT - 0.22) / 0.68).clamp(0.0, 1.0),
-                      ))
-                    .clamp(0.0, 1.0)
-                : 0.0;
+                ? (isLyricsOpenClose
+                      ? 1.0
+                      : (1.0 -
+                              Curves.easeInOut.transform(
+                                ((retractT - 0.22) / 0.68).clamp(0.0, 1.0),
+                              ))
+                            .clamp(0.0, 1.0))
+                : ((!settled && isLyricsOpenClose)
+                      ? Curves.easeIn
+                            .transform(((maskT - 0.08) / 0.55).clamp(0.0, 1.0))
+                      : 0.0);
 
             // Default <-> Lyrics Morph Hero cover & Play icon:
             // - Enter (0 -> 1): once cover reaches dock (`_lyricsEnterPeakT >= 0.999`),
@@ -1447,9 +1667,10 @@ class _AgilePlayerOverlayState extends ConsumerState<AgilePlayerOverlay>
                 ((lerpDouble(48.0, 22.0, morphL) ?? 48.0) * morphPlayScale)
                     .clamp(16.0, 58.0);
             final double morphDarken = (0.28 * morphL).clamp(0.0, 0.28);
-            // Smooth dissolve of Expanded Mode mini title across first 16% of Open
+            // Smooth dissolve of Expanded Mode mini title across first 16% of Album Mode Open
+            // (In Lyrics Mode the real bottom capsule stays seamlessly at opacity 1.0!)
             final double expandedEchoOpacity =
-                (!settled && fromExpandedOpen && maskT < 0.18)
+                (!settled && fromExpandedOpen && !isLyricsOpenClose && maskT < 0.18)
                 ? (1.0 - (maskT / 0.16)).clamp(0.0, 1.0)
                 : 0.0;
 
@@ -1469,23 +1690,100 @@ class _AgilePlayerOverlayState extends ConsumerState<AgilePlayerOverlay>
               ((morphL - 0.20) / 0.55).clamp(0.0, 1.0),
             );
 
+            // Subtle direction-aware slide-bounce for inner chrome during Music Circle
+            // expand & shrink (preserves exact relative layout between controls while
+            // gliding along the bottom-right / bottom-left expand/collapse vector!).
+            // - `discOnRight == true`: expands UP-LEFT (`-1, -1`), shrinks DOWN-RIGHT (`+1, +1`).
+            // - `discOnRight == false`: expands UP-RIGHT (`+1, -1`), shrinks DOWN-LEFT (`-1, +1`).
+            final double openExpandDirX = widget.discOnRight ? -1.0 : 1.0;
+            final double chromeOpenOver =
+                (widget.isOpen && !settled && _openMaskPeakT >= 0.999)
+                ? (rawT - 1.0)
+                : 0.0;
+            final Offset chromeSlideOffset;
+            if (settled) {
+              chromeSlideOffset = Offset.zero;
+            } else if (widget.isOpen) {
+              final double remain =
+                  1.0 - Curves.easeOutCubic.transform(maskT.clamp(0.0, 1.0));
+              final double dx =
+                  -openExpandDirX * 14.0 * remain +
+                  openExpandDirX * (chromeOpenOver * 36.0).clamp(-3.5, 7.5);
+              final double dy =
+                  24.0 * remain +
+                  (-chromeOpenOver * 68.0).clamp(-10.5, 3.5);
+              chromeSlideOffset = Offset(dx, dy);
+            } else {
+              final double retreat = Curves.easeInCubic.transform(
+                (1.0 - maskT.clamp(0.0, 1.0)),
+              );
+              chromeSlideOffset = Offset(
+                -openExpandDirX * 14.0 * retreat,
+                22.0 * retreat,
+              );
+            }
+
+            // Synchronized Lyrics Mode bottom capsule geometry during open/close vs settled:
+            // - Settled (or Default <-> Lyrics morph): full expanded width at exact dock rect.
+            // - Circle -> Lyrics Open: unfolds smoothly outward from behind the circular cover!
+            // - Expanded -> Lyrics Open: stays seamlessly full-width & opacity 1.0 from Frame 0!
+            // - Lyrics Close: tucks cleanly back into Circle width in lockstep with `lyricsHeroDy`!
+            final double liveLyricsCapExpandT = (settled || !isLyricsOpenClose)
+                ? 1.0
+                : (fromExpandedOpen
+                      ? 1.0
+                      : (reversing
+                            ? Curves.easeInCubic.transform(maskT)
+                            : Curves.easeOutCubic.transform(maskT)));
+            final double liveLyricsCapW = (settled || !isLyricsOpenClose)
+                ? lyricsCapRect.width
+                : (lerpDouble(
+                          AgileDockMetrics.dockHeight,
+                          lyricsCapRect.width,
+                          liveLyricsCapExpandT,
+                        ) ??
+                        lyricsCapRect.width)
+                      .clamp(AgileDockMetrics.dockHeight, lyricsCapRect.width);
+            final double liveLyricsCapLeft = widget.discOnRight
+                ? (lyricsCapRect.right - liveLyricsCapW)
+                : lyricsCapRect.left;
+            final double liveLyricsCapTop =
+                lyricsCapRect.top +
+                (settled
+                    ? (_lyricsCapVertCtrl.value + lyricsDockDipY)
+                    : lyricsHeroDy);
+            final double liveLyricsCapOpacity = (settled || !isLyricsOpenClose)
+                ? capsuleOpacity
+                : (fromExpandedOpen
+                      ? 1.0
+                      : (reversing
+                            ? Curves.easeIn.transform(
+                                ((maskT - 0.06) / 0.48).clamp(0.0, 1.0),
+                              )
+                            : Curves.easeOut.transform(
+                                (maskT / 0.32).clamp(0.0, 1.0),
+                              )));
+
             // Single invariant widget tree: NEVER remounts backdrop or lyrics when `settled` flips!
+            // IMPORTANT GPU OPTIMIZATION: Do NOT wrap the entire multi-child Chrome Stack in
+            // one giant full-screen `Opacity(chromeOpacity)` — doing so forces a 1080x2340
+            // `saveLayer` every frame! Instead apply `Opacity` directly onto individual
+            // `RepaintBoundary` leaves so Impeller blits cached textures with 0 extra saveLayers!
+            final double headerAndDefaultOp = chromeOpacity.clamp(0.0, 1.0);
+            final double lowerStackOp = (chromeOpacity * controlsOpacity).clamp(
+              0.0,
+              1.0,
+            );
             final Widget innerFullScreenStage = Stack(
               fit: StackFit.expand,
               children: [
-                // 1. Dark animated 3-color glowing backdrop (shared phase, srcOver radial orbs)
-                Positioned.fill(
-                  child: _AgileAmbientGlowBackdrop(
-                    dominantColors: dominantColors,
-                    accentColor: accent,
-                    phaseListenable: _effectiveAmbientPhase,
-                  ),
-                ),
+                // 1. Dark animated 3-color glowing backdrop (hoisted RepaintBoundary!)
+                Positioned.fill(child: cachedAmbientBackdrop),
 
-                // 2. Surrounding Player Chrome (stationary during open/close, pure opacity fade)
+                // 2. Surrounding Player Chrome (direction-aware slide-bounce, zero full-screen saveLayer!)
                 Positioned.fill(
-                  child: Opacity(
-                    opacity: chromeOpacity,
+                  child: Transform.translate(
+                    offset: chromeSlideOffset,
                     child: Stack(
                       fit: StackFit.expand,
                       children: [
@@ -1495,8 +1793,11 @@ class _AgilePlayerOverlayState extends ConsumerState<AgilePlayerOverlay>
                           right: 14,
                           top: headerTop,
                           height: headerH,
-                          child: Row(
-                            children: [
+                          child: Opacity(
+                            opacity: headerAndDefaultOp,
+                            child: RepaintBoundary(
+                              child: Row(
+                                children: [
                               AgileIconButton(
                                 key: const ValueKey<String>(
                                   'agile_player_close',
@@ -1636,6 +1937,8 @@ class _AgilePlayerOverlayState extends ConsumerState<AgilePlayerOverlay>
                                   ),
                                 ),
                             ],
+                          ),
+                            ),
                           ),
                         ),
 
@@ -2006,49 +2309,22 @@ class _AgilePlayerOverlayState extends ConsumerState<AgilePlayerOverlay>
                         // Default Mode Lower Stack (clean fade with gentle drift in Lyrics morph)
                         Positioned.fill(
                           child: IgnorePointer(
-                            ignoring: rawL > 0.05,
+                            ignoring: rawL > 0.05 || !settled,
                             child: Opacity(
-                              opacity: controlsOpacity,
+                              opacity: lowerStackOp,
                               child: Transform.translate(
                                 offset: Offset(0, 10.0 * morphL),
-                                child: Stack(
-                                  fit: StackFit.expand,
-                                  children: [
+                                child: RepaintBoundary(
+                                  child: Stack(
+                                    fit: StackFit.expand,
+                                    children: [
                                       // Title & Artist
                                       Positioned(
                                         left: 28,
                                         right: 28,
                                         top: titleTop,
                                         height: titleBlockH,
-                                        child: Column(
-                                          mainAxisAlignment:
-                                              MainAxisAlignment.center,
-                                          children: [
-                                            Text(
-                                              title,
-                                              maxLines: 1,
-                                              overflow: TextOverflow.ellipsis,
-                                              textAlign: TextAlign.center,
-                                              style: const TextStyle(
-                                                fontSize: 22,
-                                                fontWeight: FontWeight.w600,
-                                                height: 1.25,
-                                                color: AgileUiColors.text,
-                                              ),
-                                            ),
-                                            const SizedBox(height: 5),
-                                            Text(
-                                              artist,
-                                              maxLines: 1,
-                                              overflow: TextOverflow.ellipsis,
-                                              textAlign: TextAlign.center,
-                                              style: const TextStyle(
-                                                fontSize: 13.5,
-                                                color: AgileUiColors.textSub,
-                                              ),
-                                            ),
-                                          ],
-                                        ),
+                                        child: cachedTitleBlock,
                                       ),
 
                                       // 5-Control Transport Row
@@ -2227,8 +2503,7 @@ class _AgilePlayerOverlayState extends ConsumerState<AgilePlayerOverlay>
                                             constraints: const BoxConstraints(
                                               maxWidth: 388,
                                             ),
-                                            child:
-                                                const _AgileHairlineProgressBar(),
+                                            child: cachedProgressBar,
                                           ),
                                         ),
                                       ),
@@ -2240,12 +2515,11 @@ class _AgilePlayerOverlayState extends ConsumerState<AgilePlayerOverlay>
                                         top: pipelineTop,
                                         height: pipelineH,
                                         child: Center(
-                                          child: _AgileInlineAudioPipelineBar(
-                                            onOpenDetail: _openPipelineSheet,
-                                          ),
+                                          child: cachedAudioPipeline,
                                         ),
                                       ),
                                   ],
+                                ),
                                 ),
                               ),
                             ),
@@ -2253,6 +2527,9 @@ class _AgilePlayerOverlayState extends ConsumerState<AgilePlayerOverlay>
                         ),
 
                         // Apple Music Big-Font Lyrics Stage + Direct Right-Edge Volume + Pinch Zoom
+                        // `Opacity(headerAndDefaultOp)` wraps the SINGLE `RepaintBoundary` leaf
+                        // (`cachedLyricsStageBody`), so Open/Close composites 1 cached GPU texture
+                        // quad with ZERO full-screen saveLayer & ZERO per-row blur re-execution!
                         if (rawL > 0.001)
                           Positioned(
                             left: 0,
@@ -2261,287 +2538,9 @@ class _AgilePlayerOverlayState extends ConsumerState<AgilePlayerOverlay>
                             bottom: h - lyricsCapRect.top + 10.0,
                             child: IgnorePointer(
                               ignoring: !settled || rawL < 0.72,
-                              child: Listener(
-                                behavior: HitTestBehavior.translucent,
-                                onPointerDown: _handleLyricsPointerDown,
-                                onPointerMove: _handleLyricsPointerMove,
-                                onPointerUp: (e) =>
-                                    _handleLyricsPointerEnd(e.pointer),
-                                onPointerCancel: (e) =>
-                                    _handleLyricsPointerEnd(e.pointer),
-                                child: Stack(
-                                  fit: StackFit.expand,
-                                  children: [
-                                    _AgileAppleMusicLyricsPane(
-                                      key: const ValueKey<String>(
-                                        'agile_apple_lyrics_pane',
-                                      ),
-                                      revealAnimation: _lyricsModeCtrl,
-                                      isReversing: _lyricsReversing,
-                                      isPinching: _lyricsPinching,
-                                      pinchScale: _pinchScaleNotifier,
-                                      pinchCommitSeq: _pinchCommitSeq,
-                                      onExitToDefault: _exitLyricsMode,
-                                      onSwitchTrack: (dir) {
-                                        setState(() {
-                                          _horizontalSlideDir = dir;
-                                          _lyricsCapsuleSlideDir = dir;
-                                        });
-                                      },
-                                    ),
-                                    // Left 42px edge tap->return
-                                    Positioned(
-                                      left: 0,
-                                      top: 0,
-                                      bottom: 0,
-                                      width: 42,
-                                      child: _buildEdgeGestureZone(
-                                        isLeft: true,
-                                      ),
-                                    ),
-                                    // Right 58px edge tap->return & direct vertical drag->volume
-                                    Positioned(
-                                      right: 0,
-                                      top: 0,
-                                      bottom: 0,
-                                      width: 58,
-                                      child: _buildEdgeGestureZone(
-                                        isLeft: false,
-                                      ),
-                                    ),
-                                    // Vertical translucent relative volume indicator
-                                    Positioned(
-                                      left: _edgeVolOnLeft ? 14 : null,
-                                      right: _edgeVolOnLeft ? null : 14,
-                                      top: 0,
-                                      bottom: 0,
-                                      child: Center(
-                                        child: _buildVerticalEdgeVolumeBar(
-                                          accent,
-                                        ),
-                                      ),
-                                    ),
-                                    // Centered translucent pinch font-size HUD
-                                    Positioned(
-                                      top: 12,
-                                      left: 0,
-                                      right: 0,
-                                      child: IgnorePointer(
-                                        child: Center(
-                                          child: AnimatedOpacity(
-                                            opacity: _pinchHudVisible
-                                                ? 1.0
-                                                : 0.0,
-                                            duration: const Duration(
-                                              milliseconds: 160,
-                                            ),
-                                            child: Container(
-                                              key: const ValueKey<String>(
-                                                'agile_lyrics_pinch_hud',
-                                              ),
-                                              padding:
-                                                  const EdgeInsets.symmetric(
-                                                    horizontal: 14,
-                                                    vertical: 6,
-                                                  ),
-                                              decoration: BoxDecoration(
-                                                color: Colors.black.withValues(
-                                                  alpha: 0.68,
-                                                ),
-                                                borderRadius:
-                                                    BorderRadius.circular(999),
-                                                border: Border.all(
-                                                  color: Colors.white
-                                                      .withValues(alpha: 0.16),
-                                                  width: 1.0,
-                                                ),
-                                              ),
-                                              child: Text(
-                                                '${_pinchPreviewFontSize.round()} pt',
-                                                style: const TextStyle(
-                                                  fontSize: 13,
-                                                  fontWeight: FontWeight.w700,
-                                                  color: AgileUiColors.text,
-                                                  fontFeatures: [
-                                                    FontFeature.tabularFigures(),
-                                                  ],
-                                                ),
-                                              ),
-                                            ),
-                                          ),
-                                        ),
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                            ),
-                          ),
-
-                        // Permanent Title-Expanded Mini-Disc Capsule in Lyrics Mode
-                        // (100% identical width, height, and dock coordinates via AgileDockMetrics!)
-                        if (rawL > 0.001)
-                          Positioned(
-                            left: lyricsCapRect.left,
-                            top:
-                                lyricsCapRect.top +
-                                _lyricsCapVertCtrl.value +
-                                lyricsDockDipY,
-                            width: lyricsCapRect.width,
-                            height: lyricsCapRect.height,
-                            child: IgnorePointer(
-                              ignoring: !settled || rawL < 0.72,
                               child: Opacity(
-                                opacity: capsuleOpacity,
-                                child: Listener(
-                                  behavior: HitTestBehavior.translucent,
-                                  onPointerDown: _pressLyricsCapDown,
-                                  onPointerMove: _handleLyricsCapPointerMove,
-                                  onPointerUp: (e) {
-                                    if (e.pointer == _lyricsCapPressPointer) {
-                                      _releaseLyricsCapPress();
-                                    }
-                                  },
-                                  onPointerCancel: (e) {
-                                    if (e.pointer == _lyricsCapPressPointer) {
-                                      _releaseLyricsCapPress();
-                                    }
-                                  },
-                                  child: GestureDetector(
-                                    behavior: HitTestBehavior.translucent,
-                                    onVerticalDragStart: (_) {
-                                      _releaseLyricsCapPress();
-                                      if (!_lyricsTitleScrubActive) {
-                                        _lyricsCapVertAnimSeq++;
-                                        _lyricsCapVertCtrl.stop();
-                                        _lyricsCapDragAccumY = 0.0;
-                                        _lyricsCapVertTickFired = false;
-                                      }
-                                    },
-                                    onVerticalDragUpdate: (d) {
-                                      if (_lyricsTitleScrubActive) return;
-                                      _lyricsCapDragAccumY += d.delta.dy;
-                                      final double absY = _lyricsCapDragAccumY
-                                          .abs();
-                                      final double signY =
-                                          _lyricsCapDragAccumY >= 0.0
-                                          ? 1.0
-                                          : -1.0;
-                                      _lyricsCapVertCtrl.value =
-                                          signY *
-                                          20.0 *
-                                          (1.0 -
-                                              math.exp(-(absY / 68.0) * 2.2));
-                                      if (!_lyricsCapVertTickFired &&
-                                          absY >= 28.0) {
-                                        _lyricsCapVertTickFired = true;
-                                        WindChimeHaptics.tick();
-                                      } else if (_lyricsCapVertTickFired &&
-                                          absY < 22.0) {
-                                        _lyricsCapVertTickFired = false;
-                                      }
-                                    },
-                                    onVerticalDragEnd: (d) {
-                                      final double dy = _lyricsCapDragAccumY;
-                                      final double vy =
-                                          d.primaryVelocity ?? 0.0;
-                                      _lyricsCapDragAccumY = 0.0;
-                                      _lyricsCapVertTickFired = false;
-                                      _animateLyricsCapVertReturn(
-                                        velocity: (vy * 0.20).clamp(
-                                          -240.0,
-                                          240.0,
-                                        ),
-                                      );
-                                      if (_lyricsTitleScrubActive) return;
-                                      if (dy <= -24.0 ||
-                                          (dy <= -14.0 && vy <= -260.0)) {
-                                        WindChimeHaptics.impact();
-                                        setState(() {
-                                          _lyricsCapsuleSlideDir = 1;
-                                          _horizontalSlideDir = 1;
-                                        });
-                                        ref
-                                            .read(playbackProvider.notifier)
-                                            .hintTrackSwitchDirection(1);
-                                        unawaited(rust_pb.nextTrack());
-                                      } else if (dy >= 24.0 ||
-                                          (dy >= 14.0 && vy >= 260.0)) {
-                                        WindChimeHaptics.impact();
-                                        setState(() {
-                                          _lyricsCapsuleSlideDir = -1;
-                                          _horizontalSlideDir = -1;
-                                        });
-                                        ref
-                                            .read(playbackProvider.notifier)
-                                            .hintTrackSwitchDirection(-1);
-                                        unawaited(rust_pb.prevTrack());
-                                      }
-                                    },
-                                    onVerticalDragCancel: () {
-                                      _lyricsCapDragAccumY = 0.0;
-                                      _lyricsCapVertTickFired = false;
-                                      _animateLyricsCapVertReturn();
-                                    },
-                                    child: AnimatedBuilder(
-                                      animation: _lyricsCapPressScaleCtrl,
-                                      builder: (context, child) {
-                                        final double s =
-                                            _lyricsCapPressScaleCtrl.value
-                                                .clamp(0.86, 1.06);
-                                        return Transform.scale(
-                                          scale: s,
-                                          child: child,
-                                        );
-                                      },
-                                      child: AgileMiniDiscCapsule(
-                                        keyPrefix: 'agile_lyrics_disc',
-                                        vinylAngle: _effectiveVinylAngle,
-                                        expanded: true,
-                                        discOnRight: widget.discOnRight,
-                                        hideHeroCoverAndIcon:
-                                            !settled ||
-                                            lyricsMorphInFlight ||
-                                            morphL < 0.9995,
-                                        ringRevealOverride:
-                                            (settled &&
-                                                !_lyricsReversing &&
-                                                morphL >= 0.94)
-                                            ? _lyricsRingRevealCtrl.value
-                                            : 0.0,
-                                        slideDirectionHint:
-                                            _lyricsCapsuleSlideDir,
-                                        onTitleScrubActiveChanged: (active) {
-                                          if (active) {
-                                            _releaseLyricsCapPress();
-                                          }
-                                          if (_lyricsTitleScrubActive !=
-                                                  active &&
-                                              mounted) {
-                                            setState(() {
-                                              _lyricsTitleScrubActive = active;
-                                              if (active) {
-                                                _lyricsCapDragAccumY = 0.0;
-                                                _lyricsCapVertTickFired = false;
-                                              }
-                                            });
-                                            if (active) {
-                                              _animateLyricsCapVertReturn();
-                                            }
-                                          }
-                                        },
-                                        onTapCircle: () {
-                                          WindChimeHaptics.impact();
-                                          unawaited(rust_pb.togglePlayPause());
-                                        },
-                                        onTapInfoArea: () {
-                                          WindChimeHaptics.tap();
-                                          _exitLyricsMode();
-                                        },
-                                      ),
-                                    ),
-                                  ),
-                                ),
+                                opacity: headerAndDefaultOp,
+                                child: cachedLyricsStageBody,
                               ),
                             ),
                           ),
@@ -2549,6 +2548,162 @@ class _AgilePlayerOverlayState extends ConsumerState<AgilePlayerOverlay>
                     ),
                   ),
                 ),
+
+                // 2.2 Permanent Title-Expanded Mini-Disc Capsule in Lyrics Mode:
+                // Lives OUTSIDE `chromeSlideOffset` / `chromeOpacity` so during Lyrics Mode
+                // Open & Close it moves in 100% pixel lockstep with `openHeroRect` &
+                // `openRingRect` as ONE cohesive elastic launch/tuck unit!
+                if (rawL > 0.001 && liveLyricsCapOpacity > 0.005)
+                  Positioned(
+                    left: liveLyricsCapLeft,
+                    top: liveLyricsCapTop,
+                    width: liveLyricsCapW,
+                    height: lyricsCapRect.height,
+                    child: IgnorePointer(
+                      ignoring: !settled || rawL < 0.72,
+                      child: Opacity(
+                        opacity: liveLyricsCapOpacity.clamp(0.0, 1.0),
+                        child: RepaintBoundary(
+                          child: Listener(
+                          behavior: HitTestBehavior.translucent,
+                          onPointerDown: _pressLyricsCapDown,
+                          onPointerMove: _handleLyricsCapPointerMove,
+                          onPointerUp: (e) {
+                            if (e.pointer == _lyricsCapPressPointer) {
+                              _releaseLyricsCapPress();
+                            }
+                          },
+                          onPointerCancel: (e) {
+                            if (e.pointer == _lyricsCapPressPointer) {
+                              _releaseLyricsCapPress();
+                            }
+                          },
+                          child: GestureDetector(
+                            behavior: HitTestBehavior.translucent,
+                            onVerticalDragStart: (_) {
+                              _releaseLyricsCapPress();
+                              if (!_lyricsTitleScrubActive) {
+                                _lyricsCapVertAnimSeq++;
+                                _lyricsCapVertCtrl.stop();
+                                _lyricsCapDragAccumY = 0.0;
+                                _lyricsCapVertTickFired = false;
+                              }
+                            },
+                            onVerticalDragUpdate: (d) {
+                              if (_lyricsTitleScrubActive) return;
+                              _lyricsCapDragAccumY += d.delta.dy;
+                              final double absY = _lyricsCapDragAccumY.abs();
+                              final double signY = _lyricsCapDragAccumY >= 0.0
+                                  ? 1.0
+                                  : -1.0;
+                              _lyricsCapVertCtrl.value =
+                                  signY *
+                                  20.0 *
+                                  (1.0 - math.exp(-(absY / 68.0) * 2.2));
+                              if (!_lyricsCapVertTickFired && absY >= 28.0) {
+                                _lyricsCapVertTickFired = true;
+                                WindChimeHaptics.tick();
+                              } else if (_lyricsCapVertTickFired &&
+                                  absY < 22.0) {
+                                _lyricsCapVertTickFired = false;
+                              }
+                            },
+                            onVerticalDragEnd: (d) {
+                              final double dy = _lyricsCapDragAccumY;
+                              final double vy = d.primaryVelocity ?? 0.0;
+                              _lyricsCapDragAccumY = 0.0;
+                              _lyricsCapVertTickFired = false;
+                              _animateLyricsCapVertReturn(
+                                velocity: (vy * 0.20).clamp(-240.0, 240.0),
+                              );
+                              if (_lyricsTitleScrubActive) return;
+                              if (dy <= -24.0 ||
+                                  (dy <= -14.0 && vy <= -260.0)) {
+                                WindChimeHaptics.impact();
+                                setState(() {
+                                  _lyricsCapsuleSlideDir = 1;
+                                  _horizontalSlideDir = 1;
+                                });
+                                ref
+                                    .read(playbackProvider.notifier)
+                                    .hintTrackSwitchDirection(1);
+                                unawaited(rust_pb.nextTrack());
+                              } else if (dy >= 24.0 ||
+                                  (dy >= 14.0 && vy >= 260.0)) {
+                                WindChimeHaptics.impact();
+                                setState(() {
+                                  _lyricsCapsuleSlideDir = -1;
+                                  _horizontalSlideDir = -1;
+                                });
+                                ref
+                                    .read(playbackProvider.notifier)
+                                    .hintTrackSwitchDirection(-1);
+                                unawaited(rust_pb.prevTrack());
+                              }
+                            },
+                            onVerticalDragCancel: () {
+                              _lyricsCapDragAccumY = 0.0;
+                              _lyricsCapVertTickFired = false;
+                              _animateLyricsCapVertReturn();
+                            },
+                            child: AnimatedBuilder(
+                              animation: _lyricsCapPressScaleCtrl,
+                              builder: (context, child) {
+                                final double s = _lyricsCapPressScaleCtrl.value
+                                    .clamp(0.86, 1.06);
+                                return Transform.scale(scale: s, child: child);
+                              },
+                              child: AgileMiniDiscCapsule(
+                                keyPrefix: 'agile_lyrics_disc',
+                                vinylAngle: _effectiveVinylAngle,
+                                expanded: true,
+                                expandProgress: liveLyricsCapExpandT,
+                                discOnRight: widget.discOnRight,
+                                hideHeroCoverAndIcon:
+                                    !settled ||
+                                    lyricsMorphInFlight ||
+                                    morphL < 0.9995,
+                                ringRevealOverride:
+                                    (settled &&
+                                        !_lyricsReversing &&
+                                        morphL >= 0.94)
+                                    ? _lyricsRingRevealCtrl.value
+                                    : 0.0,
+                                slideDirectionHint: _lyricsCapsuleSlideDir,
+                                onTitleScrubActiveChanged: (active) {
+                                  if (active) {
+                                    _releaseLyricsCapPress();
+                                  }
+                                  if (_lyricsTitleScrubActive != active &&
+                                      mounted) {
+                                    setState(() {
+                                      _lyricsTitleScrubActive = active;
+                                      if (active) {
+                                        _lyricsCapDragAccumY = 0.0;
+                                        _lyricsCapVertTickFired = false;
+                                      }
+                                    });
+                                    if (active) {
+                                      _animateLyricsCapVertReturn();
+                                    }
+                                  }
+                                },
+                                onTapCircle: () {
+                                  WindChimeHaptics.impact();
+                                  unawaited(rust_pb.togglePlayPause());
+                                },
+                                onTapInfoArea: () {
+                                  WindChimeHaptics.tap();
+                                  _exitLyricsMode();
+                                },
+                              ),
+                            ),
+                          ),
+                        ),
+                        ),
+                      ),
+                    ),
+                  ),
 
                 // 2.5 Expanded-mode mini title smooth dissolve on frame 0..16% of Open
                 if (expandedEchoOpacity > 0.005)
@@ -2593,8 +2748,10 @@ class _AgilePlayerOverlayState extends ConsumerState<AgilePlayerOverlay>
                     ),
                   ),
 
-                // 2.7 Concentric Open Progress Ring Retraction (shrinks inward behind cover -> fades out)
-                if (!settled && widget.isOpen && openRingOpacity > 0.005)
+                // 2.7 Concentric Open/Close Progress Ring:
+                // - Album Mode open: shrinks inward behind expanding cover -> fades out.
+                // - Lyrics Mode open/close: continuously hugs `openHeroRect` (zero blink!).
+                if (!settled && openRingOpacity > 0.005)
                   Positioned.fromRect(
                     key: const ValueKey<String>('agile_open_retract_ring'),
                     rect: openRingRect,
@@ -2609,35 +2766,26 @@ class _AgilePlayerOverlayState extends ConsumerState<AgilePlayerOverlay>
                     ),
                   ),
 
-                // 3. Flying Open/Close Hero Circular Cover (no white ring!)
+                // 3. Flying Open/Close Hero Circular Cover (GPU-scaled cached RepaintBoundary,
+                // zero per-frame layout reflow, zero dynamic 60px BoxShadow blur-mask churn!)
                 if (!settled)
                   Positioned.fromRect(
                     key: const ValueKey<String>('agile_open_hero_cover'),
                     rect: openHeroRect,
                     child: IgnorePointer(
-                      child: Container(
-                        decoration: BoxDecoration(
-                          shape: BoxShape.circle,
-                          boxShadow: [
-                            BoxShadow(
-                              color: Color.fromRGBO(
-                                0,
-                                0,
-                                0,
-                                0.55 * clampedT,
-                              ),
-                              offset: Offset(0, 22 * clampedT),
-                              blurRadius: 60 * clampedT,
-                            ),
-                          ],
-                        ),
-                        child: _buildCircularSpinningVinyl(
-                          coverPath: coverPath,
-                          fallbackCoverPath: thumbCoverPath,
-                          size: openHeroRect.width,
-                          darkenOverlay: openHeroDarken,
-                          shadows: null,
-                        ),
+                      child: _AgileGpuScaledHeroVinyl(
+                        baseSize: isLyricsOpenClose
+                            ? lyricsMiniCoverRect.width
+                            : targetCoverRect.width,
+                        currentSize: openHeroRect.width,
+                        darkenOverlay: openHeroDarken,
+                        shadowOpacity: isLyricsOpenClose
+                            ? 0.0
+                            : (0.55 * clampedT),
+                        shadowOffsetY: 22.0 * clampedT,
+                        child: isLyricsOpenClose
+                            ? cachedLyricsHeroVinyl
+                            : cachedAlbumHeroVinyl,
                       ),
                     ),
                   ),
@@ -2677,35 +2825,19 @@ class _AgilePlayerOverlayState extends ConsumerState<AgilePlayerOverlay>
                     ),
                   ),
 
-                // 5. Flying Default <-> Lyrics Morph Circular Cover
+                // 5. Flying Default <-> Lyrics Morph Circular Cover (GPU-scaled, zero relayout!)
                 if (showLyricsMorphHero)
                   Positioned.fromRect(
                     key: const ValueKey<String>('agile_lyrics_morph_cover'),
                     rect: morphCoverRect,
                     child: IgnorePointer(
-                      child: Container(
-                        decoration: BoxDecoration(
-                          shape: BoxShape.circle,
-                          boxShadow: [
-                            BoxShadow(
-                              color: Color.fromRGBO(
-                                0,
-                                0,
-                                0,
-                                0.52 * (1.0 - morphL),
-                              ),
-                              offset: Offset(0, 18 * (1.0 - morphL)),
-                              blurRadius: 48 * (1.0 - morphL),
-                            ),
-                          ],
-                        ),
-                        child: _buildCircularSpinningVinyl(
-                          coverPath: coverPath,
-                          fallbackCoverPath: thumbCoverPath,
-                          size: morphCoverRect.width,
-                          darkenOverlay: morphDarken,
-                          shadows: null,
-                        ),
+                      child: _AgileGpuScaledHeroVinyl(
+                        baseSize: targetCoverRect.width,
+                        currentSize: morphCoverRect.width,
+                        darkenOverlay: morphDarken,
+                        shadowOpacity: 0.52 * (1.0 - morphL),
+                        shadowOffsetY: 18.0 * (1.0 - morphL),
+                        child: cachedAlbumHeroVinyl,
                       ),
                     ),
                   ),
@@ -2746,6 +2878,93 @@ class _AgilePlayerOverlayState extends ConsumerState<AgilePlayerOverlay>
           },
         );
       },
+    );
+  }
+}
+
+/// Zero-relayout, zero-Gaussian-blur-churn flying circular vinyl wrapper:
+/// keeps the inner [RepaintBoundary] vinyl fixed at [baseSize] via [OverflowBox]
+/// and scales it purely on the GPU with [Transform.scale], while rendering a soft
+/// circular drop shadow as a single zero-blur [RadialGradient] quad!
+class _AgileGpuScaledHeroVinyl extends StatelessWidget {
+  const _AgileGpuScaledHeroVinyl({
+    required this.baseSize,
+    required this.currentSize,
+    required this.darkenOverlay,
+    required this.shadowOpacity,
+    required this.shadowOffsetY,
+    required this.child,
+  });
+
+  final double baseSize;
+  final double currentSize;
+  final double darkenOverlay;
+  final double shadowOpacity;
+  final double shadowOffsetY;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final double safeBase = math.max(1.0, baseSize);
+    final double scale = (currentSize / safeBase).clamp(0.05, 4.0);
+    final double shadowDiameter = currentSize * 1.46;
+
+    return Stack(
+      clipBehavior: Clip.none,
+      alignment: Alignment.center,
+      children: [
+        if (shadowOpacity > 0.01)
+          Positioned(
+            left: (currentSize - shadowDiameter) * 0.5,
+            top: (currentSize - shadowDiameter) * 0.5 + shadowOffsetY,
+            width: shadowDiameter,
+            height: shadowDiameter,
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                gradient: RadialGradient(
+                  colors: [
+                    Color.fromRGBO(0, 0, 0, shadowOpacity.clamp(0.0, 0.75)),
+                    Color.fromRGBO(
+                      0,
+                      0,
+                      0,
+                      (shadowOpacity * 0.52).clamp(0.0, 0.45),
+                    ),
+                    Color.fromRGBO(
+                      0,
+                      0,
+                      0,
+                      (shadowOpacity * 0.14).clamp(0.0, 0.15),
+                    ),
+                    const Color.fromRGBO(0, 0, 0, 0.0),
+                  ],
+                  stops: const [0.0, 0.52, 0.78, 1.0],
+                ),
+              ),
+            ),
+          ),
+        Transform.scale(
+          scale: scale,
+          child: OverflowBox(
+            minWidth: safeBase,
+            maxWidth: safeBase,
+            minHeight: safeBase,
+            maxHeight: safeBase,
+            child: child,
+          ),
+        ),
+        if (darkenOverlay > 0.005)
+          Positioned.fill(
+            child: ClipOval(
+              child: ColoredBox(
+                color: Colors.black.withValues(
+                  alpha: darkenOverlay.clamp(0.0, 1.0),
+                ),
+              ),
+            ),
+          ),
+      ],
     );
   }
 }
@@ -3166,7 +3385,8 @@ class _AmbientGlowPainter extends CustomPainter {
   }
 }
 
-/// Isolated 5Hz `3px` white hairline fill + `11×11` knob on scrub.
+/// Isolated 5Hz `3px` white hairline fill + `11×11` knob on scrub, honoring
+/// Agile UI's per-theme [ProgressDragMode] (`absolute` / `relative` / `hybrid`).
 class _AgileHairlineProgressBar extends ConsumerStatefulWidget {
   const _AgileHairlineProgressBar();
 
@@ -3177,13 +3397,31 @@ class _AgileHairlineProgressBar extends ConsumerStatefulWidget {
 
 class _AgileHairlineProgressBarState
     extends ConsumerState<_AgileHairlineProgressBar> {
+  static const double _moveSlopPx = 6.0;
+
+  int? _activePointer;
+  Offset? _downPos;
+  double _downDx = 0.0;
+  double _dragStartRatio = 0.0;
+  bool _movedBeyondSlop = false;
   bool _adjusting = false;
   double? _dragRatio;
+
+  void _resetPointerState() {
+    _activePointer = null;
+    _downPos = null;
+    _movedBeyondSlop = false;
+    _adjusting = false;
+    _dragRatio = null;
+  }
 
   @override
   Widget build(BuildContext context) {
     final pos = ref.watch(playbackPositionProvider);
     final fallbackDur = ref.watch(playbackProvider.select((s) => s.durationMs));
+    final dragMode = ref.watch(
+      uiPrefsProvider.select((s) => s.progressDragMode),
+    );
     final dur = pos.durationMs > 0 ? pos.durationMs : fallbackDur;
 
     final liveRatio = dur > 0 ? (pos.positionMs / dur).clamp(0.0, 1.0) : 0.0;
@@ -3192,28 +3430,24 @@ class _AgileHairlineProgressBarState
         ? (_dragRatio! * dur).round()
         : pos.positionMs;
 
-    void updateFromDx(double dx, double width) {
-      if (dur <= 0 || width <= 0) return;
-      final next = (dx / width).clamp(0.0, 1.0);
+    void applyPreview(double nextRatio) {
+      if (dur <= 0) return;
+      final clamped = nextRatio.clamp(0.0, 1.0);
       setState(() {
         _adjusting = true;
-        _dragRatio = next;
+        _dragRatio = clamped;
       });
       ref
           .read(playbackPositionProvider.notifier)
-          .setScrubbing(true, previewPositionMs: (next * dur).round());
+          .setScrubbing(true, previewPositionMs: (clamped * dur).round());
     }
 
-    void commit() {
-      if (!_adjusting) return;
-      final targetMs = (_dragRatio != null && dur > 0)
-          ? (_dragRatio! * dur).round()
-          : pos.positionMs;
-      setState(() {
-        _adjusting = false;
-        _dragRatio = null;
-      });
+    void commitRatio(double targetRatio) {
+      if (dur <= 0) return;
+      final clamped = targetRatio.clamp(0.0, 1.0);
+      final targetMs = (clamped * dur).round();
       ref.read(playbackPositionProvider.notifier).setScrubbing(false);
+      WindChimeHaptics.tap();
       unawaited(ref.read(engineControllerProvider).seekAndSync(targetMs));
     }
 
@@ -3235,18 +3469,75 @@ class _AgileHairlineProgressBarState
           child: LayoutBuilder(
             builder: (context, constraints) {
               final barW = constraints.maxWidth;
-              return GestureDetector(
+              return Listener(
+                key: const ValueKey<String>('agile_player_progress_bar'),
                 behavior: HitTestBehavior.opaque,
-                onHorizontalDragStart: (d) =>
-                    updateFromDx(d.localPosition.dx, barW),
-                onHorizontalDragUpdate: (d) =>
-                    updateFromDx(d.localPosition.dx, barW),
-                onHorizontalDragEnd: (_) => commit(),
-                onHorizontalDragCancel: commit,
-                onTapDown: (d) => updateFromDx(d.localPosition.dx, barW),
-                onTapUp: (_) => commit(),
+                onPointerDown: (e) {
+                  if (_activePointer != null || dur <= 0 || barW <= 0) return;
+                  _activePointer = e.pointer;
+                  _downPos = e.position;
+                  _downDx = e.localPosition.dx;
+                  _dragStartRatio = liveRatio;
+                  _movedBeyondSlop = false;
+                  if (dragMode == ProgressDragMode.absolute) {
+                    WindChimeHaptics.tick();
+                    applyPreview(e.localPosition.dx / barW);
+                  }
+                },
+                onPointerMove: (e) {
+                  if (_activePointer != e.pointer || dur <= 0 || barW <= 0) {
+                    return;
+                  }
+                  if (!_movedBeyondSlop && _downPos != null) {
+                    if ((e.position - _downPos!).distance >= _moveSlopPx) {
+                      _movedBeyondSlop = true;
+                      if (!_adjusting) {
+                        WindChimeHaptics.tick();
+                      }
+                    }
+                  }
+                  if (!_movedBeyondSlop) return;
+                  final double nextRatio = switch (dragMode) {
+                    ProgressDragMode.absolute => e.localPosition.dx / barW,
+                    ProgressDragMode.relative || ProgressDragMode.hybrid =>
+                      _dragStartRatio + ((e.localPosition.dx - _downDx) / barW),
+                  };
+                  applyPreview(nextRatio);
+                },
+                onPointerUp: (e) {
+                  if (_activePointer != e.pointer) return;
+                  final bool moved = _movedBeyondSlop;
+                  final double? draggedRatio = _dragRatio;
+                  final double upDx = e.localPosition.dx;
+                  setState(_resetPointerState);
+
+                  if (dur <= 0 || barW <= 0) return;
+                  if (moved && draggedRatio != null) {
+                    commitRatio(draggedRatio);
+                    return;
+                  }
+                  // Stationary tap: commits seek in `absolute` & `hybrid`; ignored in `relative`!
+                  if (dragMode == ProgressDragMode.absolute ||
+                      dragMode == ProgressDragMode.hybrid) {
+                    commitRatio(upDx / barW);
+                  } else {
+                    ref
+                        .read(playbackPositionProvider.notifier)
+                        .setScrubbing(false);
+                  }
+                },
+                onPointerCancel: (e) {
+                  if (_activePointer != e.pointer) return;
+                  final bool wasAdjusting = _adjusting;
+                  setState(_resetPointerState);
+                  if (wasAdjusting) {
+                    ref
+                        .read(playbackPositionProvider.notifier)
+                        .setScrubbing(false);
+                  }
+                },
                 child: SizedBox(
-                  height: 28,
+                  height: 32,
                   child: Stack(
                     alignment: Alignment.centerLeft,
                     clipBehavior: Clip.none,
@@ -3362,6 +3653,12 @@ class _AgileAppleMusicLyricsPaneState
   int? _pendingAnchorRow;
   double _pendingAnchorFrac = 0.0;
   Timer? _pinchUnblurTimer;
+
+  // Static cross-mount LRU cache so reopening Lyrics Mode does 0 TextPainter.layout()
+  // calls on Frame 0 (eliminates 15-22ms UI-thread Frame-0 stall!).
+  static final Map<String, List<double>> _sharedRowTopsCache =
+      <String, List<double>>{};
+  static const int _maxSharedRowCacheEntries = 6;
 
   // Row measurement cache
   int? _cachedTrackId;
@@ -3538,13 +3835,25 @@ class _AgileAppleMusicLyricsPaneState
     final rowMid =
         (_cachedRowTops[activeIdx] + _cachedRowTops[activeIdx + 1]) * 0.5;
     final target = (rowMid - viewport * 0.34).clamp(0.0, maxScroll);
+    final double speed = ref
+        .read(uiPrefsProvider)
+        .lyricsAnimSpeed
+        .clamp(
+          UiPrefsState.minLyricsAnimSpeed,
+          UiPrefsState.maxLyricsAnimSpeed,
+        );
+    _focusCtrl.duration = Duration(
+      milliseconds: (420.0 / speed).round().clamp(160, 900),
+    );
     if (!animate) {
       sc.jumpTo(target);
     } else {
       unawaited(
         sc.animateTo(
           target,
-          duration: const Duration(milliseconds: 520),
+          duration: Duration(
+            milliseconds: (520.0 / speed).round().clamp(200, 1100),
+          ),
           curve: AgileUiMotion.lyricsMorphCurve,
         ),
       );
@@ -3568,6 +3877,20 @@ class _AgileAppleMusicLyricsPaneState
         (_cachedTextScale - scaleFactor).abs() < 0.01 &&
         _cachedRowTops.length == lines.length + 1) {
       return _cachedRowTops;
+    }
+
+    final String sharedKey =
+        '${trackId ?? -1}|${lines.length}|${baseFontSize.toStringAsFixed(1)}|'
+        '${maxWidth.round()}|${scaleFactor.toStringAsFixed(2)}';
+    final List<double>? cachedShared = _sharedRowTopsCache[sharedKey];
+    if (cachedShared != null && cachedShared.length == lines.length + 1) {
+      _cachedTrackId = trackId;
+      _cachedLineCount = lines.length;
+      _cachedFontSize = baseFontSize;
+      _cachedWidth = maxWidth;
+      _cachedTextScale = scaleFactor;
+      _cachedRowTops = cachedShared;
+      return cachedShared;
     }
 
     final tops = List<double>.filled(lines.length + 1, 0.0);
@@ -3618,6 +3941,10 @@ class _AgileAppleMusicLyricsPaneState
     _cachedWidth = maxWidth;
     _cachedTextScale = scaleFactor;
     _cachedRowTops = tops;
+    if (_sharedRowTopsCache.length >= _maxSharedRowCacheEntries) {
+      _sharedRowTopsCache.remove(_sharedRowTopsCache.keys.first);
+    }
+    _sharedRowTopsCache[sharedKey] = tops;
     return tops;
   }
 

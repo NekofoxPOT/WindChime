@@ -48,8 +48,8 @@ abstract final class AgileUiMotion {
   );
   static const SpringDescription playerCloseSpring = SpringDescription(
     mass: 1.0,
-    stiffness: 420.0,
-    damping: 27.5,
+    stiffness: 360.0,
+    damping: 25.5,
   );
   static const Tolerance playerSpringTolerance = Tolerance(
     distance: 0.003,

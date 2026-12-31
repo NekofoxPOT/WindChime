@@ -467,6 +467,7 @@ class ThemeUiPrefs {
   const ThemeUiPrefs({
     this.accentColor = kWindChimeSakuraPink,
     this.accentFromCover = false,
+    this.hapticEnabled = true,
     this.fontDisplayMode = FontDisplayMode.auto,
     this.progressDragMode = ProgressDragMode.hybrid,
     this.progressShowAudioInfo = true,
@@ -480,10 +481,12 @@ class ThemeUiPrefs {
     this.tabs = UiPrefsState.defaultTabs,
     this.settingsAvatarPath,
     this.pauseAmbientOnStop = true,
+    this.autoOpenPlayerOnTap = true,
   });
 
   final Color accentColor;
   final bool accentFromCover;
+  final bool hapticEnabled;
   final FontDisplayMode fontDisplayMode;
   final ProgressDragMode progressDragMode;
   final bool progressShowAudioInfo;
@@ -502,12 +505,17 @@ class ThemeUiPrefs {
   /// Exclusive to `agile_ui` (`ui.theme.agile.pause_ambient_on_stop`, D20).
   final bool pauseAmbientOnStop;
 
+  /// Exclusive to `agile_ui` (`ui.theme.agile.auto_open_player_on_tap`, D20):
+  /// whether tapping a song in File Manager automatically expands the Music Circle.
+  final bool autoOpenPlayerOnTap;
+
   List<LibraryTabId> get visibleTabs =>
       tabs.where((t) => t.enabled).map((t) => t.id).toList(growable: false);
 
   ThemeUiPrefs copyWith({
     Color? accentColor,
     bool? accentFromCover,
+    bool? hapticEnabled,
     FontDisplayMode? fontDisplayMode,
     ProgressDragMode? progressDragMode,
     bool? progressShowAudioInfo,
@@ -522,10 +530,12 @@ class ThemeUiPrefs {
     String? settingsAvatarPath,
     bool clearSettingsAvatarPath = false,
     bool? pauseAmbientOnStop,
+    bool? autoOpenPlayerOnTap,
   }) {
     return ThemeUiPrefs(
       accentColor: accentColor ?? this.accentColor,
       accentFromCover: accentFromCover ?? this.accentFromCover,
+      hapticEnabled: hapticEnabled ?? this.hapticEnabled,
       fontDisplayMode: fontDisplayMode ?? this.fontDisplayMode,
       progressDragMode: progressDragMode ?? this.progressDragMode,
       progressShowAudioInfo:
@@ -543,6 +553,7 @@ class ThemeUiPrefs {
           ? null
           : (settingsAvatarPath ?? this.settingsAvatarPath),
       pauseAmbientOnStop: pauseAmbientOnStop ?? this.pauseAmbientOnStop,
+      autoOpenPlayerOnTap: autoOpenPlayerOnTap ?? this.autoOpenPlayerOnTap,
     );
   }
 
@@ -552,6 +563,7 @@ class ThemeUiPrefs {
     if (other is! ThemeUiPrefs) return false;
     if (other.accentColor != accentColor ||
         other.accentFromCover != accentFromCover ||
+        other.hapticEnabled != hapticEnabled ||
         other.fontDisplayMode != fontDisplayMode ||
         other.progressDragMode != progressDragMode ||
         other.progressShowAudioInfo != progressShowAudioInfo ||
@@ -564,6 +576,7 @@ class ThemeUiPrefs {
         other.lyricsLineStaggerMs != lyricsLineStaggerMs ||
         other.settingsAvatarPath != settingsAvatarPath ||
         other.pauseAmbientOnStop != pauseAmbientOnStop ||
+        other.autoOpenPlayerOnTap != autoOpenPlayerOnTap ||
         other.tabs.length != tabs.length) {
       return false;
     }
@@ -580,6 +593,7 @@ class ThemeUiPrefs {
   int get hashCode => Object.hash(
     accentColor,
     accentFromCover,
+    hapticEnabled,
     fontDisplayMode,
     progressDragMode,
     progressShowAudioInfo,
@@ -592,16 +606,18 @@ class ThemeUiPrefs {
     lyricsLineStaggerMs,
     settingsAvatarPath,
     pauseAmbientOnStop,
+    autoOpenPlayerOnTap,
     tabs.length,
   );
 }
 
 /// Persisted application & per-theme UI preferences backed by SQLite `app_kv` (D20).
 ///
-/// Global engine/hardware/data settings (`uiMode`, `language`, `hapticEnabled`,
-/// `hapticStrength`, `audioOptions`, `audioBackendPref`, `scanOnLaunch`,
-/// `lyricsPriority`, `sleepStopAfterCurrent`, `queueShuffleLocked`) live at top level,
-/// while ALL theme-specific UI settings live physically isolated inside [themePrefs].
+/// Global engine/hardware/data settings (`uiMode`, `language`, `audioOptions`,
+/// `audioBackendPref`, `scanOnLaunch`, `lyricsPriority`, `sleepStopAfterCurrent`,
+/// `queueShuffleLocked`) live at top level, while ALL theme-specific UI settings
+/// (including per-theme `hapticEnabled`, accent color, gestures, blur, lyrics,
+/// and tabs) live physically isolated inside [themePrefs].
 @immutable
 class UiPrefsState {
   const UiPrefsState({
@@ -609,8 +625,6 @@ class UiPrefsState {
     this.themePrefs = const <WindChimeUiMode, ThemeUiPrefs>{},
     this.scanOnLaunch = false,
     this.audioOptions = kDefaultAudioAdvancedOptions,
-    this.hapticEnabled = true,
-    this.hapticStrength = WindChimeHaptics.defaultStrength,
     this.lyricsPriority = LyricsSourcePriorityDto.embeddedFirst,
     this.audioBackendPref = AudioBackendPreferenceDto.aAudio,
     this.onboardingDone = true,
@@ -653,8 +667,6 @@ class UiPrefsState {
   final Map<WindChimeUiMode, ThemeUiPrefs> themePrefs;
   final bool scanOnLaunch;
   final AudioAdvancedOptionsDto audioOptions;
-  final bool hapticEnabled;
-  final double hapticStrength;
   final LyricsSourcePriorityDto lyricsPriority;
   final AudioBackendPreferenceDto audioBackendPref;
   final bool onboardingDone;
@@ -675,6 +687,7 @@ class UiPrefsState {
   // Active-theme convenience getters (every UI reads ONLY its own isolated slice!)
   Color get accentColor => activeThemePrefs.accentColor;
   bool get accentFromCover => activeThemePrefs.accentFromCover;
+  bool get hapticEnabled => activeThemePrefs.hapticEnabled;
   FontDisplayMode get fontDisplayMode => activeThemePrefs.fontDisplayMode;
   ProgressDragMode get progressDragMode => activeThemePrefs.progressDragMode;
   bool get progressShowAudioInfo => activeThemePrefs.progressShowAudioInfo;
@@ -691,6 +704,10 @@ class UiPrefsState {
   /// Agile-exclusive preference (`ui.theme.agile.pause_ambient_on_stop`).
   bool get agilePauseAmbientOnStop =>
       prefsFor(WindChimeUiMode.agile).pauseAmbientOnStop;
+
+  /// Agile-exclusive preference (`ui.theme.agile.auto_open_player_on_tap`).
+  bool get agileAutoOpenPlayerOnTap =>
+      prefsFor(WindChimeUiMode.agile).autoOpenPlayerOnTap;
 
   /// Fluid-exclusive Settings avatar path (`ui.theme.fluid.settings_avatar_path`).
   String? get fluidSettingsAvatarPath =>
@@ -720,8 +737,6 @@ class UiPrefsState {
     Map<WindChimeUiMode, ThemeUiPrefs>? themePrefs,
     bool? scanOnLaunch,
     AudioAdvancedOptionsDto? audioOptions,
-    bool? hapticEnabled,
-    double? hapticStrength,
     LyricsSourcePriorityDto? lyricsPriority,
     AudioBackendPreferenceDto? audioBackendPref,
     bool? onboardingDone,
@@ -737,8 +752,6 @@ class UiPrefsState {
       themePrefs: themePrefs ?? this.themePrefs,
       scanOnLaunch: scanOnLaunch ?? this.scanOnLaunch,
       audioOptions: audioOptions ?? this.audioOptions,
-      hapticEnabled: hapticEnabled ?? this.hapticEnabled,
-      hapticStrength: hapticStrength ?? this.hapticStrength,
       lyricsPriority: lyricsPriority ?? this.lyricsPriority,
       audioBackendPref: audioBackendPref ?? this.audioBackendPref,
       onboardingDone: onboardingDone ?? this.onboardingDone,
@@ -1409,10 +1422,7 @@ class UiPrefsNotifier extends Notifier<UiPrefsState> {
   @override
   UiPrefsState build() {
     const initial = UiPrefsState();
-    WindChimeHaptics.configure(
-      enabled: initial.hapticEnabled,
-      strength: initial.hapticStrength,
-    );
+    WindChimeHaptics.setEnabled(initial.hapticEnabled);
     return initial;
   }
 
@@ -1431,8 +1441,7 @@ class UiPrefsNotifier extends Notifier<UiPrefsState> {
   void hydrateFromSettings(List<SettingEntryDto> entries) {
     WindChimeUiMode uiMode = state.uiMode;
     bool scanOnLaunch = state.scanOnLaunch;
-    bool hapticEnabled = state.hapticEnabled;
-    double hapticStrength = state.hapticStrength;
+    String? legacyHapticEnabledRaw;
     LyricsSourcePriorityDto lyricsPriority = state.lyricsPriority;
     AudioBackendPreferenceDto backend = state.audioBackendPref;
     bool onboardingDone = false;
@@ -1440,6 +1449,7 @@ class UiPrefsNotifier extends Notifier<UiPrefsState> {
     bool sleepStopAfterCurrent = state.sleepStopAfterCurrent;
     bool queueShuffleLocked = state.queueShuffleLocked;
     bool legacyScopedMigrated = false;
+    bool legacyHapticMigrated = false;
     bool hasLegacyFlatUiKeys = false;
 
     final nextThemePrefs = Map<WindChimeUiMode, ThemeUiPrefs>.of(
@@ -1453,6 +1463,9 @@ class UiPrefsNotifier extends Notifier<UiPrefsState> {
         case 'ui.theme_scoped_v1_migrated':
           legacyScopedMigrated = entry.value == 'true' || entry.value == '1';
           break;
+        case 'ui.theme_haptic_v2_migrated':
+          legacyHapticMigrated = entry.value == 'true' || entry.value == '1';
+          break;
         case 'ui.theme_mode':
           uiMode = WindChimeUiMode.fromKey(entry.value);
           break;
@@ -1460,17 +1473,7 @@ class UiPrefsNotifier extends Notifier<UiPrefsState> {
           scanOnLaunch = entry.value == 'true' || entry.value == '1';
           break;
         case 'ui.haptic_enabled':
-          hapticEnabled = entry.value == 'true' || entry.value == '1';
-          break;
-        case 'ui.haptic_strength':
-          final parsed = double.tryParse(entry.value);
-          if (parsed != null) {
-            final normalized = parsed > 1.0 ? parsed / 100.0 : parsed;
-            hapticStrength = normalized.clamp(
-              WindChimeHaptics.minStrength,
-              WindChimeHaptics.maxStrength,
-            );
-          }
+          legacyHapticEnabledRaw = entry.value;
           break;
         case 'ui.lyrics_priority':
           lyricsPriority = entry.value.trim().toLowerCase() == 'lrc'
@@ -1517,8 +1520,6 @@ class UiPrefsNotifier extends Notifier<UiPrefsState> {
 
     // Pass 3: Smooth ONE-TIME migration from legacy flat `ui.*` / `player.*` keys
     // ONLY when `ui.theme_scoped_v1_migrated` has not yet been stamped (D20).
-    // Once stamped, legacy flat keys are NEVER re-applied after switching themes
-    // and cold-restarting, preventing cross-theme color/setting bleed permanently.
     final migratedKeysToPersist = <String, String>{};
     if (!legacyScopedMigrated) {
       for (final entry in entries) {
@@ -1567,23 +1568,37 @@ class UiPrefsNotifier extends Notifier<UiPrefsState> {
       }
     }
 
+    // One-time migration of legacy global `ui.haptic_enabled` into active theme slice
+    bool shouldStampHapticMigration = false;
+    if (!legacyHapticMigrated && legacyHapticEnabledRaw != null) {
+      shouldStampHapticMigration = true;
+      if (!explicitScopedFields.contains('${uiMode.name}.haptic_enabled')) {
+        final current = nextThemePrefs[uiMode] ?? const ThemeUiPrefs();
+        final updated = _applyThemeField(
+          current,
+          'haptic_enabled',
+          legacyHapticEnabledRaw,
+        );
+        if (updated != null) {
+          nextThemePrefs[uiMode] = updated;
+          migratedKeysToPersist[UiPrefsState.themeKey(
+            uiMode,
+            'haptic_enabled',
+          )] = legacyHapticEnabledRaw;
+        }
+      }
+    }
+
     if (!state.supportsAAudio) {
       backend = AudioBackendPreferenceDto.openSlEs;
     }
 
-    WindChimeHaptics.configure(
-      enabled: hapticEnabled,
-      strength: hapticStrength,
-    );
-
-    state = state.copyWith(
+    final nextState = state.copyWith(
       uiMode: uiMode,
       themePrefs: Map<WindChimeUiMode, ThemeUiPrefs>.unmodifiable(
         nextThemePrefs,
       ),
       scanOnLaunch: scanOnLaunch,
-      hapticEnabled: hapticEnabled,
-      hapticStrength: hapticStrength,
       lyricsPriority: lyricsPriority,
       audioBackendPref: backend,
       onboardingDone: onboardingDone,
@@ -1591,18 +1606,37 @@ class UiPrefsNotifier extends Notifier<UiPrefsState> {
       sleepStopAfterCurrent: sleepStopAfterCurrent,
       queueShuffleLocked: queueShuffleLocked,
     );
+    WindChimeHaptics.setEnabled(nextState.hapticEnabled);
+    state = nextState;
 
-    if (!legacyScopedMigrated &&
-        (hasLegacyFlatUiKeys || explicitScopedFields.isNotEmpty)) {
-      unawaited(_commitLegacyScopedMigration(migratedKeysToPersist));
+    final bool stampV1 =
+        !legacyScopedMigrated &&
+        (hasLegacyFlatUiKeys || explicitScopedFields.isNotEmpty);
+    if (stampV1 || shouldStampHapticMigration) {
+      unawaited(
+        _commitLegacyScopedMigration(
+          migratedKeysToPersist,
+          stampV1: stampV1,
+          stampHapticV2: shouldStampHapticMigration,
+        ),
+      );
     }
   }
 
-  Future<void> _commitLegacyScopedMigration(Map<String, String> migrated) async {
+  Future<void> _commitLegacyScopedMigration(
+    Map<String, String> migrated, {
+    required bool stampV1,
+    required bool stampHapticV2,
+  }) async {
     for (final kv in migrated.entries) {
       await _persistSetting(kv.key, kv.value);
     }
-    await _persistSetting('ui.theme_scoped_v1_migrated', 'true');
+    if (stampV1) {
+      await _persistSetting('ui.theme_scoped_v1_migrated', 'true');
+    }
+    if (stampHapticV2) {
+      await _persistSetting('ui.theme_haptic_v2_migrated', 'true');
+    }
   }
 
   WindChimeUiMode? _tryParseScopedThemeMode(String raw) {
@@ -1630,6 +1664,10 @@ class UiPrefsNotifier extends Notifier<UiPrefsState> {
       case 'accent_from_cover':
         return current.copyWith(
           accentFromCover: rawValue == 'true' || rawValue == '1',
+        );
+      case 'haptic_enabled':
+        return current.copyWith(
+          hapticEnabled: rawValue == 'true' || rawValue == '1',
         );
       case 'font_display_mode':
         return current.copyWith(
@@ -1703,6 +1741,10 @@ class UiPrefsNotifier extends Notifier<UiPrefsState> {
         return current.copyWith(
           pauseAmbientOnStop: rawValue != 'false' && rawValue != '0',
         );
+      case 'auto_open_player_on_tap':
+        return current.copyWith(
+          autoOpenPlayerOnTap: rawValue != 'false' && rawValue != '0',
+        );
       default:
         return null;
     }
@@ -1710,7 +1752,9 @@ class UiPrefsNotifier extends Notifier<UiPrefsState> {
 
   Future<void> setUiMode(WindChimeUiMode mode) async {
     if (state.uiMode == mode) return;
-    state = state.copyWith(uiMode: mode);
+    final nextState = state.copyWith(uiMode: mode);
+    WindChimeHaptics.setEnabled(nextState.hapticEnabled);
+    state = nextState;
     await _persistSetting('ui.theme_mode', mode.key);
   }
 
@@ -1723,6 +1767,19 @@ class UiPrefsNotifier extends Notifier<UiPrefsState> {
     );
     await _persistSetting(
       UiPrefsState.themeKey(target, 'pause_ambient_on_stop'),
+      enabled ? 'true' : 'false',
+    );
+  }
+
+  Future<void> setAgileAutoOpenPlayerOnTap(bool enabled) async {
+    const target = WindChimeUiMode.agile;
+    if (state.prefsFor(target).autoOpenPlayerOnTap == enabled) return;
+    state = state.copyWithThemePrefs(
+      target,
+      (t) => t.copyWith(autoOpenPlayerOnTap: enabled),
+    );
+    await _persistSetting(
+      UiPrefsState.themeKey(target, 'auto_open_player_on_tap'),
       enabled ? 'true' : 'false',
     );
   }
@@ -1781,41 +1838,28 @@ class UiPrefsNotifier extends Notifier<UiPrefsState> {
           ? AudioBackendPreferenceDto.aAudio
           : AudioBackendPreferenceDto.openSlEs,
     );
-    WindChimeHaptics.configure(
-      enabled: next.hapticEnabled,
-      strength: next.hapticStrength,
-    );
+    WindChimeHaptics.setEnabled(next.hapticEnabled);
     state = next;
   }
 
-  Future<void> setHapticEnabled(bool enabled) async {
-    WindChimeHaptics.configure(enabled: enabled);
-    state = state.copyWith(hapticEnabled: enabled);
-    if (enabled) {
-      WindChimeHaptics.tap();
+  Future<void> setHapticEnabled(
+    bool enabled, {
+    WindChimeUiMode? targetMode,
+  }) async {
+    final target = targetMode ?? state.uiMode;
+    state = state.copyWithThemePrefs(
+      target,
+      (t) => t.copyWith(hapticEnabled: enabled),
+    );
+    if (target == state.uiMode) {
+      WindChimeHaptics.setEnabled(enabled);
+      if (enabled) {
+        WindChimeHaptics.tap();
+      }
     }
-    await _persistSetting('ui.haptic_enabled', enabled ? 'true' : 'false');
-  }
-
-  void setHapticStrengthPreview(double strength) {
-    final clamped = strength.clamp(
-      WindChimeHaptics.minStrength,
-      WindChimeHaptics.maxStrength,
-    );
-    WindChimeHaptics.configure(strength: clamped);
-    state = state.copyWith(hapticStrength: clamped);
-  }
-
-  Future<void> commitHapticStrength(double strength) async {
-    final clamped = strength.clamp(
-      WindChimeHaptics.minStrength,
-      WindChimeHaptics.maxStrength,
-    );
-    WindChimeHaptics.configure(strength: clamped);
-    state = state.copyWith(hapticStrength: clamped);
     await _persistSetting(
-      'ui.haptic_strength',
-      (clamped * 100).round().toString(),
+      UiPrefsState.themeKey(target, 'haptic_enabled'),
+      enabled ? 'true' : 'false',
     );
   }
 

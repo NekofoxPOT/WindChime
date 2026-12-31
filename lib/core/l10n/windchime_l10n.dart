@@ -536,14 +536,11 @@ class WindChimeL10n {
   String get blurClearLabel => isEn ? '0px Sharp' : '0px 清晰';
   String get blurAmbientLabel => isEn ? '50px Ambient' : '50px 氛围';
   String get hapticFeedbackTitle => isEn ? 'Haptic Feedback' : '触感震动';
-  String hapticFeedbackSubtitle({
-    required bool enabled,
-    required int percent,
-  }) => enabled
-      ? (isEn ? 'Strength $percent%' : '当前震动强度 $percent%')
+  String hapticFeedbackSubtitle({required bool enabled}) => enabled
+      ? (isEn
+            ? 'Interaction haptic feedback enabled'
+            : '已开启点击与滑动触感反馈')
       : (isEn ? 'Interaction vibration disabled' : '已关闭点击与滑动震动反馈');
-  String get hapticLightLabel => isEn ? 'Light' : '轻';
-  String get hapticStrongLabel => isEn ? 'Strong' : '强';
 
   // HSV Color Picker
   String get colorPickerTitle => isEn ? 'Accent Color' : '主题强调色';
